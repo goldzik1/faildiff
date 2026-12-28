@@ -1,0 +1,215 @@
+"""Second comparison: the order of operations inside each thread.
+
+TIDs mean nothing across runs, so threads are paired by the work they do. Pools move
+work between threads; such threads stay without a partner and only the set comparison
+covers them.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Hashable, Sequence
+
+from .align import align
+from .details import outcome
+from .differences import Difference, FieldChange, Kind, Weight
+from .noise import Noise
+from .views import Key, Lens, View
+
+_MIN_CONTAINMENT = 0.5
+_MIN_SHARED = 3  # operations; one or two in common are a coincidence
+_COMMON = 16  # an operation done by more threads than this does not help to tell them apart
+_CONTEXT = 8
+_MOVES = 3  # rounds in which moved blocks are searched
+
+
+class Track:
+    """Which event of one run corresponds to which event of another run.
+
+    `forward` and `back` hold the steps that both threads do in the same order. `twin` and
+    `twin_back` add blocks of steps that moved: Windows loads DLLs in parallel, for example.
+    """
+
+    def __init__(self, left: View, right: View):
+        self.left, self.right = left, right
+        self.partner = _pair_threads(left, right)
+        self.forward: dict[int, int] = {}
+        moved: dict[int, int] = {}
+        codes: dict[Hashable, int] = {}
+        for mine, theirs in self.partner.items():
+            a: Sequence[int] = left.prepared.threads[mine].events
+            b: Sequence[int] = right.prepared.threads[theirs].events
+            self.forward |= {a[i]: b[j] for i, j in _align_twice(left, a, right, b, codes)}
+            found = self.forward
+            for _ in range(_MOVES):
+                used = set(found.values())
+                a, b = [i for i in a if i not in found], [j for j in b if j not in used]
+                found = {a[i]: b[j] for i, j in align(_encode(left, a, codes), _encode(right, b, codes))}
+                if not found:
+                    break
+                moved |= found
+        self.twin = moved | self.forward
+        self.back = {j: i for i, j in self.forward.items()}
+        self.twin_back = {j: i for i, j in self.twin.items()}
+        self.partner_back = {j: i for i, j in self.partner.items()}
+
+
+class Sequences:
+    """The reference run aligned with every other run of the comparison."""
+
+    def __init__(self, lens: Lens):
+        self._lens = lens
+        reference = lens.reference
+        good = [Track(reference, view) for view in lens.good if view is not reference]
+        self.bad = [Track(reference, view) for view in lens.bad]
+        events = reference.run.events
+        steady = set(range(len(events)))
+        for track in good:
+            others = track.right.run.events
+            steady = {i for i in steady if i in track.forward and others[track.forward[i]].result == events[i].result}
+        self.steady = steady  # reference events that every good run repeats at the same place
+
+    def result_changes(self, noise: Noise) -> dict[Key, Difference]:
+        """Steady steps that every bad run performs as well, but with another result.
+
+        Two threads that race for one file can swap their results. So a step counts only when
+        the process as a whole also got another story of results, or the stories cannot be compared.
+        """
+        reference, bad = self._lens.reference, self._lens.bad
+        found: dict[Key, Difference] = {}
+        for i in sorted(self.steady):
+            places = [track.forward.get(i) for track in self.bad]
+            if None in places:
+                continue
+            before = reference.run.events[i].result
+            after = [view.run.events[j].result for view, j in zip(bad, places) if j is not None]
+            if before in after or not before or "" in after:
+                continue
+            key = reference.key_at(i)
+            if key in found or not self._lens.is_ranked(key):
+                continue
+            if not {outcome(result) for result in after} - {"", outcome(before)}:
+                continue
+            story = noise.outcomes(key)
+            if story and any(view.facts[key].outcomes == story for view in bad if key in view.facts):
+                continue
+            found[key] = Difference(
+                kind=Kind.RESULT_CHANGED,
+                weight=Weight.ORDER,
+                key=key,
+                good_event=i,
+                bad_event=places[0],
+                changes=[FieldChange("Result", [before], sorted(set(after)))],
+                seen_in_good=len(self._lens.good),
+                in_sets=False,
+                in_sequence=True,
+            )
+        return found
+
+    def confirms(self, difference: Difference) -> bool:
+        """The difference sits inside a thread whose previous steps are the same in both runs."""
+        if difference.good_event is not None and difference.kind is not Kind.NEW:
+            return difference.good_event in self.steady and all(
+                _follows(track.left, difference.good_event, track.partner, track.twin) for track in self.bad
+            )
+        if difference.bad_event is None:
+            return False
+        track = self.bad[0]
+        return _follows(track.right, difference.bad_event, track.partner_back, track.twin_back)
+
+
+def _follows(view: View, event: int, partner: dict[int, int], matched: dict[int, int]) -> bool:
+    prepared = view.prepared
+    number = prepared.thread_of[event]
+    thread = prepared.threads[number]
+    if number not in partner or not thread.tid:
+        return False
+    place = prepared.place_in_thread[event]
+    before = thread.events[max(0, place - _CONTEXT) : place]
+    return 2 * sum(e in matched for e in before) >= len(before)
+
+
+def _align_twice(
+    left: View, a: Sequence[int], right: View, b: Sequence[int], codes: dict[Hashable, int]
+) -> list[tuple[int, int]]:
+    """Align on operation, path and result first, then fill the gaps ignoring the result."""
+    pairs = align(_encode(left, a, codes, exact=True), _encode(right, b, codes, exact=True))
+    loose_a, loose_b = _encode(left, a, codes), _encode(right, b, codes)
+    filled = []
+    i_from = j_from = 0
+    for i, j in [*pairs, (len(a), len(b))]:
+        if i > i_from and j > j_from:
+            gap = align(loose_a[i_from:i], loose_b[j_from:j])
+            filled += [(i_from + x, j_from + y) for x, y in gap]
+        i_from, j_from = i + 1, j + 1
+    return sorted(pairs + filled)
+
+
+def _encode(view: View, events: Sequence[int], codes: dict[Hashable, int], *, exact: bool = False) -> list[int]:
+    """Number the operations. `exact` tells the same operation with another result apart."""
+    found = []
+    for event in events:
+        key = view.key_at(event)
+        token: Hashable = (key, view.run.events[event].result) if exact else key
+        found.append(codes.setdefault(token, len(codes)))
+    return found
+
+
+def _pair_threads(left: View, right: View) -> dict[int, int]:
+    """Greedy best match on rare shared operations.
+
+    Containment, not Jaccard: a thread that dies early did only a small part of what its
+    healthy twin did, and exactly that thread matters.
+    """
+    pairs = _pair_special_threads(left, right)
+    taken = set(pairs.values())
+    mine = {n: _work(left, n) for n in range(len(left.prepared.threads)) if n not in pairs}
+    theirs = {n: _work(right, n) for n in range(len(right.prepared.threads)) if n not in taken}
+    spread = Counter(key for work in (*mine.values(), *theirs.values()) for key in work)
+    owners: dict[Key, list[int]] = {}
+    for number, work in theirs.items():
+        for key in work:
+            if spread[key] <= _COMMON:
+                owners.setdefault(key, []).append(number)
+
+    def value(work: set[Key]) -> float:
+        return sum(1 / spread[key] for key in work if spread[key] <= _COMMON)
+
+    sizes = {n: value(work) for n, work in theirs.items()}
+    candidates = []
+    for number, work in mine.items():
+        shared: dict[int, float] = {}
+        count: Counter[int] = Counter()
+        for key in work:
+            for other in owners.get(key, ()):
+                shared[other] = shared.get(other, 0.0) + 1 / spread[key]
+                count[other] += 1
+        size = value(work)
+        for other, weight in shared.items():
+            containment = weight / min(size, sizes[other])
+            if containment >= _MIN_CONTAINMENT and count[other] >= _MIN_SHARED:
+                candidates.append((-round(weight * containment, 9), number, other))
+    used: set[int] = set()
+    for _, number, other in sorted(candidates):
+        if number not in pairs and other not in used:
+            pairs[number] = other
+            used.add(other)
+    return pairs
+
+
+def _pair_special_threads(left: View, right: View) -> dict[int, int]:
+    """Main threads, and the pseudo-threads that hold the network events of a process."""
+
+    def special(view: View) -> dict[tuple[int, bool], int]:
+        found: dict[tuple[int, bool], int] = {}
+        for number, thread in enumerate(view.prepared.threads):
+            if thread.is_main or not thread.tid:
+                found.setdefault((view.cast[thread.process], thread.is_main), number)
+        return found
+
+    theirs = special(right)
+    return {number: theirs[key] for key, number in special(left).items() if key in theirs}
+
+
+def _work(view: View, number: int) -> set[Key]:
+    return {view.key_at(event) for event in view.prepared.threads[number].events}

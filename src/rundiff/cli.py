@@ -1,0 +1,170 @@
+"""Command line interface."""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import glob
+import os
+import shutil
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from . import __version__
+from .compare import compare
+from .loading import load_run
+from .model import InputError, Run
+from .redact import Redactor
+from .report.content import build_report
+from .report.jsonfile import render_json
+from .report.terminal import render_terminal, safe
+from .scope import Selection
+
+EXIT_SAME, EXIT_DIFFERENT, EXIT_ERROR = 0, 1, 2
+
+_RECORDING = """\
+how to record:
+  1. Start Process Monitor as administrator. It captures at once.
+  2. Run the program until it works or fails.
+  3. Stop the capture (Ctrl+E) and save it: File > Save, "All events", format PML.
+     A CSV export works too, but has no call sites.
+  4. Clear the list (Ctrl+X) before you record the next run.
+
+  Record at least three good runs and, if you can, two bad ones. Alternate them (good, bad,
+  good, bad, good) and start each run from the same state. What differs between good runs is
+  noise, so it helps when nothing else differs between good and bad ones.
+
+exit code: 0 no significant difference, 1 difference found, 2 error
+"""
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    options = _parser().parse_args(arguments)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+    try:
+        return _compare(options)
+    except InputError as error:
+        print(f"rundiff: {safe(str(error))}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="rundiff", description="git diff for runs of the same program on Windows, based on Process Monitor logs."
+    )
+    parser.add_argument("--version", action="version", version=f"rundiff {__version__}")
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser(
+        "compare",
+        help="find the first significant difference between good and bad runs",
+        description="Compare logs of runs that work with at least one run that does not.",
+        epilog=_RECORDING,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    command.add_argument(
+        "--good", nargs="+", required=True, metavar="LOG", help="logs of good runs, best three or more; * and ? allowed"
+    )
+    command.add_argument("--bad", nargs="+", required=True, metavar="LOG", help="logs of bad runs; * and ? allowed")
+    command.add_argument(
+        "--process", action="append", required=True, metavar="NAME",
+        help="program to compare, with its child processes: name, full path or command line, * and ? allowed",
+    )  # fmt: skip
+    command.add_argument(
+        "--include-process", action="append", default=[], metavar="NAME",
+        help="also take this process, for example a service that works for the program; may be repeated",
+    )  # fmt: skip
+    command.add_argument("--json", type=Path, metavar="FILE", help="write the full report as JSON")
+    command.add_argument(
+        "--top", type=_positive, default=20, metavar="N", help="number of differences to list (default: 20)"
+    )
+    command.add_argument(
+        "--redact", action="store_true", help="hide user names, computer names, account IDs and secrets"
+    )
+    return parser
+
+
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+def _compare(options: argparse.Namespace) -> int:
+    selection = Selection(tuple(options.process), tuple(options.include_process))
+    good_paths, bad_paths = _expand(options.good), _expand(options.bad)
+    paths = [*good_paths, *bad_paths]
+    if len({path.resolve() for path in paths}) < len(paths):
+        raise InputError("the same log is given twice")
+    runs = [load_run(path, selection) for path in paths]
+    _label(runs)
+    good, bad = runs[: len(good_paths)], runs[len(good_paths) :]
+    report = build_report(compare(good, bad), top=options.top, redactor=Redactor(runs) if options.redact else None)
+    problem = None
+    if options.json:
+        try:
+            options.json.write_text(render_json(report), encoding="utf-8")
+        except OSError as error:
+            problem = InputError(f"{options.json}: {error.strerror or error}")
+    width = shutil.get_terminal_size().columns if sys.stdout.isatty() else None
+    _show(render_terminal(report, colour=_supports_colour(), width=width))
+    if problem:
+        raise problem
+    return EXIT_DIFFERENT if report.is_significant else EXIT_SAME
+
+
+def _show(text: str) -> None:
+    try:
+        print(text, end="", flush=True)
+    except OSError as error:
+        if not isinstance(error, BrokenPipeError) and error.errno != errno.EINVAL:  # EINVAL is a broken pipe on Windows
+            raise InputError(f"cannot write the report: {error.strerror or error}") from error
+        # Whoever reads the output, `head` for example, has seen enough. Python would complain once more at exit.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def _expand(patterns: Sequence[str]) -> list[Path]:
+    """Neither PowerShell nor cmd resolves wildcards for a program."""
+    found = []
+    for pattern in patterns:
+        if "*" not in pattern and "?" not in pattern:
+            found.append(Path(pattern))
+        elif matches := sorted(glob.glob(pattern.replace("[", "[[]"))):  # noqa: PTH207 (it takes no absolute pattern)
+            found += map(Path, matches)
+        else:
+            raise InputError(f"no file matches {pattern}")
+    return found
+
+
+def _label(runs: Sequence[Run]) -> None:
+    """File names are enough to tell runs apart, unless they repeat in different folders."""
+    names = [run.source.name for run in runs]
+    for run in runs:
+        if names.count(run.source.name) > 1:
+            label = f"{run.source.parent.name}/{run.source.name}"
+            run.warnings = [warning.replace(run.label, label, 1) for warning in run.warnings]
+            run.label = label
+
+
+def _supports_colour() -> bool:
+    if not sys.stdout.isatty() or os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return False
+    return sys.platform != "win32" or _enable_windows_colours()
+
+
+def _enable_windows_colours() -> bool:
+    """The classic console prints escape codes as text until it is told to interpret them."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.GetStdHandle(-11)
+    mode = ctypes.c_uint32()
+    enable_virtual_terminal_processing = 4
+    if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+        return False
+    return bool(kernel32.SetConsoleMode(handle, mode.value | enable_virtual_terminal_processing))

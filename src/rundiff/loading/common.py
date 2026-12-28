@@ -1,0 +1,120 @@
+"""Rules shared by both input formats."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from ..details import ENTRIES, ENTRY_SEPARATOR, EXIT_STATUS
+from ..model import InputError, Process, Run
+from ..scope import Selection
+
+_NTFS_FILES = (
+    "$mft", "$mftmirr", "$logfile", "$volume", "$attrdef", "$root", "$bitmap", "$boot", "$badclus", "$secure",
+    "$upcase", "$extend", "pagefile.sys",
+)  # fmt: skip
+_RECORDED_BINARY = 16  # Procmon keeps only the start of a binary registry value
+_ELEVATION_REQUIRED = -1073740756  # 0xC000042C as a signed number
+_LISTED_PROCESSES = 30
+
+
+def background_reason(operation: str, path: str, result: str, detail: Mapping[str, str] | None) -> str:
+    """Say why an event is not the program's own behaviour, or return "".
+
+    The first three rules repeat Procmon's default filter. They are applied to every log, so
+    that a log saved with "all events" can be compared with one saved through the filter.
+    Paging I/O is added: the memory manager issues it, and it depends on what is cached.
+    """
+    if operation.endswith(("Profiling", "Statistics", "Defined")):
+        return "profiling samples and capture records"
+    if operation.startswith(("IRP_MJ_", "FASTIO_")) or result.startswith("FAST IO"):
+        return "low-level duplicates (IRP_MJ_*, FASTIO_*, FAST IO)"
+    if path.lower().endswith(_NTFS_FILES):
+        return "NTFS metadata and page file"
+    if detail and "Paging I/O" in detail.get("I/O Flags", ""):
+        return "paging I/O"
+    return ""
+
+
+def environment(text: str) -> dict[str, str]:
+    """Environment block, one NAME=value per line. Hidden entries such as "=C:=C:\\" are left out."""
+    pairs = (line.strip().partition("=") for line in text.split("\n"))
+    return {name.upper(): value for name, equals, value in pairs if name and equals}
+
+
+def tidy_detail(fields: Mapping[str, str]) -> dict[str, str] | None:
+    """Give Detail a shape that can be compared field by field.
+
+    A directory listing becomes one field, because one extra file would otherwise shift all
+    numbered entries. The environment becomes one field per variable. Binary registry data
+    is cut where Procmon stopped recording: a CSV export fills the rest with unrelated bytes.
+    """
+    if not fields:
+        return None
+    tidy: dict[str, str] = {}
+    entries: list[str] = []
+    for name, value in fields.items():
+        if name.isdigit():
+            entries.append(value)
+        elif name == "Environment":
+            tidy |= {f"%{variable}%": content for variable, content in environment(value).items()}
+        else:
+            tidy[name] = value
+    if entries:
+        tidy[ENTRIES] = ENTRY_SEPARATOR.join(entries)
+    length = tidy.get("Length", "")
+    if tidy.get("Type") == "REG_BINARY" and length.isdigit() and int(length) > _RECORDED_BINARY:
+        start = " ".join(tidy.get("Data", "").split()[:_RECORDED_BINARY])
+        tidy["Data"] = f"{start} ... ({length} bytes, only the first {_RECORDED_BINARY} are recorded)"
+    return tidy
+
+
+def finish(run: Run, selection: Selection) -> Run:
+    """Checks that need the events of the finished run."""
+    _drop_elevation_requests(run)
+    started = {event.process for event in run.events if event.operation == "Process Start"}
+    late = [run.processes[i] for i in run.targets if i not in started]
+    if late:
+        run.warnings.append(
+            f"{run.label}: the start of {describe(late[0])} is not in the log, so its first events may be missing"
+        )
+    if not run.events:
+        raise InputError(f"{run.source.name}: the log has no usable events of {', '.join(selection.targets)}")
+    return run
+
+
+def _drop_elevation_requests(run: Run) -> None:
+    """Forget the stub that Windows starts and ends at once when a program needs administrator rights.
+
+    The real program follows as a second process. Kept, the stub would be compared with the
+    program of a run that was elevated from the start.
+    """
+    stubs = {
+        event.process
+        for event in run.events
+        if event.operation == "Process Exit"
+        and event.process in run.targets
+        and (event.detail or {}).get(EXIT_STATUS) == str(_ELEVATION_REQUIRED)
+    }
+    if not stubs or stubs >= set(run.targets):
+        return
+    run.targets = [index for index in run.targets if index not in stubs]
+    run.events = [event for event in run.events if event.process not in stubs]
+    run.warnings.append(f"{run.label}: the program asked for administrator rights (UAC) before this start")
+
+
+def require_target(run: Run, selection: Selection, names: list[str]) -> None:
+    if run.targets:
+        return
+    wanted = ", ".join(selection.targets)
+    seen = sorted(set(names), key=str.lower)
+    listed = ", ".join(seen[:_LISTED_PROCESSES]) or "none"
+    if len(seen) > _LISTED_PROCESSES:
+        listed += f" and {len(seen) - _LISTED_PROCESSES} more"
+    raise InputError(
+        f"{run.source.name}: no process matches {wanted}. The program may not have started, or the capture was "
+        f"filtered. Processes in this log: {listed}"
+    )
+
+
+def describe(process: Process) -> str:
+    return f"{process.name} (PID {process.pid})"

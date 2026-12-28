@@ -1,0 +1,63 @@
+"""The result of a comparison before ranking."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from .views import Key
+
+
+class Kind(StrEnum):
+    RESULT_CHANGED = "RESULT_CHANGED"
+    MISSING = "MISSING"
+    NEW = "NEW"
+    DETAIL_CHANGED = "DETAIL_CHANGED"
+
+
+class Weight(StrEnum):
+    """How much a difference says on its own. The points are in ranking.py."""
+
+    OUTCOME = "outcome"  # success became an error, or the other way round
+    NOT_FOUND = "not_found"  # a file was looked for in several folders and found in none
+    PENDING = "pending"  # the request never got an answer
+    PARTIAL = "partial"  # one outcome disappeared or was added, the others stayed
+    ANSWER = "answer"  # the system returned something else
+    FAILED = "failed"  # a request that no good run makes, and it failed
+    ORDER = "order"  # the same outcomes, but at other moments
+    MISSING = "missing"
+    UNSTABLE = "unstable"  # the event itself does not occur in every good run
+    NEW = "new"
+    REQUEST = "request"  # the program asked for something else
+    STATUS = "status"  # only intermediate statuses changed
+
+
+@dataclass(slots=True)
+class FieldChange:
+    """One value that differs. Values are raw, exactly as recorded."""
+
+    field: str
+    good: list[str]
+    bad: list[str]
+
+
+@dataclass(slots=True)
+class Difference:
+    kind: Kind
+    weight: Weight
+    key: Key
+    good_event: int | None = None  # position in the events of the reference run
+    bad_event: int | None = None  # position in the events of the first bad run
+    changes: list[FieldChange] = field(default_factory=list)
+    seen_in_good: int = 0  # number of good runs with this event
+    folded: int = 0  # operations of a whole process that this difference stands for
+    searched: list[str] = field(default_factory=list)  # folders in which the bad run looked for the file in vain
+    in_sets: bool = True
+    in_sequence: bool = False
+
+    @property
+    def is_input(self) -> bool:
+        """Windows answered differently. Everything else is something the program did differently."""
+        if self.kind is Kind.RESULT_CHANGED:
+            return self.weight is not Weight.STATUS
+        return self.weight in (Weight.ANSWER, Weight.NOT_FOUND)

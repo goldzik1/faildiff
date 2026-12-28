@@ -1,0 +1,227 @@
+"""Fixed rewriting rules for paths, command lines and Detail values.
+
+They only support noise learning. Two groups:
+
+* Names of the environment: profile, TEMP, computer, user, account SID. These stand for
+  the same thing in every run, so they are always replaced.
+* Volatile tokens: GUIDs, dates, hex strings, long numbers. They are replaced only when
+  the good runs do not agree on the literal. A CLSID that every good run opens is a
+  constant; masking it would merge all COM lookups and hide a missing registration.
+
+Raw strings are never changed. Everything here produces keys for matching.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field
+from typing import NamedTuple
+
+from .model import Run
+
+
+class Token(NamedTuple):
+    kind: str
+    literal: str
+
+
+Masked = tuple[str | Token, ...]
+
+TEMPORARY = "tmp"
+VOLATILE = r"<(?:guid|package|date|tmp|hex|id|volume|n)>"  # what a token looks like after rendering
+
+_TOKENS = re.compile(
+    r"""
+    (?P<guid>(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f]))
+  | (?P<package>s-1-15-[23](?:-[0-9]+)+)
+  | (?P<date>(?<![0-9])(?:19|20)[0-9]{2}(?P<sep>[-_.]?)(?:0[1-9]|1[0-2])(?P=sep)(?:0[1-9]|[12][0-9]|3[01])
+        (?:[-_ t.]?[0-2][0-9][-_.:]?[0-5][0-9](?:[-_.:]?[0-5][0-9])?)?(?![0-9]))
+  | (?P<tmp>(?<![^\\])(?:~df|[a-z]{1,3})(?=[0-9a-f]*[0-9])[0-9a-f]{1,16}(?=\.tmp(?![^\\])))
+  | (?P<hex>0x[0-9a-f]+(?![0-9a-z]))
+  | (?P<id>(?<![0-9a-z])(?=[a-f]*[0-9])[0-9a-f]{8,}(?![0-9a-z]))
+  | (?P<volume>(?<=\\harddiskvolume)[0-9]+)
+  | (?P<n>(?<![0-9a-z])[0-9]{4,7}(?![0-9a-z]))
+    """,
+    re.VERBOSE,
+)
+_ACCOUNT_SID = re.compile(r"s-1-(?:5-21|5-5|12-1)(?:-[0-9]+)+")
+_FIRST_USER_RID = 1000  # smaller numbers are built-in accounts and groups with a fixed meaning
+_CONTROL_SET = re.compile(r"^(hklm\\system\\)controlset\d{3}(?=\\|$)")
+_USER_CLASSES = re.compile(r"^hku\\<sid>_classes(?=\\|$)")
+_USER_HIVE = re.compile(r"^hku\\<sid>(?=\\|$)")
+_EPHEMERAL_PORT = 49152
+_BUILT_IN_DOMAINS = frozenset(
+    {"nt authority", "nt service", "window manager", "font driver host", "builtin", "iis apppool"}
+)
+
+# Account names that also occur as ordinary words in paths. The profile folder is replaced anyway.
+_COMMON_WORDS = frozenset(
+    {
+        "admin", "administrator", "app", "apps", "data", "default", "demo", "dev", "developer", "guest", "home",
+        "local", "public", "root", "sandbox", "service", "setup", "sys", "system", "temp", "test", "tester", "user",
+        "users", "win", "windows", "work",
+    }
+)  # fmt: skip
+
+# Applied when 32-bit and 64-bit builds are compared, see Condition "Architecture".
+_BITNESS = (
+    (re.compile(r"\\(?:syswow64|sysnative)(?=\\|$)"), r"\\system32"),
+    (re.compile(r"\\wow6432node(?=\\|$)"), ""),
+    (re.compile(r"\\program files \(x86\)(?=\\|$)"), r"\\program files"),
+)
+
+
+def render(masked: Masked, constants: frozenset[str]) -> str:
+    """Build the key. Tokens listed in `constants` keep their literal text."""
+    texts = (p if isinstance(p, str) else p.literal if p.literal in constants else f"<{p.kind}>" for p in masked)
+    return "".join(texts)
+
+
+def shape(masked: Masked) -> str:
+    """The key with every volatile token replaced, whether the good runs agree on it or not."""
+    return render(masked, frozenset())
+
+
+def constants(literal_sets: Iterable[AbstractSet[str]]) -> frozenset[str]:
+    """Literals that every one of the given runs contains."""
+    sets = list(map(frozenset, literal_sets))
+    return frozenset.intersection(*sets) if sets else frozenset()
+
+
+def arguments(command_line: str) -> str:
+    """The command line without its first word: how the program was found is not part of its identity."""
+    text = command_line.strip()
+    if text.startswith('"'):
+        return text[1:].partition('"')[2].strip()
+    return text.partition(" ")[2].strip()
+
+
+@dataclass(frozen=True, slots=True)
+class Places:
+    """Differences between the runs that are known before their events are read."""
+
+    folders: Mapping[str, str] = field(default_factory=dict)  # directory -> placeholder
+    program: str = ""  # file name of the program, when it is not the same in every run
+    mixes_bitness: bool = False
+
+
+@dataclass(slots=True)
+class Normalizer:
+    """Rules for one run, built from what its log says about its own environment."""
+
+    replacements: list[tuple[re.Pattern[str], str]]
+    literals: set[str] = field(default_factory=set)
+    temporary: set[str] = field(default_factory=set)  # literals of *.tmp names
+    _cache: dict[tuple[str, bool, bool], Masked] = field(default_factory=dict)
+
+    @classmethod
+    def for_run(cls, run: Run, places: Places | None = None) -> Normalizer:
+        places = places or Places()
+        folders = {folder.rstrip("\\").lower(): mark for folder, mark in places.folders.items()}
+        for folder, mark in _own_folders(run):
+            folders.setdefault(folder, mark)
+        longest_first = sorted(folders, key=len, reverse=True)
+        rules = [(_whole(folder), folders[folder]) for folder in longest_first if len(folder) > 3]
+        if len(run.host.computer) > 2:
+            rules.append((_whole(run.host.computer.lower()), "<host>"))
+        rules += [(_whole(name), "<user>") for name in sorted(_users(run), key=lambda name: (-len(name), name))]
+        if places.program:
+            name = places.program.lower()
+            stem = name.rpartition(".")[0]
+            rules.append((_whole(name), "<program>"))
+            if len(stem) > 3 and stem not in _COMMON_WORDS:
+                rules.append((_whole(stem), "<program>"))
+        if places.mixes_bitness:
+            rules += _BITNESS
+        return cls(rules)
+
+    def mask(self, text: str, *, network: bool = False, is_value: bool = False) -> Masked:
+        key = (text, network, is_value)
+        found = self._cache.get(key)
+        if found is None:
+            text = _endpoints(text) if network else text
+            if text.endswith("\\") and len(text) > 3 and not is_value:
+                text = text[:-1]
+            found = self._cache[key] = self._mask(text)
+            for part in found:
+                if isinstance(part, Token):
+                    self.literals.add(part.literal)
+                    if part.kind == TEMPORARY:
+                        self.temporary.add(part.literal)
+        return found
+
+    def _mask(self, text: str) -> Masked:
+        text = text.lower()
+        if text.startswith(("\\\\?\\", "\\??\\")):
+            text = text[4:]
+        for pattern, mark in self.replacements:
+            text = pattern.sub(mark, text)
+        text = _ACCOUNT_SID.sub(_account, text)
+        text = _CONTROL_SET.sub(r"\1currentcontrolset", text)
+        text = _USER_CLASSES.sub(r"hkcu\\software\\classes", text)
+        text = _USER_HIVE.sub("hkcu", text)
+        parts: list[str | Token] = []
+        end = 0
+        for match in _TOKENS.finditer(text):
+            parts += [text[end : match.start()], Token(match.lastgroup or "", match.group())]
+            end = match.end()
+        parts.append(text[end:])
+        return tuple(part for part in parts if part)
+
+
+def _account(match: re.Match[str]) -> str:
+    sid = match.group()
+    rid = sid.rpartition("-")[2]
+    return f"<machine>-{rid}" if sid.startswith("s-1-5-21") and int(rid) < _FIRST_USER_RID else "<sid>"
+
+
+def _own_folders(run: Run) -> Iterable[tuple[str, str]]:
+    """Directories that belong to the environment: Windows, the user's profile and TEMP."""
+    yield run.host.system_root.rstrip("\\").lower(), "<windir>"
+    profiles = []
+    for index in run.targets:
+        process = run.processes[index]
+        for variable in ("TEMP", "TMP"):
+            if folder := process.environment.get(variable, "").rstrip("\\").lower():
+                yield folder, "<temp>"
+        if folder := process.environment.get("USERPROFILE", "").rstrip("\\").lower():
+            profiles.append(folder)
+        if name := account_name(process.user):
+            profiles.append(f"c:\\users\\{name}")
+    for profile in profiles:
+        parent, _, name = profile.rpartition("\\")
+        short = re.sub(r"[^0-9a-z_-]", "", name)[:6]
+        for folder in (profile, f"{parent}\\{short}~1"):  # TEMP often uses the DOS name
+            yield f"{folder}\\appdata\\local\\temp", "<temp>"
+            yield folder, "<profile>"
+
+
+def _users(run: Run) -> set[str]:
+    names = {account_name(process.user) for process in run.processes}
+    return {name for name in names if len(name) > 2 and name not in _COMMON_WORDS}
+
+
+def account_name(user: str) -> str:
+    """Name of a real account in lower case, "" for service accounts."""
+    domain, _, name = user.lower().rpartition("\\")
+    return "" if domain in _BUILT_IN_DOMAINS else name
+
+
+def _whole(text: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![0-9a-z]){re.escape(text)}(?![0-9a-z])")
+
+
+def _endpoints(text: str) -> str:
+    """Procmon writes "local:port -> remote:port". The local side is this machine."""
+    local, arrow, remote = text.partition(" -> ")
+    if not arrow:
+        return text
+    ends = []
+    for own, address in (("<host>", local), ("", remote)):
+        host, _, port = address.rpartition(":")
+        if port.isdigit() and int(port) >= _EPHEMERAL_PORT:
+            port = "<port>"
+        ends.append(f"{own or host}:{port}")
+    return " -> ".join(ends)

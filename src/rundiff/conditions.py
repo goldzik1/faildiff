@@ -1,0 +1,180 @@
+"""Find what else differs between the good and the bad runs, apart from what the program did.
+
+Noise is learned from good runs only. If the bad run comes from another machine, account
+or build, everything that depends on it looks significant and no number of good runs can
+filter it. rundiff cannot repair that, but it can say so.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from .model import Build, Process, Run
+from .normalize import Normalizer, Places, arguments, shape
+from .prepare import Prepared
+from .views import Lens
+
+_NAMED_FILES = 5
+_BROAD = frozenset({"Computer", "Windows", "User", "Integrity", "Program build", "Architecture"})
+_UNSET = "\0"
+
+
+@dataclass(slots=True)
+class Condition:
+    name: str
+    good: list[str]
+    bad: list[str]
+
+    @property
+    def is_broad(self) -> bool:
+        """So much depends on it that differences long before the failure are to be expected."""
+        return self.name in _BROAD
+
+
+def places_of(runs: Sequence[Run]) -> list[Places]:
+    """What each run needs translated so that the program is recognised in all of them."""
+    targets = [_target(run) for run in runs]
+    folders = [target.image_path.rpartition("\\")[0] for target in targets]
+    forms = {shape(Normalizer.for_run(run).mask(folder)) for run, folder in zip(runs, folders)}
+    is_moved = all(folders) and len(forms) > 1
+    is_renamed = len({target.name.lower() for target in targets}) > 1
+    mixes_bitness = {target.is_64bit for target in targets} >= {True, False}
+    return [
+        Places(
+            folders={folder: "<appdir>"} if is_moved and _is_own_folder(run, folder) else {},
+            program=target.name if is_renamed else "",
+            mixes_bitness=mixes_bitness,
+        )
+        for run, target, folder in zip(runs, targets, folders)
+    ]
+
+
+def find_conditions(lens: Lens) -> list[Condition]:
+    good, bad = ([view.prepared for view in views] for views in (lens.good, lens.bad))
+    found = [_differs(name, [read(p.run) for p in good], [read(p.run) for p in bad]) for name, read in _ATTRIBUTES]
+    found.append(_differs("Program path", [_program_path(p.run) for p in good], [_program_path(p.run) for p in bad]))
+    found += [_differs(name, [_text(p, read) for p in good], [_text(p, read) for p in bad]) for name, read in _TEXTS]
+    renamed = [Condition(f"Name in {alias.names} paths", [alias.good], [alias.bad]) for alias in lens.aliases]
+    return [condition for condition in found if condition] + renamed + _environment(good, bad) + _modules(good, bad)
+
+
+def _target(run: Run) -> Process:
+    return run.processes[run.targets[0]]
+
+
+def _is_own_folder(run: Run, folder: str) -> bool:
+    """False for a drive and for Windows itself, where most of the files belong to others."""
+    return "\\" in folder and not f"{folder}\\".lower().startswith(run.host.system_root.rstrip("\\").lower() + "\\")
+
+
+def _build_name(run: Run) -> str:
+    build = _target(run).build
+    return _describe(build) if build else ""
+
+
+def _describe(build: Build) -> str:
+    parts = [f"version {build.version}" if build.version else "", f"size 0x{build.size:x}"]
+    parts.append(f"PE timestamp 0x{build.timestamp:08x}" if build.timestamp else "")
+    return ", ".join(part for part in parts if part)
+
+
+def _architecture(run: Run) -> str:
+    is_64bit = _target(run).is_64bit
+    return "" if is_64bit is None else "64-bit" if is_64bit else "32-bit"
+
+
+def _date(run: Run) -> str:
+    ticks = run.events[0].time if run.has_date and run.events else 0
+    return f"{datetime(1601, 1, 1) + timedelta(microseconds=ticks // 10):%Y-%m-%d} UTC" if ticks else ""
+
+
+_ATTRIBUTES: tuple[tuple[str, Callable[[Run], str]], ...] = (
+    ("Computer", lambda run: run.host.computer),
+    ("Windows", lambda run: run.host.system),
+    ("Processors", lambda run: str(run.host.processors or "")),
+    ("Memory", lambda run: f"{run.host.memory / 2**30:.0f} GiB" if run.host.memory else ""),
+    ("User", lambda run: _target(run).user),
+    ("Integrity", lambda run: _target(run).integrity),
+    ("Program build", _build_name),
+    ("Architecture", _architecture),
+    ("Date", _date),
+)
+_TEXTS: tuple[tuple[str, Callable[[Process], str]], ...] = (
+    ("Arguments", lambda process: arguments(process.command_line)),
+    ("Current directory", lambda process: process.current_directory.rstrip("\\")),
+)
+
+
+def _program_path(run: Run) -> tuple[str, str]:
+    """Normalized without places_of(), which makes a moved or renamed program look the same everywhere."""
+    raw = _target(run).image_path
+    return shape(Normalizer.for_run(run).mask(raw)), raw
+
+
+def _text(run: Prepared, read: Callable[[Process], str]) -> tuple[str, str]:
+    """A text with its normalized form: a random name in it is not another condition."""
+    raw = read(_target(run.run))
+    return shape(run.normalizer.mask(raw)), raw
+
+
+def _differs(
+    name: str, good: Sequence[str | tuple[str, str]], bad: Sequence[str | tuple[str, str]]
+) -> Condition | None:
+    """A condition counts when the good runs agree on it and no bad run shares it."""
+    pairs = [[(v, v) if isinstance(v, str) else v for v in group] for group in (good, bad)]
+    keys = [{key for key, _ in group} for group in pairs]
+    if len(keys[0]) != 1 or keys[0] & keys[1] or not all(raw for group in pairs for _, raw in group):
+        return None
+    return Condition(name, *(list(dict.fromkeys(raw for _, raw in group)) for group in pairs))
+
+
+def _environment(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Condition]:
+    blocks = [[_target(p.run).environment for p in group] for group in (good, bad)]
+    if not all(block for group in blocks for block in group):
+        return []  # the start of the program is not in every log
+    names = {name for group in blocks for block in group for name in block}
+    found = []
+    for name in sorted(names):
+        values = [
+            [_value(run, block.get(name)) for run, block in zip(runs, group)]
+            for runs, group in zip((good, bad), blocks)
+        ]
+        if condition := _differs(f"Environment variable {name}", *values):
+            found.append(condition)
+    return found
+
+
+def _value(run: Prepared, value: str | None) -> tuple[str, str]:
+    if value is None:
+        return _UNSET, "(not set)"
+    return shape(run.normalizer.mask(value)), value or "(empty)"
+
+
+def _modules(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Condition]:
+    """DLLs that both groups load, but in another build."""
+    groups = [[_loaded(run) for run in runs] for runs in (good, bad)]
+    if not all(block for group in groups for block in group):
+        return []
+    common = set.intersection(*(set(block) for group in groups for block in group))
+    own: list[tuple[str, Build, Build]] = []
+    of_windows = 0
+    for path in sorted(common - {shape(good[0].images[good[0].run.targets[0]])}):
+        first, second = ({block[path].identity for block in group} for group in groups)
+        if len(first) != 1 or first & second or "" in first | second:
+            continue
+        if path.startswith("<windir>\\"):
+            of_windows += 1
+        else:
+            own.append((path, groups[0][0][path], groups[1][0][path]))
+    found = [Condition(f"Build of {path}", [_describe(a)], [_describe(b)]) for path, a, b in own[:_NAMED_FILES]]
+    if (rest := len(own) - _NAMED_FILES) > 0:
+        found.append(Condition("Builds of other DLLs", [f"{rest} more files"], ["all in another build"]))
+    if of_windows:
+        found.append(Condition("Windows DLLs", [f"{of_windows} files"], ["the same files in another build"]))
+    return found
+
+
+def _loaded(run: Prepared) -> dict[str, Build]:
+    return {shape(run.normalizer.mask(path)): build for path, build in _target(run.run).modules.items()}

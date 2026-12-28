@@ -78,12 +78,21 @@ COMMON_WORDS = frozenset(
     }
 )  # fmt: skip
 
+# Windows Sandbox reads the files of Windows from the computer around it. Its DLLs are listed under the name of that
+# share, although every program finds them in C:\Windows.
+_SHARED_WINDOWS = re.compile(r"^\\device\\vmsmb\\vsmb-\{[0-9a-f-]{36}\}\\os(?=\\windows\\)", re.IGNORECASE)
+
 # Applied when 32-bit and 64-bit builds are compared, see Condition "Architecture".
 _BITNESS = (
     (re.compile(r"\\(?:syswow64|sysnative)(?=\\|$)"), r"\\system32"),
     (re.compile(r"\\wow6432node(?=\\|$)"), ""),
     (re.compile(r"\\program files \(x86\)(?=\\|$)"), r"\\program files"),
 )
+
+
+def usual_path(path: str, system_root: str) -> str:
+    """Where a program would look for a DLL that Windows Sandbox shares with the computer around it."""
+    return _SHARED_WINDOWS.sub(system_root[:2], path)
 
 
 def render(masked: Masked, constants: frozenset[str]) -> str:
@@ -223,7 +232,9 @@ class Normalizer:
         folders = {**({} if is_shown else elsewhere.folders), **own.folders}
         folders |= {folder.rstrip("\\").lower(): mark for folder, mark in places.folders.items()}
         folders = {folder: mark for folder, mark in folders.items() if len(folder) > 3}
-        rules: list[Replacement] = [(_whole(*folders), lambda match: folders[match.group()])] if folders else []
+        rules: list[Replacement] = [(_SHARED_WINDOWS, run.host.system_root[:2].lower())]
+        if folders:
+            rules.append((_whole(*folders), lambda match: folders[match.group()]))
         if len(computer := own.computer or elsewhere.computer) > 2:
             rules.append((_whole(computer), "<host>"))
         if users := own.users or elsewhere.users:

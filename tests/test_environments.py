@@ -67,6 +67,20 @@ def test_same_work_on_another_computer(lab: Lab) -> None:
     assert found["User"] == (["SYNTH-PC\\kim"], ["SYNTH-VM\\lee"])
 
 
+def test_windows_sandbox(lab: Lab) -> None:
+    """Procmon shows the DLLs of Windows under another name there. It is no difference, and they are not the caller."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        script(*BEFORE, ("RegQueryValue", r"HKLM\Software\Acme\Edition", result), *AFTER)(log)
+
+    sandbox = Machine("SYNTH-SANDBOX", "WDAGUtilityAccount", "S-1-5-21-1212-3434-5656-504", is_sandbox=True)
+    assert lab.compare(runs(app), play(app, 8, on=sandbox)).differences == 0
+    report = lab.compare(runs(app), play(app, 9, on=sandbox, result="NAME NOT FOUND"))
+    assert report.differences == 1
+    assert report.items[0].bad
+    assert report.items[0].bad.called_from[0] == "app.exe+0x1000"
+
+
 def test_other_integrity_level_is_named(lab: Lab) -> None:
     """User against administrator. faildiff cannot tell which of the denials matters, but it says why they are there."""
 

@@ -26,6 +26,7 @@ SECOND = 10_000_000  # Procmon counts in 100 ns
 MORNING = 134_000_000_000_000_000  # some day in 2025
 KERNEL = 0xFFFFF800_00001000
 SYSTEM_DLLS = ("ntdll.dll", "kernelbase.dll", "kernel32.dll")
+SHARE = r"\Device\vmsmb\VSMB-{dcc079ae-60ba-4d07-847c-3493609c0870}\os"  # C: of the computer around Windows Sandbox
 
 # Something else is always running, so a log has every kind of event unless a filter was active.
 _OTHER_WORK = (
@@ -43,6 +44,7 @@ class Machine:
     sid: str = "S-1-5-21-1111-2222-3333-1001"
     build: int = 26100
     integrity: str = "Medium"
+    is_sandbox: bool = False
 
     @property
     def profile(self) -> str:
@@ -80,6 +82,8 @@ class Program:
     ) -> SynthModule:
         """Map a DLL. ASLR puts it somewhere else in every run."""
         name = path.rpartition("\\")[2].lower()
+        if self.capture.machine.is_sandbox and path.startswith("C:\\Windows\\"):
+            path, version, timestamp = SHARE + path[2:], "", 0
         if name not in self.modules:
             base = 0x7F00_0000_0000 + self.capture.random.randrange(1 << 16) * 0x10000 + len(self.modules) * (1 << 33)
             self.modules[name] = SynthModule(path, base, size, timestamp, version)

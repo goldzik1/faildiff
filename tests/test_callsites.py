@@ -6,7 +6,7 @@ import pytest
 
 from conftest import Lab
 from faildiff.callsite import Module, ModuleMap, is_direct
-from synth import KERNEL, Capture, play, reads, runs, script
+from synth import KERNEL, SHARE, Capture, play, reads, runs, script
 
 SYSTEM = r"C:\Windows\System32"
 APP = r"C:\Acme\app.exe"
@@ -49,6 +49,16 @@ def test_runtime_library_next_to_the_program_is_not_the_caller() -> None:
     path = resolve((rf"{SYSTEM}\ntdll.dll", 0x10), (r"C:\Acme\ucrtbase.dll", 0x99), (APP, 0x1C40))
     assert str(path.frames[0]) == "app.exe+0x1c40"
     assert is_direct(path)
+
+
+def test_windows_sandbox() -> None:
+    """It reads the DLLs of Windows from the computer outside, and Procmon lists them under the name of that share."""
+    system = rf"{SHARE}\Windows\System32"
+    path = resolve((rf"{system}\ntdll.dll", 0x10), (rf"{system}\kernelbase.dll", 0x20), (APP, 0x1C40))
+    assert [str(frame) for frame in path.frames] == ["app.exe+0x1c40"]
+    assert is_direct(path)
+    path = resolve((rf"{system}\ntdll.dll", 0x10), (rf"{system}\cmd.exe", 0x1C40), image=rf"{SYSTEM}\cmd.exe")
+    assert [str(frame) for frame in path.frames] == ["cmd.exe+0x1c40"]
 
 
 def test_request_that_a_windows_component_makes_for_the_program() -> None:

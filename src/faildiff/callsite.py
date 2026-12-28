@@ -8,9 +8,10 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .model import NO_CALL_PATH, Build, CallPath, Frame
+from .normalize import usual_path
 
 MAX_FRAMES = 5
 _KEY_FRAMES = 3  # the first frame alone is often a shared wrapper such as fopen in a runtime DLL
@@ -46,6 +47,7 @@ class ModuleMap:
     """Resolves the stacks of one process."""
 
     def __init__(self, modules: Iterable[Module], *, image_path: str, system_root: str, is_64bit_system: bool = True):
+        modules = (replace(m, path=usual_path(m.path, system_root)) for m in modules)
         self._modules = sorted(modules, key=lambda m: m.base)
         self._bases = [m.base for m in self._modules]
         self._user_limit = 0x8000_0000_0000 if is_64bit_system else 0x8000_0000

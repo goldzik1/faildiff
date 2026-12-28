@@ -10,6 +10,10 @@ program and one each of Python and Git. You can repeat it on your own computer.
 **Nothing has been recorded yet, so there is no result.** This page, all scripts and the expected causes
 in [cases.toml](cases.toml) were written first. The results will be added here, whatever they are.
 
+Only a trial came before, with a harmless command (`cmd.exe /c type input.txt`) and none of the cases below.
+It showed a mistake: logs from Windows Sandbox list the DLLs of Windows under another name, and faildiff
+took them for a part of the program. That is repaired.
+
 ## What is recorded
 
 [program](program) contains a small native program. It does what small applications do: it reads

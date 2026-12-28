@@ -13,7 +13,7 @@ from programs import acme
 from rundiff.report.content import Report
 from rundiff.report.jsonfile import render_json
 from rundiff.report.terminal import render_terminal, safe
-from synth import PC, VM, Capture, play, reads, runs, script
+from synth import PC, VM, Capture, Script, play, reads, runs, script
 
 TARGET = r"C:\Acme\db.sqlite"
 GOOD = script(*reads(8, "before"), ("CreateFile", TARGET, {"at": 0x1C40}), *reads(8, "after"))
@@ -196,6 +196,27 @@ def test_control_characters_never_reach_the_terminal(lab: Lab) -> None:
     assert not any(ord(c) < 32 and c != "\n" for c in text)
     assert "\u202e" not in text
     assert r"\x1b[2K\x1b]0;owned\x07\r\u202egnp.exe\n" in text
+
+
+def test_name_of_a_network_field_is_escaped_too(lab: Lab) -> None:
+    """Procmon writes these names into the log, so whoever made the file can put anything there."""
+    evil = "\x1b[2J\r\nNo difference found.\n"
+
+    def client(value: str) -> Script:
+        connect = ("TCP Connect", "192.0.2.10:50001 -> 198.51.100.1:443", {evil: value})
+        return script(*reads(8), connect, *reads(8, "after"))
+
+    text = render_terminal(lab.compare(runs(client("1")), play(client("2"), 9)))
+    assert r"\x1b[2J\r\nNo difference found.\n" in text
+    assert "\x1b" not in text
+    assert "No difference found." not in text.splitlines()
+
+
+def test_what_cannot_be_seen_is_made_visible() -> None:
+    """Otherwise two different paths look the same, or the end of a path stands in a line of its own."""
+    assert safe("a\u3164\ufe0f\u2800\U000e0100.dll") == r"a\u3164\ufe0f\u2800\U000e0100.dll"
+    assert safe(f"a{' ' * 200}No difference found.") == "a<200 blanks>No difference found."
+    assert safe("two  blanks") == "two  blanks"
 
 
 def test_colour_is_only_added_around_the_text(lab: Lab) -> None:

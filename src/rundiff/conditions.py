@@ -197,17 +197,17 @@ def _modules(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Conditio
     if not all(block for group in groups for block in group):
         return []
     common = set.intersection(*(set(block) for group in groups for block in group))
-    own: list[tuple[str, Build, Build]] = []
+    own: list[tuple[tuple[str, Build], tuple[str, Build]]] = []
     of_windows = 0
     for path in sorted(common - {shape(good[0].images[good[0].run.targets[0]])}):
-        first, second = ({block[path].identity for block in group} for group in groups)
+        first, second = ({block[path][1].identity for block in group} for group in groups)
         if len(first) != 1 or first & second or "" in first | second:
             continue
         if path.startswith(_OF_WINDOWS):
             of_windows += 1
         else:
-            own.append((path, groups[0][0][path], groups[1][0][path]))
-    found = [Condition(f"Build of {path}", [_describe(a)], [_describe(b)]) for path, a, b in own[:_NAMED_FILES]]
+            own.append((groups[0][0][path], groups[1][0][path]))
+    found = [Condition(f"Build of {path}", [_describe(a)], [_describe(b)]) for (path, a), (_, b) in own[:_NAMED_FILES]]
     if (rest := len(own) - _NAMED_FILES) > 0:
         found.append(Condition("Builds of other DLLs", [counted(rest, "more file")], ["in another build"]))
     if of_windows:
@@ -215,5 +215,6 @@ def _modules(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Conditio
     return found
 
 
-def _loaded(run: Prepared) -> dict[str, Build]:
-    return {shape(run.normalizer.mask(path)): build for path, build in _target(run.run).modules.items()}
+def _loaded(run: Prepared) -> dict[str, tuple[str, Build]]:
+    """Path as recorded and build of each DLL, by its normalized path."""
+    return {shape(run.normalizer.mask(path)): (path, build) for path, build in _target(run.run).modules.items()}

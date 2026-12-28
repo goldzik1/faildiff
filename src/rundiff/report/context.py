@@ -143,7 +143,8 @@ class _Stream:
 
     def _siblings(self, process: int) -> list[int]:
         if process not in self._by_process:
-            self._by_process[process] = [i for i, event in enumerate(self.run.events) if event.process == process]
+            spots, spot_of = self.view.prepared.spots, self.view.prepared.spot_of
+            self._by_process[process] = [i for i, spot in enumerate(spot_of) if spots[spot].process == process]
         return self._by_process[process]
 
     def _pick(self, place: _Place, order: range, size: int) -> list[int]:
@@ -157,7 +158,7 @@ class _Stream:
 
     def _matters(self, position: int) -> bool:
         key = self.view.key_at(position)
-        if self.run.events[position].operation in _CLOSING or self._lens.is_bookkeeping(key):
+        if key.operation in _CLOSING or self._lens.is_bookkeeping(key):
             return False
         if self.is_reference or self._noise.seen_in(key):
             return self._noise.is_stable(key)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 
 from ..differences import Kind
@@ -19,12 +20,28 @@ _COLOURS = {
 }  # fmt: skip
 _MARK_COLOURS = {"-": "red", "+": "green", "!": "yellow"}
 
+# Printable for Python, but nothing appears: Default_Ignorable_Code_Point outside category Cf, from
+# DerivedCoreProperties.txt of Unicode 16, and the braille pattern without dots.
+_INVISIBLE = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
+_LONG_BLANK = re.compile(" {9,}")
+
 
 def safe(text: str) -> str:
-    """Make control characters visible. An escape sequence in a file name could rewrite the terminal."""
-    if text.isprintable():
-        return text
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+    """Make visible what a terminal would obey or not show.
+
+    An escape sequence in a file name could rewrite the terminal, and many blanks could push
+    the rest of a name into a line of its own, where it looks like a sentence of the report.
+    """
+    if not text.isprintable():
+        text = "".join(c if c.isprintable() else _escaped(c) for c in text)
+    text = _INVISIBLE.sub(lambda match: _escaped(match.group()), text)
+    return _LONG_BLANK.sub(lambda match: f"<{len(match.group())} blanks>", text)
+
+
+def _escaped(character: str) -> str:
+    return character.encode("unicode_escape").decode("ascii")
 
 
 def render_terminal(report: Report, *, colour: bool = False, width: int | None = None) -> str:
@@ -103,7 +120,7 @@ class _Writer:
     @staticmethod
     def _field(name: str, value: str) -> Iterator[str]:
         if value:
-            yield f"  {name:<{_LABEL}} {safe(value)}"
+            yield f"  {safe(name):<{_LABEL}} {safe(value)}"
 
     @staticmethod
     def _behaviour(item: Item, side: Side | None, *, is_good: bool, runs: int) -> str:

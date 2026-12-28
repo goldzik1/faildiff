@@ -258,7 +258,7 @@ def test_dll_of_another_build_is_named(lab: Lab) -> None:
 
     report = lab.compare(runs(app), play(app, 9, version="3.0"))
     assert report.differences == 0
-    good, bad = conditions(report)[r"Build of c:\acme\engine.dll"]
+    good, bad = conditions(report)[r"Build of C:\Acme\engine.dll"]
     assert "version 2.0" in good[0]
     assert "version 3.0" in bad[0]
     assert conditions(report)["Windows DLLs"][0] == ["2 files"]

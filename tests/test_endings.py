@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
 
 from conftest import Lab
 from rundiff.differences import Kind
+from rundiff.endings import endings_of
+from rundiff.model import TICKS_PER_SECOND, Event, Process, Run
 from rundiff.report.terminal import render_terminal
 from synth import Capture, play, reads, runs, script
 
@@ -99,3 +104,31 @@ def test_bad_runs_that_crash_in_two_ways(lab: Lab) -> None:
     bad = [play(script(*STEPS, status=CRASH), 8), play(script(*STEPS, status=5), 9)]
     report = lab.compare(runs(script(*STEPS)), bad)
     assert report.other_ending == "exit code 0xC0000005 (access violation) or exit code 5 instead of exit code 0"
+
+
+def test_every_start_has_its_own_ending_and_the_log_is_read_once() -> None:
+    """A program can start thousands of times in a log with a million events."""
+
+    class Events(list[Event]):
+        readings = 0
+
+        def __iter__(self) -> Iterator[Event]:
+            self.readings += 1
+            return super().__iter__()
+
+    second = TICKS_PER_SECOND
+    events = Events(
+        [
+            Event(1, 0, 1, "Process Exit", "", "SUCCESS", {"Exit Status": "0"}, time=1 * second),
+            Event(2, 1, 1, "CreateFile", r"C:\Acme\a.txt", "SUCCESS", time=2 * second),
+            Event(3, 2, 1, "CreateFile", r"C:\Acme\b.txt", "", time=99 * second),
+        ]
+    )
+    processes = [Process(pid, "app.exe") for pid in (8, 12, 16)]
+    run = Run("a", Path("a"), "PML", processes, events, targets=[0, 1, 2], end_time=100 * second)
+    assert [(ending.text, ending.waiting) for ending in endings_of(run)] == [
+        ("exit code 0", None),
+        ("no exit in the log, silent for the last 98 s of the capture", None),
+        ("no exit in the log, active until the capture ended", 2),
+    ]
+    assert events.readings == 1

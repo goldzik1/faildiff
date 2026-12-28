@@ -146,6 +146,12 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
         information_class = detail.get("information class", 2)
         head = _info(path) + b"\0\0" + struct.pack("<II", detail.get("Length", 144), information_class)
         return REGISTRY, 5, head + _text(path), extra
+    if op == "RegEnumValue":
+        name, data = _text(detail["Name"]), _text(detail["Data"]) + b"\0\0"
+        # KEY_VALUE_FULL_INFORMATION: title index, type, offset of the data, length of the data, length of the name
+        extra = struct.pack("<IIIII", 0, REG_TYPES["REG_SZ"], 20 + len(name), len(data), len(name)) + name + data
+        head = _info(path) + b"\0\0" + struct.pack("<III", 220, detail.get("Index", 0), 1)
+        return REGISTRY, 6, head + _text(path), extra
     if op == "RegEnumKey":
         extra = b""
         if ok:
@@ -232,7 +238,9 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
         ends = [end.rsplit(":", 1) for end in path.split(" -> ")]
         flags = 0b100 | sum(1 << side for side, (ip, _) in enumerate(ends) if "." in ip)
         body = struct.pack("<H2xI", flags, detail.get("Length", 0)) + b"".join(_ip(ip) for ip, _ in ends)
-        return NETWORK, number, body + struct.pack("<HH", *(int(port) for _, port in ends)), b""
+        body += struct.pack("<HH", *(int(port) for _, port in ends))
+        more = [text for name, value in detail.items() if name != "Length" for text in (name, value)]
+        return NETWORK, number, body + b"".join(_text(text) + b"\0\0" for text in more), b""
     raise ValueError(f"the synthetic writer cannot encode {op!r}")
 
 

@@ -53,11 +53,11 @@ _USER_CLASSES = re.compile(r"^hku\\<sid>_classes(?=\\|$)")
 _USER_HIVE = re.compile(r"^hku\\<sid>(?=\\|$)")
 _EPHEMERAL_PORT = 49152
 _BUILT_IN_DOMAINS = frozenset(
-    {"nt authority", "nt service", "window manager", "font driver host", "builtin", "iis apppool"}
+    {"nt authority", "nt service", "nt virtual machine", "window manager", "font driver host", "builtin", "iis apppool"}
 )
 
 # Account names that also occur as ordinary words in paths. The profile folder is replaced anyway.
-_COMMON_WORDS = frozenset(
+COMMON_WORDS = frozenset(
     {
         "admin", "administrator", "app", "apps", "data", "default", "demo", "dev", "developer", "guest", "home",
         "local", "public", "root", "sandbox", "service", "setup", "sys", "system", "temp", "test", "tester", "user",
@@ -131,7 +131,7 @@ class Normalizer:
             name = places.program.lower()
             stem = name.rpartition(".")[0]
             rules.append((_whole(name), "<program>"))
-            if len(stem) > 3 and stem not in _COMMON_WORDS:
+            if len(stem) > 3 and stem not in COMMON_WORDS:
                 rules.append((_whole(stem), "<program>"))
         if places.mixes_bitness:
             rules += _BITNESS
@@ -201,7 +201,7 @@ def _own_folders(run: Run) -> Iterable[tuple[str, str]]:
 
 def _users(run: Run) -> set[str]:
     names = {account_name(process.user) for process in run.processes}
-    return {name for name in names if len(name) > 2 and name not in _COMMON_WORDS}
+    return {name for name in names if len(name) > 2 and name not in COMMON_WORDS}
 
 
 def account_name(user: str) -> str:

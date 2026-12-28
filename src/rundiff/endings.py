@@ -35,32 +35,40 @@ _FIRST_STATUS = 0x4000_0000  # larger codes are NTSTATUS or exception codes, usu
 
 @dataclass(frozen=True, slots=True)
 class Ending:
-    label: str
     has_exited: bool
     status: str  # as recorded, "" when unknown
     text: str
+    waiting: int | None = None  # position of the request that a program without an exit still waits for
 
 
 def endings_of(run: Run) -> list[Ending]:
     """One ending for each start of the program, oldest first."""
-    exits = {event.process: event for event in reversed(run.events) if event.operation == "Process Exit"}
+    targets = set(run.targets)
+    exits: dict[int, str] = {}  # process -> recorded status
+    last: dict[int, int] = {}  # process -> time of its last event
+    waiting: dict[int, int] = {}  # process -> position of its last request without an answer
+    for position, event in enumerate(run.events):
+        if event.process in targets:
+            last[event.process] = event.time
+            if not event.result:
+                waiting[event.process] = position
+            if event.operation == "Process Exit":
+                exits.setdefault(event.process, (event.detail or {}).get(EXIT_STATUS, ""))
     found = []
-    for number, target in enumerate(run.targets, 1):
-        label = run.label if len(run.targets) == 1 else f"{run.label}, start {number}"
-        if event := exits.get(target):
-            status = (event.detail or {}).get(EXIT_STATUS, "")
-            found.append(Ending(label, True, status, describe_exit(status)))
+    for target in run.targets:
+        if target in exits:
+            found.append(Ending(True, exits[target], describe_exit(exits[target])))
         else:
-            found.append(Ending(label, False, "", f"no exit in the log, {_last_sign(run, target)}"))
+            silence = run.end_time - last.get(target, run.end_time)
+            found.append(Ending(False, "", f"no exit in the log, {_last_sign(silence)}", waiting.get(target)))
     return found
 
 
-def other_ending(good: Sequence[Run], bad: Sequence[Run]) -> str:
+def other_ending(good: Sequence[Sequence[Ending]], bad: Sequence[Sequence[Ending]]) -> str:
     """How the bad runs end, and how the good ones do. Empty unless the good runs agree and no bad run is like them."""
-    groups = [[endings_of(run) for run in runs] for runs in (good, bad)]
-    has_codes = all(end.status or not end.has_exited for runs in groups for ends in runs for end in ends)
-    usual, *others = ([_in_short(end, has_codes) for end in ends] for ends in groups[0])
-    unusual = [[_in_short(end, has_codes) for end in ends] for ends in groups[1]]
+    has_codes = all(end.status or not end.has_exited for ends in (*good, *bad) for end in ends)
+    usual, *others = ([_in_short(end, has_codes) for end in ends] for ends in good)
+    unusual = [[_in_short(end, has_codes) for end in ends] for ends in bad]
     if any(set(ends) != set(usual) for ends in others) or any(set(ends) == set(usual) for ends in unusual):
         return ""
     # A program can start several times. The start that ends in another way tells the most.
@@ -83,10 +91,11 @@ def describe_exit(status: str) -> str:
     return f"exit code {f'0x{code:08X}' if code >= _FIRST_STATUS else code}" + (f" ({meaning})" if meaning else "")
 
 
-def _last_sign(run: Run, target: int) -> str:
-    events = [event for event in run.events if event.process == target]
-    silence = (run.end_time - events[-1].time) / TICKS_PER_SECOND if events else 0
-    is_silent = silence >= _SILENCE
-    text = f"silent for the last {silence:.0f} s of the capture" if is_silent else "active until the capture ended"
-    waiting = next((event for event in reversed(events) if not event.result), None)
-    return text + (f", still waiting for {waiting.operation} {waiting.path}" if waiting else "")
+def _last_sign(silence: int) -> str:
+    """`silence` is the time without any event of the program before the log ends."""
+    seconds = silence / TICKS_PER_SECOND
+    return (
+        f"silent for the last {seconds:.0f} s of the capture"
+        if seconds >= _SILENCE
+        else "active until the capture ended"
+    )

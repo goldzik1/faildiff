@@ -128,6 +128,7 @@ class Run:
     events: Sequence[Event]  # only processes in scope, in log order
     targets: list[int]  # processes named by the user, oldest first; compare() puts one first that all runs have
     included: frozenset[int] = frozenset()  # processes added with --include-process
+    unseen: frozenset[int] = frozenset()  # processes that the program started and that have no event in the log
     host: Host = field(default_factory=Host)
     has_threads: bool = True
     has_details: bool = True

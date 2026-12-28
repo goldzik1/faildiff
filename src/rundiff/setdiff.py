@@ -32,8 +32,8 @@ class SetComparison:
         self.bookkeeping: list[Difference] = []  # done by Windows around every start, not ranked
         good_roles = [set(view.cast.values()) for view in lens.good]
         bad_roles = [set(view.cast.values()) for view in lens.bad]
-        self._lost_roles = set.intersection(*good_roles) - set.union(*bad_roles)
-        self._extra_roles = set.intersection(*bad_roles) - set.union(*good_roles)
+        self._lost_roles = set.intersection(*good_roles) - set.union(*bad_roles) - lens.unseen
+        self._extra_roles = set.intersection(*bad_roles) - set.union(*good_roles) - lens.unseen
         for key in self._keys():
             if key.role in self._lost_roles or key.role in self._extra_roles:
                 continue

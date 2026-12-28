@@ -129,7 +129,7 @@ class _ProcessTable:
         self.processes: list[Process] = []
         self._owners: dict[int | None, list[int]] = {}  # PID -> its processes, in the order of their first rows
         self._parent_pids: list[int | None] = []
-        self._announced: dict[int, tuple[int, str, str]] = {}
+        self._announced: dict[int, tuple[int, str, str, int]] = {}  # PID -> parent, image, command line, row
         self._begun: set[int] = set()  # processes that start within the log
 
     def owner(self, row: dict[str, str], detail: dict[str, str], order: int) -> int:
@@ -155,11 +155,17 @@ class _ProcessTable:
                 process.environment = environment(detail.get("Environment", ""))
                 if self._parent_pids[index] is None:
                     self._parent_pids[index] = whole_number(detail.get("Parent PID", ""))
-        elif operation == "Process Create" and (child := whole_number(detail.get("PID", ""))) is not None:
-            self._announced[child] = (index, row["path"], detail.get("Command line", ""))
+        elif operation == "Process Create" and row["result"] == "SUCCESS":
+            if (child := whole_number(detail.get("PID", ""))) is not None:
+                self._announced[child] = (index, row["path"], detail.get("Command line", ""), order)
         elif operation == "Load Image" and row["path"].rpartition("\\")[2].lower() == name.lower():
             process.image_path = process.image_path or row["path"]
         return index
+
+    def add_unseen(self) -> None:
+        """Processes that a row announces and that have no row of their own, because a filter hid them."""
+        for pid, (_, image, _, order) in list(self._announced.items()):
+            self._add(pid, image.rpartition("\\")[2], {}, order)
 
     def link_parents(self) -> None:
         """Find the parents that are known only by PID. A child can act before its parent, so this needs all rows."""
@@ -179,7 +185,7 @@ class _ProcessTable:
         return owners[0] if owners and owners[0] not in self._begun else None
 
     def _add(self, pid: int, name: str, row: dict[str, str], order: int) -> int:
-        parent, image, line = self._announced.pop(pid, (None, "", ""))
+        parent, image, line, _ = self._announced.pop(pid, (None, "", "", 0))
         self._parent_pids.append(whole_number(row.get("parent pid", "")))
         self.processes.append(
             Process(
@@ -217,6 +223,7 @@ def load_csv(path: Path, selection: Selection) -> Run:
         last_clock = row.get("time of day", "")
     columns, skipped = set(rows.columns), rows.skipped
     tid_column = next((name for name in ("tid", "thread id") if name in columns), "")
+    table.add_unseen()
     table.link_parents()
     scope = select(table.processes, selection)
     computers = (table.processes[index].environment.get("COMPUTERNAME", "") for index in scope.targets)
@@ -273,7 +280,7 @@ def load_csv(path: Path, selection: Selection) -> Run:
         run.warnings.append(
             "no Parent PID column, so child processes are found only through Process Create and Process Start rows"
         )
-    return finish(run, selection)
+    return finish(run, selection, scope.members)
 
 
 def _forget_listings(run: Run, cut: set[tuple[int, str]]) -> None:

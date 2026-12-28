@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 from .details import LAST_CHANGE
 from .model import Build, Process, Run, counted, whole_number
-from .normalize import Masked, Normalizer, Places, Token, arguments, constants, render, shape
+from .normalize import Masked, Normalizer, Places, Surroundings, Token, arguments, constants, render, shape
 from .prepare import Prepared
 from .views import Lens
 
@@ -41,7 +41,9 @@ def places_of(runs: Sequence[Run]) -> list[Places]:
     """What each run needs translated so that the program is recognised in all of them."""
     targets = [_target(run) for run in runs]
     folders = [target.image_path.rpartition("\\")[0] for target in targets]
-    forms = {shape(Normalizer.for_run(run).mask(folder)) for run, folder in zip(runs, folders)}
+    elsewhere = Surroundings.of_all([Surroundings.of(run) for run in runs])
+    unchanged = Places(elsewhere=elsewhere)
+    forms = {shape(Normalizer.for_run(run, unchanged).mask(folder)) for run, folder in zip(runs, folders)}
     is_moved = all(folders) and len(forms) > 1
     is_renamed = len({target.name.lower() for target in targets}) > 1
     mixes_bitness = {target.is_64bit for target in targets} >= {True, False}
@@ -50,6 +52,7 @@ def places_of(runs: Sequence[Run]) -> list[Places]:
             folders={folder: "<appdir>"} if is_moved and _is_own_folder(run, folder) else {},
             program=target.name if is_renamed else "",
             mixes_bitness=mixes_bitness,
+            elsewhere=elsewhere,
         )
         for run, target, folder in zip(runs, targets, folders)
     ]
@@ -131,9 +134,9 @@ _TEXTS: tuple[tuple[str, Callable[[Process], str]], ...] = (
 
 
 def _program_path(run: Prepared) -> tuple[Masked, str]:
-    """Normalized without places_of(), which makes a moved or renamed program look the same everywhere."""
+    """Normalized without the rules that make a moved or renamed program look the same everywhere."""
     raw = _target(run.run).image_path
-    return Normalizer.for_run(run.run).mask(raw), raw
+    return Normalizer.for_run(run.run, Places(elsewhere=run.places.elsewhere)).mask(raw), raw
 
 
 def _text(run: Prepared, read: Callable[[Process], str]) -> tuple[Masked, str]:

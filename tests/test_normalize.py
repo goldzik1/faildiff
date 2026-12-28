@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from time import perf_counter
 
 import pytest
 
 from rundiff.model import Host, Process, Run
-from rundiff.normalize import Normalizer, NumberedForms, Places, arguments, render, shape
+from rundiff.normalize import Normalizer, NumberedForms, Places, Surroundings, arguments, render, shape
 
 SID = "S-1-5-21-1111-2222-3333"
 
@@ -108,7 +109,39 @@ def test_temp_folder_from_the_environment_wins() -> None:
     assert shape(rules(TEMP=r"D:\scratch").mask(r"D:\Scratch\x.txt")) == r"<temp>\x.txt"
 
 
-@pytest.mark.parametrize("name", ["admin", "test", "user"])
+def test_what_another_log_knows_is_used_only_where_it_is_needed() -> None:
+    elsewhere = Surroundings({r"d:\temp": "<temp>", r"d:\home\kim": "<profile>"}, frozenset({"kim"}), "synth-vm")
+    text = r"D:\Temp\kim\D:\Home\kim\synth-vm"
+    silent = rules(user="", computer="", places=Places(elsewhere=elsewhere))
+    assert shape(silent.mask(text)) == r"<temp>\<user>\<profile>\<host>"
+    informed = rules(user=r"SYNTH-PC\lee", places=Places(elsewhere=elsewhere), TEMP=r"E:\Temp")
+    assert shape(informed.mask(text)) == text.lower()
+
+
+def test_account_name_from_the_environment() -> None:
+    """A CSV log has a column for the account only when somebody adds it."""
+    assert shape(rules(user="", USERNAME="Kim").mask(r"C:\ProgramData\kim.lic")) == r"c:\programdata\<user>.lic"
+
+
+def test_longest_name_counts() -> None:
+    normalizer = rules(TEMP=r"C:\Windows\Temp", USERPROFILE=r"C:\Win")
+    texts = (r"C:\Windows\Temp\x", r"C:\Windows\Temporary\x", r"C:\Win\x", r"C:\Windowsill\x")
+    assert [shape(normalizer.mask(text)) for text in texts] == [
+        r"<temp>\x", r"<windir>\temporary\x", r"<profile>\x", r"c:\windowsill\x",
+    ]  # fmt: skip
+
+
+def test_thousands_of_accounts() -> None:
+    """A server can have them, and every one can occur in a path."""
+    processes = [Process(pid=4, name="a.exe", user=rf"CORP\user{number}x") for number in range(3000)]
+    normalizer = Normalizer.for_run(Run("a", Path("a"), "PML", processes, [], [0]))
+    start = perf_counter()
+    found = {shape(normalizer.mask(rf"C:\Shares\user{number}x\data\of\a\year.txt")) for number in range(3000)}
+    assert found == {r"c:\shares\<user>\data\of\a\year.txt"}
+    assert perf_counter() - start < 2
+
+
+@pytest.mark.parametrize("name", ["admin", "test", "user", "host", "profile"])
 def test_account_named_like_a_common_word(name: str) -> None:
     normalizer = rules(user=f"PC\\{name}")
     assert shape(normalizer.mask(rf"C:\ProgramData\{name}\x")) == rf"c:\programdata\{name}\x"

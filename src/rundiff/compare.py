@@ -12,7 +12,7 @@ from .details import event_class
 from .differences import Difference, Kind
 from .endings import Ending, endings_of
 from .identity import Key
-from .model import InputError, Run
+from .model import Event, InputError, Run
 from .noise import Habit, Noise, habits_of
 from .prepare import Prepared
 from .ranking import NO_BASELINE, Baseline, Entry, rank
@@ -199,14 +199,21 @@ def _drop_filtered_classes(runs: Sequence[Run]) -> tuple[list[Run], list[str]]:
     if not dropped:
         return list(runs), warnings
     kept = [
-        replace(run, events=[event for event in run.events if event_class(event.operation, event.path) not in dropped])
+        replace(
+            run, events=[e for e in run.events if event_class(e.operation, e.path) not in dropped or _is_end(run, e)]
+        )
         for run in runs
     ]
-    if empty := [run.label for run in kept if not run.events]:
+    if empty := [run.label for run in kept if all(_is_end(run, event) for event in run.events)]:
         raise InputError(
             f"the logs have no kind of event in common with {', '.join(empty)}. Was a capture filter active?"
         )
     return kept, warnings
+
+
+def _is_end(run: Run, event: Event) -> bool:
+    """The end of the program is told for each run, even if another log has no process events."""
+    return event.operation == "Process Exit" and event.process in run.targets
 
 
 def _warnings(good: Sequence[Run], bad: Sequence[Run], analysis: Analysis, folds: Sequence[Fold]) -> list[str]:
@@ -231,7 +238,7 @@ def _warnings(good: Sequence[Run], bad: Sequence[Run], analysis: Analysis, folds
             f"{program if len(bad_ends) > 1 else 'the program'} does not end in {', '.join(cut)}: "
             "missing operations may come after the end of the log"
             for program, ends in bad_ends.items()
-            if (cut := [label for label, end in ends.items() if not end.has_exited])
+            if (cut := [label for label, end in ends.items() if end.has_exited is False])
         ]
     if all(run.has_date for run in runs) and max(_start(run) for run in good) < min(_start(run) for run in bad):
         found.append(

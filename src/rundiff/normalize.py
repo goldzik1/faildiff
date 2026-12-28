@@ -16,7 +16,7 @@ Raw strings are never changed. Everything here produces keys for matching.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -68,9 +68,9 @@ _BUILT_IN_DOMAINS = frozenset(
 # Account names that also occur as ordinary words in paths. The profile folder is replaced anyway.
 COMMON_WORDS = frozenset(
     {
-        "admin", "administrator", "app", "apps", "data", "default", "demo", "dev", "developer", "guest", "home",
-        "local", "public", "root", "sandbox", "service", "setup", "sys", "system", "temp", "test", "tester", "user",
-        "users", "win", "windows", "work",
+        "admin", "administrator", "app", "apps", "data", "default", "demo", "dev", "developer", "guest", "home", "host",
+        "local", "machine", "profile", "program", "public", "root", "sandbox", "service", "setup", "sys", "system",
+        "temp", "test", "tester", "user", "users", "win", "windows", "work",
     }
 )  # fmt: skip
 
@@ -152,19 +152,45 @@ def arguments(command_line: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class Surroundings:
+    """What a log says about the computer and the account, in lower case."""
+
+    folders: Mapping[str, str] = field(default_factory=dict)  # directory -> placeholder
+    users: frozenset[str] = frozenset()
+    computer: str = ""
+
+    @classmethod
+    def of(cls, run: Run) -> Surroundings:
+        folders: dict[str, str] = {}
+        for folder, mark in _own_folders(run):
+            folders.setdefault(folder, mark)
+        return cls(folders, frozenset(_users(run)), run.host.computer.lower())
+
+    @classmethod
+    def of_all(cls, known: Sequence[Surroundings]) -> Surroundings:
+        folders = {folder: mark for each in reversed(known) for folder, mark in each.folders.items()}
+        users = frozenset().union(*(each.users for each in known))
+        return cls(folders, users, next((each.computer for each in known if each.computer), ""))
+
+
+@dataclass(frozen=True, slots=True)
 class Places:
     """Differences between the runs that are known before their events are read."""
 
     folders: Mapping[str, str] = field(default_factory=dict)  # directory -> placeholder
     program: str = ""  # file name of the program, when it is not the same in every run
     mixes_bitness: bool = False
+    elsewhere: Surroundings = field(default_factory=Surroundings)  # from all logs, for what this one does not show
+
+
+Replacement = tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]
 
 
 @dataclass(slots=True)
 class Normalizer:
     """Rules for one run, built from what its log says about its own environment."""
 
-    replacements: list[tuple[re.Pattern[str], str]]
+    replacements: list[Replacement]
     literals: set[str] = field(default_factory=set)
     temporary: set[str] = field(default_factory=set)  # literals of *.tmp names
     _cache: dict[tuple[str, bool, bool], Masked] = field(default_factory=dict)
@@ -172,14 +198,17 @@ class Normalizer:
     @classmethod
     def for_run(cls, run: Run, places: Places | None = None) -> Normalizer:
         places = places or Places()
-        folders = {folder.rstrip("\\").lower(): mark for folder, mark in places.folders.items()}
-        for folder, mark in _own_folders(run):
-            folders.setdefault(folder, mark)
-        longest_first = sorted(folders, key=len, reverse=True)
-        rules = [(_whole(folder), folders[folder]) for folder in longest_first if len(folder) > 3]
-        if len(run.host.computer) > 2:
-            rules.append((_whole(run.host.computer.lower()), "<host>"))
-        rules += [(_whole(name), "<user>") for name in sorted(_users(run), key=lambda name: (-len(name), name))]
+        own, elsewhere = Surroundings.of(run), places.elsewhere
+        # A log that begins after the start of the program does not show the environment.
+        is_shown = any(run.processes[index].environment for index in run.targets)
+        folders = {**({} if is_shown else elsewhere.folders), **own.folders}
+        folders |= {folder.rstrip("\\").lower(): mark for folder, mark in places.folders.items()}
+        folders = {folder: mark for folder, mark in folders.items() if len(folder) > 3}
+        rules: list[Replacement] = [(_whole(*folders), lambda match: folders[match.group()])] if folders else []
+        if len(computer := own.computer or elsewhere.computer) > 2:
+            rules.append((_whole(computer), "<host>"))
+        if users := own.users or elsewhere.users:
+            rules.append((_whole(*users), "<user>"))
         if places.program:
             name = places.program.lower()
             stem = name.rpartition(".")[0]
@@ -254,6 +283,7 @@ def _own_folders(run: Run) -> Iterable[tuple[str, str]]:
 
 def _users(run: Run) -> set[str]:
     names = {account_name(process.user) for process in run.processes}
+    names |= {run.processes[index].environment.get("USERNAME", "").lower() for index in run.targets}
     return {name for name in names if len(name) > 2 and name not in COMMON_WORDS}
 
 
@@ -263,8 +293,10 @@ def account_name(user: str) -> str:
     return "" if domain in _BUILT_IN_DOMAINS else name
 
 
-def _whole(text: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![0-9a-z]){re.escape(text)}(?![0-9a-z])")
+def _whole(*texts: str) -> re.Pattern[str]:
+    """Finds each of the texts, unless it is part of a longer word. One search for thousands of names is fast."""
+    longest_first = sorted(texts, key=lambda text: (-len(text), text))
+    return re.compile(rf"(?<![0-9a-z])(?:{'|'.join(map(re.escape, longest_first))})(?![0-9a-z])")
 
 
 def _endpoints(text: str) -> str:

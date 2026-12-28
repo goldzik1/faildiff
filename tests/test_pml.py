@@ -140,6 +140,12 @@ def test_event_that_is_unclear_without_its_detail_is_left_out(tmp_path: Path) ->
     assert "Detail could not be decoded for 1 event" in run.warnings
 
 
+def test_lengths_that_procmon_parser_takes_from_the_wrong_place(tmp_path: Path) -> None:
+    app = script(("FileSystemControl", r"\Device\NamedPipe\acme", {"ioctl": 0x11C017}))
+    event = next(e for e in load(play(app, 1).to_bytes(), tmp_path).events if e.operation == "FileSystemControl")
+    assert event.detail == {"Control": "FSCTL_PIPE_TRANSCEIVE"}
+
+
 def test_service_that_starts_a_child_for_the_program(tmp_path: Path) -> None:
     """After a UAC prompt, Process Create stands under the program, with a thread of the service that did the work."""
     log = Capture(1)

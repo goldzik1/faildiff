@@ -42,6 +42,7 @@ _PROCESS_CREATE, _THREAD_CREATE, _PROCESS_START = (1, 1), (1, 3), (1, 7)  # clas
 _NETWORK = 5
 _LONGEST_COMPUTER_NAME = 15  # the header has no room for more
 
+_MISREAD = ("WriteLength", "ReadLength")  # procmon-parser 0.4.0 takes them from the wrong place in 64-bit logs
 _HEX_FIELDS = frozenset(
     {
         "Image Base", "Image Size", "HandleTags", "UserFlags", "Wow64Flags", "IRP Flags", "Flags", "Arg1", "Arg2",
@@ -93,7 +94,7 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
         operation = REMOTE_THREAD if origin is _Origin.REMOTE else _operation(raw)
         event_path = raw.process.image_path if origin is _Origin.REMOTE else raw.path
         result = get_error_message(raw.result)
-        detail = {name: _text(name, value) for name, value in raw.details.items()}
+        detail = {name: _text(name, value) for name, value in raw.details.items() if name not in _MISREAD}
         reason = background_reason(operation, event_path, result, detail)
         if reason:
             run.dropped[reason] += 1
@@ -134,7 +135,7 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
         run.warnings.append(f"skipped {counted(events.unreadable, 'event')} that could not be decoded")
     if events.without_detail:
         run.warnings.append(f"Detail could not be decoded for {counted(events.without_detail, 'event')}")
-    return finish(run, selection)
+    return finish(run, selection, scope.members)
 
 
 def _open(path: Path, data: mmap.mmap) -> PMLStreamReader:

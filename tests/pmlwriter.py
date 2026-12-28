@@ -208,10 +208,10 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
         return FILE, 19, _file_detail(0, path, bytes(io)), b""
     if op == "IRP_MJ_CLOSE":
         return FILE, 22, _file_detail(0, path), b""
-    if op == "DeviceIoControl":
+    if op in ("DeviceIoControl", "FileSystemControl"):
         io = bytearray(60)
         struct.pack_into("<I", io, 28, detail.get("ioctl", 0x70000))
-        return FILE, 34, _file_detail(0, path, bytes(io)), b""
+        return FILE, 34 if op == "DeviceIoControl" else 33, _file_detail(0, path, bytes(io)), b""
     if op == "Load Image":
         body = struct.pack("<QI", detail["Image Base"], detail["Image Size"]) + _info(path) + b"\0\0" + _text(path)
         return PROCESS, 5, body, b""

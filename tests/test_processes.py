@@ -8,7 +8,9 @@ from dataclasses import replace
 import pytest
 
 from conftest import Lab
+from rundiff.identity import Role, title_of
 from rundiff.model import InputError
+from rundiff.report.content import Report
 from rundiff.report.terminal import render_terminal
 from synth import SECOND, Capture, Program, play, reads, runs, script
 
@@ -263,6 +265,83 @@ def test_one_more_helper_does_not_make_a_pool(lab: Lab) -> None:
 
     main = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED")).items[0]
     assert (main.path, main.process) == (r"C:\Acme\1.cfg", "app.exe > helper.exe #2")
+
+
+def hide(log: Capture, *images: str) -> Capture:
+    """Saved through a filter. The list of processes in a PML log still has all of them."""
+    log.writer.events = [event for event in log.writer.events if log.programs[event.process].image not in images]
+    return log
+
+
+@pytest.mark.parametrize("csv", [False, True], ids=["PML", "CSV"])
+@pytest.mark.parametrize("filtered", [0, 3], ids=["good", "bad"])
+def test_child_whose_events_a_filter_hid(lab: Lab, filtered: int, csv: bool) -> None:
+    """The log says that the program started it, so it is not missing. Only nobody knows what it did."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        parent = log.start()
+        child = log.start(HELPER, "--convert", by=parent)
+        tool = log.start(r"C:\Acme\tool.exe", by=child)
+        for operation, path in reads(20):
+            for process in (parent, child, tool):
+                process.main.do(operation, path.replace("part", process.image[8:11]))
+        parent.main.do("CreateFile", r"C:\Acme\data.db", result)
+        for process in (tool, child, parent):
+            process.exit()
+
+    def compare(result: str) -> Report:
+        logs = [*runs(app), play(app, 9, result=result)]
+        hide(logs[filtered], HELPER, r"C:\Acme\tool.exe")
+        paths = lab.save(logs, csv=csv)
+        return lab.compare(paths[:3], paths[3])
+
+    report = compare("SUCCESS")
+    assert report.differences == 0
+    hidden = "helper.exe" if csv else "helper.exe, tool.exe"  # only the helper could tell that it started a tool
+    assert any(
+        f"the log has no events of processes that the program started: {hidden}. They are not compared." in warning
+        for warning in report.warnings
+    )
+    report = compare("ACCESS DENIED")
+    assert [(item.process, item.path) for item in report.items] == [("app.exe", r"C:\Acme\data.db")]
+
+
+def test_child_of_a_process_whose_events_a_filter_hid(lab: Lab) -> None:
+    """All logs have the events of the child itself, so it is compared like any other process."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        parent = log.start()
+        child = log.start(HELPER, by=parent)
+        tool = log.start(r"C:\Acme\tool.exe", by=child)
+        tool.main.do("CreateFile", r"C:\Acme\data.db", result)
+        for process in (tool, child, parent):
+            process.exit()
+
+    main = lab.compare(runs(app), hide(play(app, 9, result="ACCESS DENIED"), HELPER)).items[0]
+    assert (main.process, main.path) == ("app.exe > helper.exe > tool.exe", r"C:\Acme\data.db")
+
+
+def test_pool_whose_events_a_filter_hid(lab: Lab) -> None:
+    def app(log: Capture) -> None:
+        parent = log.start()
+        pool = [log.start(HELPER, "--worker", by=parent) for _ in range(4)]
+        for operation, path in reads(40):
+            log.random.choice(pool).main.do(operation, path)
+        for process in (*pool, parent):
+            process.exit()
+
+    assert lab.compare(runs(app), hide(play(app, 9), HELPER)).differences == 0
+    good = runs(app)
+    assert lab.compare([hide(good[0], HELPER), *good[1:]], play(app, 9)).differences == 0
+
+
+def test_name_at_the_end_of_a_long_chain() -> None:
+    """Each process starts the next one. The names of all of them in every title would fill the memory."""
+    role = None
+    for number in range(5000):
+        role = Role(number, "child", "a.exe", "", role, title_of("a.exe", role, 0))
+    assert role and role.name.startswith("a.exe > ... > a.exe > ")
+    assert len(role.name) < 1100
 
 
 def test_process_without_a_path_is_named(lab: Lab) -> None:

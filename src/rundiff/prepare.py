@@ -115,19 +115,22 @@ class Prepared:
     def __init__(self, run: Run, places: Places | None = None, *, with_details: bool = True):
         """`with_details`: every log of the comparison has a Detail column, so it may be part of an operation's name."""
         self.run = run
-        self.normalizer = Normalizer.for_run(run, places)
+        self.places = places or Places()
+        self.normalizer = Normalizer.for_run(run, self.places)
         self._with_details = with_details
         self.spots: list[Spot] = []
         self.spot_of: list[int] = []  # event position -> spot
         self.threads: list[Thread] = []
         self.thread_of: list[int] = []  # event position -> thread, empty without TIDs
         self.place_in_thread: list[int] = []
+        self.children: dict[int, list[int]] = {}  # process -> those that it started
         self.arguments: dict[int, Masked] = {}  # process -> command line without the program
         self.images: dict[int, Masked] = {}  # process -> path of the program
         self.dated: dict[Masked, int] = {}  # file -> first event that tells when it was last changed
         self._content: dict[int, frozenset[tuple[str, str]]] = {}
         self._refused = self._find_refused()
         self._collect_spots()
+        self._collect_processes()
         self.literals = frozenset(self.normalizer.literals)
         self.temporary = frozenset(self.normalizer.temporary)
         if run.has_threads:
@@ -205,10 +208,23 @@ class Prepared:
             for name, value in compared_fields(event).items():
                 for item in value.split(ENTRY_SEPARATOR) if name == ENTRIES else (value,):
                     spot.note(name, mask(item, is_value=True), position)
-        for index in {spot.process for spot in self.spots} | set(self.run.targets):
+
+    def _collect_processes(self) -> None:
+        """Also those without an event: the log still says that they were started."""
+        for index, process in enumerate(self.run.processes):
+            if process.parent is not None:
+                self.children.setdefault(process.parent, []).append(index)
+        mask = self.normalizer.mask
+        todo = [*self.run.targets, *self.run.included]
+        while todo:
+            index = todo.pop()
+            if index in self.images:
+                continue
             process = self.run.processes[index]
             self.arguments[index] = mask(arguments(process.command_line), is_value=True)
             self.images[index] = mask(process.image_path or process.name)
+            if index not in self.run.included:
+                todo += self.children.get(index, ())
 
     def _collect_threads(self) -> None:
         main = self._main_threads()

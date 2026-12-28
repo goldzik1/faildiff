@@ -179,6 +179,7 @@ class Lens:
         if pools := Pools(self.roles, [view.work(self) for view in (self.good if len(good) > 1 else views)]):
             for view in views:
                 view.share_work(pools, self)
+        self.unseen = set().union(*(self._unseen_in(view, pools) for view in views))
         self.invented: set[str] = set()  # new names of bad runs that belong to a pattern although they do not fit it
         known = InventedNames([view.facts for view in self.good])
         for view in views:
@@ -200,7 +201,21 @@ class Lens:
         name = self.roles[role].name
         return f"{name} #1" if any(other.name == f"{name} #2" for other in self.roles) else name
 
+    def _unseen_in(self, view: View, pools: Pools) -> set[int]:
+        """Processes that this run had, or could have had, without any trace of what they did."""
+        unseen = {view.cast[index] for index in view.run.unseen if index in view.cast}
+        unseen |= {pools.of(role) for role in unseen}
+        busy = {key.role for key in view.facts} if unseen else set()
+        for role in self.roles if unseen else ():  # a parent comes before its children
+            if role.parent and role.parent.number in unseen:
+                unseen.add(role.number)
+            if role.number in busy:
+                unseen.discard(role.number)
+        return unseen
+
     def is_compared(self, key: Key) -> bool:
+        if key.role in self.unseen:
+            return False
         return is_compared(key.operation, key.path, of_target=self.roles[key.role].kind == "target")
 
     def is_bookkeeping(self, key: Key) -> bool:

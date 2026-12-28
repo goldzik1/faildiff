@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 
 from ..details import ENTRIES, ENTRY_SEPARATOR, EXIT_STATUS
 from ..model import InputError, Process, Run, whole_number
@@ -68,8 +68,15 @@ def tidy_detail(fields: Mapping[str, str]) -> dict[str, str] | None:
     return tidy
 
 
-def finish(run: Run, selection: Selection) -> Run:
-    """Checks that need the events of the finished run."""
+def finish(run: Run, selection: Selection, members: Set[int]) -> Run:
+    """Checks that need the events of the finished run. `members` are the processes in scope."""
+    run.unseen = frozenset(members - {event.process for event in run.events} - set(run.targets) - run.included)
+    if run.unseen:
+        names = listed(run.processes[index] for index in run.unseen)
+        run.warnings.append(
+            f"the log has no events of processes that the program started: {names}. They are not compared. "
+            "Was a capture filter active?"
+        )
     _drop_elevation_requests(run)
     started = {event.process for event in run.events if event.operation == "Process Start"}
     late = [run.processes[i] for i in run.targets if i not in started]

@@ -17,12 +17,13 @@ judgement. They are not fitted to data, and a score is not a probability.
    start belong to the pool as well.
 3. **Names.** Profile, TEMP, Windows folder, computer name, account name and account SID are always
    replaced. An account name of one or two characters, or one that is also a common word such as
-   `admin` or `user`, is replaced only in the path of the profile. GUIDs, dates, hex strings and
-   numbers with four or more digits are replaced only when the good runs do not agree on them, so a
-   CLSID that every good run opens stays a CLSID. Where the good runs have ever other numbers, the bad
-   run may have any number except 0. Random names such as `is-K3F9A.tmp` become a pattern
-   when good runs invent different ones. Servers are compared by address and port, because Process
-   Monitor finds their names only sometimes. All requests of one directory listing count as one
+   `admin` or `user`, is replaced only in the path of the profile. A log that begins after the program
+   was started does not show its profile and TEMP, so there the names from the other logs count. GUIDs,
+   dates, hex strings and numbers with four or more digits are replaced only when the good runs do not
+   agree on them, so a CLSID that every good run opens stays a CLSID. Where the good runs have ever
+   other numbers, the bad run may have any number except 0. Random names such as `is-K3F9A.tmp` become
+   a pattern when good runs invent different ones. Servers are compared by address and port, because
+   Process Monitor finds their names only sometimes. All requests of one directory listing count as one
    operation. All of this only decides what belongs together. The Result column is never changed, and
    the report shows the recorded text.
 4. **Noise.** Whatever differs between the good runs is noise. An operation is *stable* when every
@@ -50,8 +51,9 @@ Some things are left out on purpose:
 - Records that Windows keeps for itself around every program start (Prefetch, application
   compatibility). They are counted but not ranked.
 - Whatever one of the logs cannot tell: file, registry or process events that a capture filter kept
-  out of it, operations whose details could not be decoded, and all details when PML and CSV logs are
-  mixed. The report has a warning for each of them.
+  out of it, processes that the program started there and that have no event in the log, operations
+  whose details could not be decoded, and all details when PML and CSV logs are mixed. The report has a
+  warning for each of them.
 
 ## Points
 
@@ -163,8 +165,8 @@ recorded one after another, cannot show what another computer, another day or a 
 If all good runs end in the same way and no bad run ends like one of them, this is a significant
 difference of its own, without a score: another exit code, or no exit in the log. It is named in the
 first sentence only when nothing else stands out, because an exit code says that something went wrong
-but not where. A good log that stops before the program does cannot tell how the program ends, so the
-other good runs decide.
+but not where. A good log that stops before the program does, or that has no process events, cannot
+tell how the program ends, so the other good runs decide.
 
 ## Conditions
 

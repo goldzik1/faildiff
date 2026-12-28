@@ -303,7 +303,7 @@ def clocks(path: Path, times: list[str], *, last: str = "") -> Run:
     """A log of app.exe with one row for each time. `last` is a row of another process at the end."""
     lines = ['"Time of Day","Process Name","PID","Operation","Path","Result"']
     lines += [f'"{time}","app.exe","4","ReadFile","C:\\{number}","SUCCESS"' for number, time in enumerate(times)]
-    lines += [f'"{last}","other.exe","8","ReadFile","C:\\a","SUCCESS"'] if last else []
+    lines += [f'"{last}","other.exe","8","Thread Create","","SUCCESS"'] if last else []
     path.write_text("\n".join(lines))
     return load(path)
 

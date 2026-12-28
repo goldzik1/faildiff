@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
-from .identity import Key, Role
+from .identity import Key, Role, title_of
 from .normalize import VOLATILE
 
 _MOVING_SHARE = 0.25  # of the jobs that not everybody does. Two workers and two runs give 0.5 on average.
@@ -41,6 +41,10 @@ class Pools:
     def __bool__(self) -> bool:
         return bool(self._pool)
 
+    def of(self, role: int) -> int:
+        """The pool of a process, or the process itself."""
+        return self._pool.get(role, role)
+
     def __call__(self, key: Key) -> Key:
         pool = self._pool.get(key.role)
         return key if pool is None or key[1:] in self._own[key.role] else key._replace(role=pool)
@@ -52,9 +56,9 @@ class Pools:
         owner = self._roles[self._pool[parent]]
         known = self._helpers.setdefault((owner.number, image), {})
         if arguments not in known:
-            number = known[arguments] = len(self._roles)
-            title = f"{owner.name} > {name}" + (f" #{len(known)}" if len(known) > 1 else "")
-            self._roles.append(Role(number, "child", image, arguments, owner, title))
+            number = len(self._roles)
+            self._roles.append(Role(number, "child", image, arguments, owner, title_of(name, owner, len(known))))
+            known[arguments] = number
             self._pool[number], self._own[number] = number, frozenset()  # what it starts belongs to the pool as well
         return known[arguments]
 

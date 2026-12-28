@@ -21,6 +21,30 @@ def conditions(report: Report) -> dict[str, tuple[list[str], list[str]]]:
     return {condition.name: (condition.good, condition.bad) for condition in report.conditions}
 
 
+@pytest.mark.parametrize("csv", [False, True], ids=["PML", "CSV"])
+@pytest.mark.parametrize("late", [1, 3], ids=["good", "bad"])
+def test_log_that_begins_after_the_program_was_started(lab: Lab, late: int, csv: bool) -> None:
+    """It does not show the environment. The other logs know what the profile and TEMP are called."""
+    profile = r"C:\Users\kim.CORP"
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        names = [rf"{profile}\state.json", r"D:\Temp\acme.cache", rf"C:\ProgramData\Acme\{log.machine.computer}.lic"]
+        steps = [("CreateFile", name) for name in names]
+        last = ("CreateFile", rf"{profile}\data.db", result)
+        script(*steps, *BEFORE, last, environment={"USERPROFILE": profile, "TEMP": r"D:\Temp"})(log)
+
+    def compare(result: str) -> Report:
+        logs = [*runs(app), play(app, 9, result=result)]
+        first = next(i for i, event in enumerate(logs[late].writer.events) if event.path.endswith("state.json"))
+        del logs[late].writer.events[4:first]
+        paths = lab.save(logs, csv=csv, without=["User"])
+        return lab.compare(paths[:3], paths[3])
+
+    assert {item.operation for item in compare("SUCCESS").items} <= {"Load Image"}
+    main = compare("ACCESS DENIED").items[0]
+    assert (main.path, main.kind) == (rf"{profile}\data.db", "RESULT_CHANGED")
+
+
 def test_same_work_on_another_computer(lab: Lab) -> None:
     """Profile, TEMP, account ID and computer name differ. The program does the same."""
 

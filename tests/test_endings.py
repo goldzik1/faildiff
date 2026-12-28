@@ -10,7 +10,7 @@ import pytest
 from conftest import Lab
 from rundiff.differences import Kind
 from rundiff.endings import endings_of
-from rundiff.model import TICKS_PER_SECOND, Event, Process, Run
+from rundiff.model import TICKS_PER_SECOND, Event, InputError, Process, Run
 from rundiff.report.terminal import render_terminal
 from synth import Capture, play, reads, runs, script
 
@@ -64,6 +64,38 @@ def test_good_log_that_ends_before_the_program_does(lab: Lab) -> None:
     assert report.other_ending == "exit code 0xC0000005 (access violation) instead of exit code 0"
     assert report.is_significant
     assert lab.compare(good, play(script(*STEPS, status=None), 9)).other_ending == ""
+
+
+def without_process_events(log: Capture) -> Capture:
+    """Recorded with the button for process events switched off."""
+    hidden = ("Process ", "Thread ", "Load Image")
+    log.writer.events = [event for event in log.writer.events if not event.op.startswith(hidden)]
+    return log
+
+
+@pytest.mark.parametrize("csv", [False, True], ids=["PML", "CSV"])
+def test_one_good_log_without_process_events(lab: Lab, csv: bool) -> None:
+    """All the others still tell how the program ends, and nobody blames the one that cannot."""
+    first, second, third = runs(script(*STEPS))
+    logs = lab.save([first, without_process_events(second), third, play(script(*STEPS, status=3), 9)], csv=csv)
+    report = lab.compare(logs[:3], logs[3])
+    assert (report.differences, report.other_ending) == (0, "exit code 3 instead of exit code 0")
+    assert report.is_significant
+    assert not any("ends differently" in warning for warning in report.warnings)
+    assert [end.text for end in report.endings] == [
+        "exit code 0", "unknown, the log has no process events", "exit code 0", "exit code 3",
+    ]  # fmt: skip
+
+
+def test_bad_log_without_process_events(lab: Lab) -> None:
+    """It cannot tell how the program ended, which is something else than a program that did not end."""
+    good, bad = runs(script(*STEPS)), without_process_events(play(script(*STEPS, status=3), 9))
+    report = lab.compare(good, bad)
+    assert (report.other_ending, report.is_significant) == ("", False)
+    assert [end.text for end in report.endings][-2:] == ["exit code 0", "unknown, the log has no process events"]
+    assert not any("does not end in" in warning for warning in report.warnings)
+    with pytest.raises(InputError, match=r"no kind of event in common with run1\.pml"):
+        lab.compare([play(script(), 1)], without_process_events(play(script(*STEPS), 9)))
 
 
 def test_program_that_starts_itself_again(lab: Lab) -> None:
@@ -134,7 +166,8 @@ def test_every_start_has_its_own_ending_and_the_log_is_read_once() -> None:
         ]
     )
     processes = [Process(pid, "app.exe") for pid in (8, 12, 16)]
-    run = Run("a", Path("a"), "PML", processes, events, targets=[0, 1, 2], end_time=100 * second)
+    kinds = frozenset({"file", "process"})
+    run = Run("a", Path("a"), "PML", processes, events, [0, 1, 2], end_time=100 * second, event_classes=kinds)
     assert [(ending.text, ending.waiting) for ending in endings_of(run)] == [
         ("exit code 0", None),
         ("no exit in the log, silent for the last 98 s of the capture", None),

@@ -18,6 +18,7 @@ from .prepare import Prepared
 
 _SIMILAR = 0.5
 _MAX_CELLS = 10_000
+_LONGEST_NAME = 1000
 
 Content = frozenset[tuple[str, str]]
 
@@ -53,10 +54,6 @@ class RoleTable:
     def cast(self, prepared: Prepared) -> dict[int, int]:
         """Give each process of a run the number of its role."""
         processes = prepared.run.processes
-        children: dict[int, list[int]] = {}
-        for index, process in enumerate(processes):
-            if process.parent is not None:
-                children.setdefault(process.parent, []).append(index)
         cast: dict[int, int] = {}
         todo: list[tuple[list[int], Role | None, str]] = [
             (list(prepared.run.targets), None, "target"),
@@ -67,8 +64,8 @@ class RoleTable:
             group = sorted((i for i in group if i not in cast), key=lambda i: (processes[i].start_time, i))
             for index, role in self._pair(prepared, group, parent, kind).items():
                 cast[index] = role.number
-                if kind != "service" and index in children:
-                    todo.append((children[index], role, "child"))
+                if kind != "service" and index in prepared.children:
+                    todo.append((prepared.children[index], role, "child"))
         return cast
 
     def _pair(self, run: Prepared, group: list[int], parent: Role | None, kind: str) -> dict[int, Role]:
@@ -102,7 +99,7 @@ class RoleTable:
                 image=candidate.image,
                 arguments=candidate.arguments,
                 parent=parent,
-                name=_name(candidate, parent, twins[candidate.image]),
+                name=title_of(candidate.name, parent, twins[candidate.image]),
                 content=candidate.content,
             )
             self.roles.append(role)
@@ -116,8 +113,8 @@ class RoleTable:
 
     def look(self, run: Prepared, index: int) -> tuple[str, str]:
         """Image and arguments of a process, in a form that can be compared between runs."""
-        image = self._general_form(run.images.get(index, ())).rpartition("\\")[2]
-        return image, self._general_form(run.arguments.get(index, ()))
+        image = self._general_form(run.images[index]).rpartition("\\")[2]
+        return image, self._general_form(run.arguments[index])
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,9 +126,14 @@ class _Candidate:
     content: Content = field(repr=False)
 
 
-def _name(candidate: _Candidate, parent: Role | None, twins: int) -> str:
-    name = f"{candidate.name} #{twins + 1}" if twins else candidate.name
-    return f"{parent.name} > {name}" if parent else name
+def title_of(name: str, parent: Role | None, twins: int) -> str:
+    """Name of a process behind those of its ancestors. `twins` are the ones with the same name before it."""
+    own = f"{name} #{twins + 1}" if twins else name
+    if not parent:
+        return own
+    # A log can hold a chain of thousands of processes. All their names in each title would fill the memory.
+    above = parent.name if len(parent.name) <= _LONGEST_NAME else f"{parent.name.partition(' > ')[0]} > ..."
+    return f"{above} > {own}"
 
 
 def _grouped(

@@ -35,15 +35,15 @@ _FIRST_STATUS = 0x4000_0000  # larger codes are NTSTATUS or exception codes, usu
 
 @dataclass(frozen=True, slots=True)
 class Ending:
-    has_exited: bool
+    has_exited: bool | None  # None when the log has no process events at all
     status: str  # as recorded, "" when unknown
     text: str
     waiting: int | None = None  # position of the request that a program without an exit still waits for
 
     @property
     def is_known(self) -> bool:
-        """False when the program ended and the log does not say with which code."""
-        return bool(self.status) or not self.has_exited
+        """False when the log does not say with which code the program ended, or whether it did."""
+        return bool(self.status) or self.has_exited is False
 
 
 def endings_of(run: Run) -> list[Ending]:
@@ -63,6 +63,8 @@ def endings_of(run: Run) -> list[Ending]:
     for target in run.targets:
         if target in exits:
             found.append(Ending(True, exits[target], describe_exit(exits[target])))
+        elif "process" not in run.event_classes:
+            found.append(Ending(None, "", "unknown, the log has no process events", waiting.get(target)))
         else:
             silence = run.end_time - last.get(target, run.end_time)
             found.append(Ending(False, "", f"no exit in the log, {_last_sign(silence)}", waiting.get(target)))
@@ -72,8 +74,12 @@ def endings_of(run: Run) -> list[Ending]:
 def other_ending(good: Sequence[Sequence[Ending]], bad: Sequence[Sequence[Ending]]) -> str:
     """How the bad runs end, and how the good ones do. Empty unless the good runs agree and no bad run is like them.
 
-    A good log that ends before the program does cannot tell how the program ends.
+    A good log that ends before the program does cannot tell how the program ends, and one without process events
+    tells nothing at all.
     """
+    good = [ends for ends in good if all(end.has_exited is not None for end in ends)]
+    if not good or any(end.has_exited is None for ends in bad for end in ends):
+        return ""
     has_codes = all(end.is_known for ends in (*good, *bad) for end in ends)
     finished = [ends for ends in good if all(end.has_exited for end in ends)]
     usual, *others = ([_in_short(end, has_codes) for end in ends] for ends in finished or good)

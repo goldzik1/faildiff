@@ -7,6 +7,8 @@ They only support noise learning. Two groups:
 * Volatile tokens: GUIDs, dates, hex strings, long numbers. They are replaced only when
   the good runs do not agree on the literal. A CLSID that every good run opens is a
   constant; masking it would merge all COM lookups and hide a missing registration.
+  Numbers below 1000 are never replaced, because small numbers tend to mean something.
+  NumberedForms accepts them where good runs have ever other numbers.
 
 Raw strings are never changed. Everything here produces keys for matching.
 """
@@ -40,12 +42,13 @@ _TOKENS = re.compile(
         (?:[-_ t.]?[0-2][0-9][-_.:]?[0-5][0-9](?:[-_.:]?[0-5][0-9])?)?(?![0-9]))
   | (?P<tmp>(?<![^\\])(?:~df|[a-z]{1,3})(?=[0-9a-f]*[0-9])[0-9a-f]{1,16}(?=\.tmp(?![^\\])))
   | (?P<hex>0x[0-9a-f]+(?![0-9a-z]))
+  | (?P<n>(?<![0-9a-z])[0-9]{4,}(?![0-9a-z]))
   | (?P<id>(?<![0-9a-z])(?=[a-f]*[0-9])[0-9a-f]{8,}(?![0-9a-z]))
   | (?P<volume>(?<=\\harddiskvolume)[0-9]+)
-  | (?P<n>(?<![0-9a-z])[0-9]{4,7}(?![0-9a-z]))
     """,
     re.VERBOSE,
 )
+_NUMBERS = re.compile(r"(<n>|<id>|(?<![0-9a-z])[0-9]+(?![0-9a-z]))")
 _ACCOUNT_SID = re.compile(r"s-1-(?:5-21|5-5|12-1)(?:-[0-9]+)+")
 _FIRST_USER_RID = 1000  # smaller numbers are built-in accounts and groups with a fixed meaning
 _CONTROL_SET = re.compile(r"^(hklm\\system\\)controlset\d{3}(?=\\|$)")
@@ -88,6 +91,41 @@ def constants(literal_sets: Iterable[AbstractSet[str]]) -> frozenset[str]:
     """Literals that every one of the given runs contains."""
     sets = list(map(frozenset, literal_sets))
     return frozenset.intersection(*sets) if sets else frozenset()
+
+
+class NumberedForms:
+    """Finds the form that a name or value is one more example of: `job-<n>` for `job-812`.
+
+    `<n>` in a form says that the good runs have ever other numbers there. Then the count of digits
+    means nothing. Only 0 is left out, because it often says that there is nothing.
+    """
+
+    def __init__(self, forms: Iterable[str]):
+        self._forms: dict[tuple[str, ...], list[tuple[str, list[str]]]] = {}  # text between the numbers -> forms
+        for form in forms:
+            if "<n>" in form or "<id>" in form:
+                parts = _NUMBERS.split(form)
+                self._forms.setdefault(tuple(parts[::2]), []).append((form, parts[1::2]))
+
+    def __bool__(self) -> bool:
+        return bool(self._forms)
+
+    def find(self, text: str) -> str | None:
+        parts = _NUMBERS.split(text)
+        found = self._forms.get(tuple(parts[::2]), ())
+        return next((form for form, numbers in found if all(map(_is_example, parts[1::2], numbers))), None)
+
+
+def _is_example(number: str, form: str) -> bool:
+    if form == "<n>" and number.isdigit():
+        return number.strip("0") != ""
+    return number == form or (form == "<id>" and number == "<n>")  # a hex string can have no letter by accident
+
+
+def in_known_form(values: AbstractSet[str], known: AbstractSet[str]) -> set[str]:
+    """The values of a bad run. One that is another example of a known form is replaced by that form."""
+    forms = NumberedForms(known if values - known else ())
+    return {value if value in known else forms.find(value) or value for value in values}
 
 
 def arguments(command_line: str) -> str:

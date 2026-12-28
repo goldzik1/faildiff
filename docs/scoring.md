@@ -17,7 +17,8 @@ judgement. They are not fitted to data, and a score is not a probability.
    replaced. An account name of one or two characters, or one that is also a common word such as
    `admin` or `user`, is replaced only in the path of the profile. GUIDs, dates, hex strings and
    numbers with four or more digits are replaced only when the good runs do not agree on them, so a
-   CLSID that every good run opens stays a CLSID. Random names such as `is-K3F9A.tmp` become a pattern
+   CLSID that every good run opens stays a CLSID. Where the good runs have ever other numbers, the bad
+   run may have any number except 0. Random names such as `is-K3F9A.tmp` become a pattern
    when good runs invent different ones. Servers are compared by address and port, because Process
    Monitor finds their names only sometimes. All requests of one directory listing count as one
    operation. All of this only decides what belongs together. The Result column is never changed, and

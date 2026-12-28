@@ -58,6 +58,36 @@ def test_random_name_that_looks_like_a_number(lab: Lab, names: tuple[str, ...]) 
     assert lab.compare(logs[:3], logs[3]).differences == 0
 
 
+@pytest.mark.parametrize(
+    "numbers",
+    [(12345678, 23456789, 34567891, 9876543), (1234, 2345, 3456, 812), (812, 1234, 2345, 34567891)],
+    ids=["shorter", "small", "longer"],
+)
+def test_number_with_another_count_of_digits(lab: Lab, numbers: tuple[int, ...]) -> None:
+    """Process IDs, counters and times since the start of Windows are other numbers in every run."""
+
+    def app(log: Capture, *, number: int) -> None:
+        counter = ("RegQueryValue", r"HKCU\Software\Acme\Counter", {"Type": "REG_DWORD", "Data": number})
+        script(*BEFORE, ("CreateFile", rf"C:\Acme\job-{number}.lock"), counter)(log)
+        helper = log.start(r"C:\Acme\helper.exe", f"--port {number}", by=log.programs[0])
+        helper.main.do("ReadFile", r"C:\Acme\helper.ini")
+        helper.exit()
+
+    logs = [play(app, seed, number=number) for seed, number in enumerate(numbers, 1)]
+    assert lab.compare(logs[:3], logs[3]).differences == 0
+
+
+def test_zero_is_no_number_like_the_others(lab: Lab) -> None:
+    def app(log: Capture, *, size: int | None = None) -> None:
+        size = log.random.randrange(1000, 90_000) if size is None else size
+        query = ("QueryStandardInformationFile", r"C:\Acme\cache.db", {"EndOfFile": size})
+        script(*BEFORE, query, *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9, size=0))
+    assert [item.path for item in report.items] == [r"C:\Acme\cache.db"]
+    assert report.items[0].changes[0].bad == ["0"]
+
+
 @pytest.mark.parametrize("kind", ["GUID", "time stamp", "hash"])
 def test_form_that_marks_an_invented_name_needs_one_good_run(lab: Lab, kind: str) -> None:
     """One run cannot show which names change. For these forms the bad run is enough to tell."""

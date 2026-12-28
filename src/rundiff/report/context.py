@@ -11,6 +11,7 @@ from itertools import islice
 from ..align import align
 from ..compare import Analysis
 from ..differences import Kind
+from ..normalize import in_known_form
 from ..views import View
 
 _WINDOW = 200  # steps in which the place is looked for where both runs go on alike
@@ -156,8 +157,11 @@ class Surroundings:
         """The request is part of a difference in its data. A program can make it again and again."""
         if (good_event, bad_event) in self._other_data:
             return True  # also when both values are hidden by now
-        fields = self._changed_fields.get(self._good.view.key_at(good_event), ())
-        return any(self._good.data(good_event, field) != self._bad.data(bad_event, field) for field in fields)
+        for field in self._changed_fields.get(self._good.view.key_at(good_event), ()):
+            expected = self._good.data(good_event, field)
+            if in_known_form(self._bad.data(bad_event, field), expected) != expected:
+                return True
+        return False
 
 
 class _Stream:

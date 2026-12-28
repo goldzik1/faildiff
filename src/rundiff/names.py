@@ -18,6 +18,8 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
+from .normalize import NumberedForms
+
 _SEPARATORS = re.compile(r"([^0-9a-z<>]+)")
 # Path.GetRandomFileName of .NET. The extension is random too, so one that means something is no example.
 _RANDOM_8_3 = re.compile(
@@ -27,9 +29,11 @@ _RANDOM_8_3 = re.compile(
 )
 _PYTHON = re.compile(r"tmp[a-z0-9_]{8}(?P<suffix>(?:[^a-z0-9_].*)?)")  # tempfile, "_" is not a separator here
 _WILDCARD = re.compile(r"[*?]")
-_NUMBER = "<n>"  # normalize.py writes this for four to seven digits that stand alone
+_NUMBER = "<n>"  # normalize.py writes this for four or more digits that stand alone
 _MAX_DEPTH = 48
 _CERTAIN = 12  # with fewer sample characters, hex digits can look like a decimal number by accident
+
+_NOTHING = NumberedForms(())
 
 Tree = dict[str, "Tree"]
 
@@ -49,6 +53,7 @@ class _Node:
     """What is known about one directory."""
 
     names: dict[str, _Node] = field(default_factory=dict)
+    numbered: NumberedForms = field(default_factory=lambda: _NOTHING)  # those of the names that contain a number
     patterns: list[tuple[NamePattern, _Node]] = field(default_factory=list)  # most specific first
     by_start: dict[str, list[int]] = field(default_factory=dict)  # constant start of a pattern -> its positions
     lengths: set[int] = field(default_factory=set)  # of these starts
@@ -63,6 +68,8 @@ class _Node:
         """General form of a name and what is below it. A directory can have thousands of patterns to try."""
         if name in self.names:
             return name, self.names[name]
+        if self.numbered and (form := self.numbered.find(name)):
+            return form, self.names[form]
         for position in sorted(i for length in self.lengths for i in self.by_start.get(name[:length], ())):
             pattern, below = self.patterns[position]
             if pattern.accepts(name):
@@ -98,6 +105,8 @@ class NamePatterns:
         for name in sorted(seen):
             if seen[name] > 1:
                 node.names[name] = self._merge(_below(entries, [{name}] * len(runs)), f"{where}{name}\\")
+        if numbered := NumberedForms(node.names):
+            node.numbered = numbered
         found = _patterns([[name for name in group if seen[name] == 1] for group in names])
         for pattern, members in sorted(found, key=lambda pair: (-pair[0].fixed, pair[0].text)):
             self.learned.append(where + pattern.text)
@@ -225,5 +234,5 @@ def _wild(samples: list[str], runs: int, is_temporary: bool) -> str:
         characters = "0-9a-f" if re.fullmatch(r"[0-9a-f]+", text) and len(text) >= _CERTAIN else "0-9a-z"
         # GetTempFileName writes one to four hex digits.
         shortest, longest = 1 if is_temporary and longest < 6 else max(1, shortest - 1), longest + 1
-    number = f"|{_NUMBER}" if shortest <= 7 and longest >= 4 else ""
+    number = f"|{_NUMBER}" if longest >= 4 else ""
     return f"(?:[{characters}]{{{shortest},{longest}}}{number})"

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from rundiff.model import Host, Process, Run
-from rundiff.normalize import Normalizer, Places, arguments, render, shape
+from rundiff.normalize import Normalizer, NumberedForms, Places, arguments, render, shape
 
 SID = "S-1-5-21-1111-2222-3333"
 
@@ -57,6 +57,8 @@ def test_names_of_the_environment(text: str, expected: str) -> None:
         ("0x7ff612340000", "<hex>"),
         (r"\Device\HarddiskVolume3\x", r"\device\harddiskvolume<volume>\x"),
         ("pid-5120.log", "pid-<n>.log"),
+        ("ticks-123456789", "ticks-<n>"),
+        ("page-812", "page-812"),
         ("version 1.2.3", "version 1.2.3"),
         ("api-ms-win-core-file-l1-2-0.dll", "api-ms-win-core-file-l1-2-0.dll"),
         ("facade.dll", "facade.dll"),
@@ -72,6 +74,24 @@ def test_literal_stays_when_every_good_run_has_it() -> None:
     literal = "0d2e1f11-1111-2222-3333-444455556666"
     assert literal in render(masked, frozenset({literal}))
     assert literal not in render(masked, frozenset())
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("job-812.log", "job-<n>.log"),
+        ("job-<n>.log", "job-<n>.log"),
+        ("job-0.log", None),
+        ("job-<id>.log", None),
+        ("job812.log", None),
+        ("2-key-<n>", "2-key-<id>"),
+        ("3-key-<n>", None),
+        ("2-key-812", None),
+        ("other", None),
+    ],
+)
+def test_form_that_a_number_is_an_example_of(text: str, expected: str | None) -> None:
+    assert NumberedForms(["job-<n>.log", "2-key-<id>", "other"]).find(text) == expected
 
 
 def test_temp_folder_from_the_environment_wins() -> None:

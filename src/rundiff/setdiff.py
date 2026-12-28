@@ -9,6 +9,7 @@ from .details import NAME_LISTS, NOT_THERE, is_answer, is_failure, outcome
 from .differences import Difference, FieldChange, Kind, Weight
 from .identity import Key
 from .noise import Noise
+from .normalize import in_known_form
 from .seqdiff import Sequences
 from .views import Facts, Lens, View
 
@@ -191,7 +192,7 @@ class SetComparison:
                 continue
             # A new value is usual then. That a value which every good run got does not come at all is not.
             varies = always != ever and (name, key.operation) not in NAME_LISTS
-            found = [set(v) for v in values if v]
+            found = [in_known_form(v.keys(), ever) for v in values if v]
             lost = always.difference(*found)
             gained = set() if varies else set.intersection(*found) - ever
             if not lost and not gained:
@@ -216,7 +217,7 @@ class SetComparison:
     def _field_change(self, key: Key, name: str, lost: Set[str]) -> FieldChange:
         reference, bad = self._lens.reference, self._lens.bad
         _, ever = self._noise.values(key, name)
-        got = set().union(*(view.facts[key].fields[name] for view in bad))
+        got = in_known_form(set().union(*(view.facts[key].fields[name] for view in bad)), ever)
         same = set() if (name, key.operation) in NAME_LISTS else got & ever
         texts = [(lost, [reference]), (got - ever, bad), (same, [reference])]
         return FieldChange(name, *(self._recorded(key, name, wanted, views) for wanted, views in texts))

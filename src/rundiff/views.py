@@ -133,6 +133,7 @@ class Lens:
             # Patterns of temporary names are learned more precisely than the fixed rule could mask them.
             self._constants |= {name for run in (*good, *bad) for name in run.temporary}
         self.patterns = NamePatterns([{render(spot.path, self._constants) for spot in run.spots} for run in good])
+        self._known: dict[Masked, str] = {}  # the runs have most of their paths and values in common
         self.table = RoleTable(self.general_form)
         self.good = [View(run, self) for run in good]
         self.bad = [View(run, self) for run in bad]
@@ -161,12 +162,16 @@ class Lens:
         return self.is_compared(key) and key not in self._bookkeeping
 
     def general_form(self, masked: Masked) -> str:
-        return self.patterns(render(masked, self._constants))
+        known = self._known.get(masked)
+        if known is None:
+            known = self._known[masked] = self.patterns(render(masked, self._constants))
+        return known
 
     def value(self, masked: Masked, folder: str = "") -> str:
         """Same as general_form(), for a Detail value. `folder` is where the value is a name."""
-        text = render(masked, self._constants)
-        return self.patterns(f"{folder}\\{text}").rpartition("\\")[2] if folder else self.patterns(text)
+        if not folder:
+            return self.general_form(masked)
+        return self.patterns(f"{folder}\\{render(masked, self._constants)}").rpartition("\\")[2]
 
     def _typicality(self, view: View) -> float:
         return sum(self.seen[key] for key in view.facts) / max(1, len(view.facts))

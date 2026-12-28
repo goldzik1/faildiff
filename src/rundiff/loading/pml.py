@@ -82,7 +82,6 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
             memory=header.ram_memory_size,
         ),
         has_date=True,
-        total_events=len(reader.events_offsets),
     )
     require_target(run, selection)
 

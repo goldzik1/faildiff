@@ -232,7 +232,6 @@ def load_csv(path: Path, selection: Selection) -> Run:
         has_threads=bool(tid_column),
         has_details="detail" in columns,
         has_stacks=False,
-        total_events=len(owners),
         end_time=_ticks(last_clock) or 0,
         event_classes=frozenset(classes),
     )

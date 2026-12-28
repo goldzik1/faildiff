@@ -151,8 +151,8 @@ class _Stream:
                 yield event, twin
 
     def _twin(self, position: int, other: View) -> int | None:
-        """The same step of the other run: found by thread, or else by the number of the request."""
-        if self.sequences and self.run.events[position].tid:
+        """The same step of the other run: by the comparison of threads, or else by the number of the request."""
+        if self.sequences:
             track = self.sequences.bad[0]
             return (track.twin if self.is_reference else track.twin_back).get(position)
         key = self.view.key_at(position)

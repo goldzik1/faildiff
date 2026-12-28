@@ -53,7 +53,6 @@ def test_what_is_read_from_a_log(tmp_path: Path) -> None:
     assert (event.path, event.result, event.tid) == (r"C:\Acme\a.txt", "NAME NOT FOUND", log.programs[1].main.tid)
     assert event.detail and event.detail["Disposition"] == "Open"
     assert str(event.caller.frames[0]) == "app.exe+0x1234"
-    assert run.total_events == len(log.writer.events)
     assert run.event_classes == {"file", "network", "pipe", "process", "registry"}
 
 

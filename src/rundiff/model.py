@@ -134,7 +134,6 @@ class Run:
     has_details: bool = True
     has_stacks: bool = True
     has_date: bool = False  # event times are absolute, not only a time of day
-    total_events: int = 0
     end_time: int = 0  # time of the last event of the whole log
     event_classes: frozenset[str] = frozenset()  # recorded anywhere in the log, by any process
     dropped: Counter[str] = field(default_factory=Counter)

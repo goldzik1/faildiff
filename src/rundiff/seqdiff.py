@@ -29,8 +29,8 @@ _MIN_CUT_SHARE = 0.1
 class Track:
     """Which event of one run corresponds to which event of another run.
 
-    `forward` and `back` hold the steps that both threads do in the same order. `twin` and
-    `twin_back` add blocks of steps that moved: Windows loads DLLs in parallel, for example.
+    `forward` holds the steps that both threads do in the same order. `twin` adds blocks of steps
+    that moved: Windows loads DLLs in parallel, for example. `twin_back` is `twin` seen from the right.
     """
 
     def __init__(self, left: View, right: View):
@@ -52,7 +52,6 @@ class Track:
                     break
                 moved |= found
         self.twin = moved | self.forward
-        self.back = {j: i for i, j in self.forward.items()}
         self.twin_back = {j: i for i, j in self.twin.items()}
         self.partner_back = {j: i for i, j in self.partner.items()}
 

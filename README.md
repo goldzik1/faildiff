@@ -2,7 +2,7 @@
 
 **`git diff` for runs of the same program on Windows.**
 
-A program works here and fails there. You record both runs with
+A program works in one run and fails in the next. You record both with
 [Process Monitor](https://learn.microsoft.com/sysinternals/downloads/procmon) and get two logs with a
 hundred thousand events each. Comparing them line by line is hopeless: every PID, time stamp and
 temporary name differs, and the threads run in another order each time.
@@ -44,10 +44,15 @@ for the tests. The logs are in this repository, so you can [try it](#try-it) wit
 
 It is meant for questions like these:
 
+- **Development and support:** it fails only now and then, it breaks after a change that you can undo, or
+  it works on my machine and not on yours. What is different when it fails?
+- **Bug bounty:** user against administrator, old version against new. Where does the behaviour change?
 - **Malware analysis:** the sample runs on a real PC and does nothing in a VM. What did it look at
   before it stopped?
-- **Bug bounty:** user against administrator, old version against new. Where does the behaviour change?
-- **Development and support:** it works on my machine.
+
+The more the runs have in common, the better this works. The best case is the same computer, the same
+account and the same build. Between two computers, accounts or builds many other things differ as well,
+and faildiff cannot tell them from the one you are looking for, see [Limits](#limits).
 
 ## How to read the report
 
@@ -78,7 +83,7 @@ found. An HTML report is planned.
 You need Git, Python 3.11 or newer and [pipx](https://pipx.pypa.io). The package is not on PyPI yet.
 
 ```console
-git clone <this repository>
+git clone https://github.com/goldzik1/faildiff
 cd faildiff
 pipx install .
 faildiff compare --good tests/data/synthetic/good*.pml --bad tests/data/synthetic/bad1.pml --process app.exe

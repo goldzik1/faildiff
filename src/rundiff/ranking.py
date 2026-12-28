@@ -98,7 +98,7 @@ def rank(
     stands_apart = timeline.parted > FAR * (baseline.parted + CAUTION)
     scores = {id(d): _score(lens, noise, sequences, timeline, d) for d in found}
     entries = []
-    for group in _group(timeline, found):
+    for group in _group(noise, timeline, found):
         lead = group[0]
         if not lead.is_input:  # max() keeps the first of equals, and groups are in time order
             lead = max(group, key=lambda d: scores[id(d)].total)
@@ -164,11 +164,12 @@ def _origin(lens: Lens, difference: Difference) -> int:
     return OWN_REQUEST if difference.is_input and all(map(is_direct, paths)) else OWN_CODE
 
 
-def _group(timeline: Timeline, found: Sequence[Difference]) -> list[list[Difference]]:
+def _group(noise: Noise, timeline: Timeline, found: Sequence[Difference]) -> list[list[Difference]]:
     """Fold what the program did differently into the change that precedes it.
 
     A changed answer from Windows always starts its own group: folding two of them could
-    hide the more interesting one.
+    hide the more interesting one. What good runs do to each other explains only more of that:
+    they went on as usual after it.
     """
     lanes: dict[tuple[int, int], list[Difference]] = {}
     for difference in sorted(found, key=lambda d: (timeline.moment(d), d.key)):
@@ -180,7 +181,8 @@ def _group(timeline: Timeline, found: Sequence[Difference]) -> list[list[Differe
             near = current and (
                 timeline.unchanged_between(timeline.moment(current[-1]), timeline.moment(difference), lane) <= _HUNK_GAP
             )
-            if current and near and not difference.is_input:
+            is_explained = current and (noise.shown_by(difference) or not noise.shown_by(current[0]))
+            if near and is_explained and not difference.is_input:
                 current.append(difference)
             else:
                 current = [difference]

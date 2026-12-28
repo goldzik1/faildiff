@@ -14,6 +14,7 @@ from .views import Facts, Lens, View
 
 _STRENGTH = {weight: place for place, weight in enumerate(Weight)}
 _PROGRAM_FILES = (".exe", ".dll", ".sys", ".ps1", ".bat", ".cmd", ".vbs", ".js", ".hta", ".scr", ".com", ".msi", ".lnk")
+_SEARCH_STEP = 8  # requests in one folder before the same file is looked for in the next one
 
 
 class SetComparison:
@@ -109,7 +110,7 @@ class SetComparison:
             ends = {result for result in lost if outcome(result) in outcomes_lost}
             firsts = [_first(facts.results, ends) for facts in self._noise.facts(key)]
             if self._stops_asking(key, bad, firsts):
-                return self._not_repeated(key, firsts, "Result", ends)
+                return self._not_repeated(key, firsts, "Result")
         if not self._noise.is_stable(key):
             weight = Weight.UNSTABLE
         elif outcomes_lost and outcomes_gained:
@@ -127,7 +128,7 @@ class SetComparison:
     def _never_answered(self, key: Key, bad: list[Facts], answers: set[str]) -> Difference | None:
         firsts = [_first(facts.results, answers) for facts in self._noise.facts(key)]
         if self._stops_asking(key, bad, firsts):
-            return self._not_repeated(key, firsts, "Result", answers)
+            return self._not_repeated(key, firsts, "Result")
         difference = self._changed(key, Weight.PENDING, bad, lost=answers, gained={""})
         answered = firsts[self._lens.good.index(self._lens.reference)]
         difference.good_event, difference.bad_event = self._open_request(key, bad[0]) or (answered, bad[0].results[""])
@@ -170,7 +171,7 @@ class SetComparison:
         if same == len(story):
             firsts = [facts.spot.turns[same] for facts in self._noise.facts(key) if facts.spot]
             if self._stops_asking(key, bad, firsts):
-                return self._not_repeated(key, firsts, "Result", {reference.run.events[good.turns[same]].result})
+                return self._not_repeated(key, firsts, "Result")
         difference = self._difference(Kind.RESULT_CHANGED, Weight.ORDER, key)
         difference.good_event = good.turns[min(same, len(expected) - 1)]
         difference.bad_event = other.turns[min(same, len(story) - 1)]
@@ -240,12 +241,20 @@ class SetComparison:
         needed = [facts.turn_of(first) for facts, first in zip(self._noise.facts(key), firsts)]
         return all(facts.asked(times) < paths for times, paths in needed for facts in bad)
 
-    def _not_repeated(self, key: Key, firsts: Sequence[int], name: str, lost: Set[str]) -> Difference | None:
+    def _not_repeated(
+        self, key: Key, firsts: Sequence[int], name: str, lost: Set[str] = frozenset()
+    ) -> Difference | None:
+        """`firsts` are the requests that got what is lost, one for each good run. `lost` are values of Detail."""
         if not self._noise.is_stable(key):
             return None
         difference = self._difference(Kind.MISSING, Weight.MISSING, key)
-        difference.good_event, difference.bad_event = firsts[self._lens.good.index(self._lens.reference)], None
-        change = FieldChange(name, sorted(lost), []) if name == "Result" else self._field_change(key, name, lost)
+        reference = self._lens.reference
+        event = firsts[self._lens.good.index(reference)]
+        difference.good_event, difference.bad_event = event, None
+        if name == "Result":
+            change = FieldChange(name, [reference.run.events[event].result], [])
+        else:
+            change = self._field_change(key, name, lost)
         difference.changes = [change]
         return difference
 
@@ -291,10 +300,9 @@ class SetComparison:
                 and name
             ):
                 searches.setdefault((difference.key.role, name), []).append(difference)
-        present = self._files_present() if searches else set()
         joined: set[int] = set()
         for file, probes in searches.items():
-            if file in present:
+            if self._is_found_later(max(probe.bad_event or 0 for probe in probes)):
                 for probe in probes:
                     probe.weight = Weight.NEW  # it was found in the next folder, so nothing failed
                 continue
@@ -311,14 +319,19 @@ class SetComparison:
     def _bad_results(self, key: Key) -> set[str]:
         return set().union(*(view.facts[key].results for view in self._lens.bad if key in view.facts))
 
-    def _files_present(self) -> set[tuple[int, str]]:
-        """Role and name of every file that a bad run opened somewhere."""
-        return {
-            (key.role, _file_name(key))
-            for view in self._lens.bad
-            for key, facts in view.facts.items()
-            if "SUCCESS" in map(outcome, facts.results)
-        }
+    def _is_found_later(self, probe: int) -> bool:
+        """The search goes on from this request, and the file is in one of the next folders."""
+        view = self._lens.bad[0]
+        name, left = _file_name(view.key_at(probe)), _SEARCH_STEP
+        for event in view.prepared.following(probe):
+            if _file_name(view.key_at(event)) == name:
+                if outcome(view.run.events[event].result) == "SUCCESS":
+                    return True
+                left = _SEARCH_STEP
+            left -= 1
+            if not left:
+                break
+        return False
 
     def _folder(self, difference: Difference) -> str:
         assert difference.bad_event is not None

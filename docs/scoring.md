@@ -64,7 +64,7 @@ confidence*), not always the earliest one. Of two with equal points the earlier 
 | Points | Name | Meaning |
 | ---: | --- | --- |
 | 45 | outcome | An operation that every good run performs ends differently: an error instead of success, success instead of an error, or another error. |
-| 40 | not_found | A file is looked for in several folders and found in none of them. |
+| 40 | not_found | A file is looked for in several folders and found in none of them. If one of the next folders has it, nothing has failed, and the requests before count as *new*. |
 | 40 | pending | A request that is answered in good runs is still open when the bad log ends. |
 | 35 | partial | One outcome appeared or disappeared, the others stayed. |
 | 35 | answer | Windows returned other data: a registry value, a file size, fewer bytes than usual, the names in a folder. |
@@ -121,6 +121,9 @@ like the hunks of a unified diff. A changed answer from Windows always stays an 
 group without one, the difference with the most points stands for all of them. The report lists the
 others under *Next to it*, and some of them can come before it.
 
+A kind of change that good runs show among themselves is followed only by more of the same kind. The
+good runs went on as usual after it, so it does not explain anything else.
+
 ## Calibration and confidence
 
 Each good run is compared with the other good runs as if it were bad. Everything this finds is
@@ -157,10 +160,11 @@ recorded one after another, cannot show what another computer, another day or a 
 
 ## How the runs end
 
-If all good runs end in the same way and no bad run ends like them, this is a significant difference
-of its own, without a score: another exit code, or no exit in the log. It is named in the first
-sentence only when nothing else stands out, because an exit code says that something went wrong but
-not where.
+If all good runs end in the same way and no bad run ends like one of them, this is a significant
+difference of its own, without a score: another exit code, or no exit in the log. It is named in the
+first sentence only when nothing else stands out, because an exit code says that something went wrong
+but not where. A good log that stops before the program does cannot tell how the program ends, so the
+other good runs decide.
 
 ## Conditions
 

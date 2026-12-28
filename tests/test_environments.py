@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 
 import pytest
@@ -62,6 +63,18 @@ def test_condition_that_does_not_separate_the_runs_is_not_listed(lab: Lab, good:
         return [play(script(*BEFORE, arguments=text), seed) for seed, text in enumerate(arguments, first)]
 
     assert "Arguments" not in conditions(lab.compare(logs(good, 1), logs(bad, 8)))
+
+
+def test_sentence_names_what_the_bad_run_asked_for(lab: Lab) -> None:
+    """Good runs open the file of 2024, and nothing is wrong with that one."""
+
+    def app(log: Capture, *, year: int = 2024, end: Sequence[tuple[str, str]] = AFTER) -> None:
+        script(*BEFORE, ("CreateFile", rf"C:\Acme\{year}.db", "SUCCESS" if end else "NAME NOT FOUND"), *end)(log)
+
+    main = lab.compare(runs(app), play(app, 9, year=2025, end=[])).items[0]
+    assert main.summary == r"CreateFile C:\Acme\2025.db returns NAME NOT FOUND instead of SUCCESS."
+    assert main.good and main.bad
+    assert (main.path, main.good.path, main.bad.path) == (r"C:\Acme\2025.db", r"C:\Acme\2024.db", r"C:\Acme\2025.db")
 
 
 def test_early_changes_lose_their_bonus_when_machines_differ(lab: Lab) -> None:

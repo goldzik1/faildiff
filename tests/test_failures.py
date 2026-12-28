@@ -39,17 +39,34 @@ def test_another_good_run_shows_no_difference(lab: Lab, seed: int) -> None:
     assert [fold.differences for fold in report.calibration] == [0, 0, 0]
 
 
-def test_dll_that_is_found_in_the_next_folder(lab: Lab) -> None:
-    """The error box loads a DLL that lies in System32. That Windows looks elsewhere first is no failure."""
+@pytest.mark.parametrize("without", [[], ["TID"]], ids=["threads", "no threads"])
+@pytest.mark.parametrize("others", [0, 5])
+def test_dll_that_is_found_in_the_next_folder(lab: Lab, others: int, without: list[str]) -> None:
+    """The error box loads a DLL that lies in System32. That Windows looks elsewhere first is no failure.
+
+    Some programs try several names in each folder before they go on to the next one.
+    """
     dialog = [
         ("CreateFile", r"C:\Acme\dbghelp.dll", "NAME NOT FOUND"),
+        *(("QueryOpen", rf"C:\Acme\dbghelp.{number}") for number in range(others)),
         ("CreateFile", r"C:\Windows\System32\dbghelp.dll"),
     ]
-    report = lab.compare(runs(script(*reads(10), *reads(60, "model"))), play(script(*reads(10), *dialog, status=1), 9))
-    assert report.items[0].path == r"C:\Acme\model0.bin"
+    good, bad = script(*reads(10), *reads(60, "model")), script(*reads(10), *dialog, status=1)
+    *first, last = lab.save([*runs(good), play(bad, 9)], csv=bool(without), without=without)
+    assert lab.compare(first, last).items[0].path == r"C:\Acme\model0.bin"
     assert lab.comparison
     weights = {d.key.path: d.weight for d in lab.comparison.analysis.differences if d.key.path.endswith("dbghelp.dll")}
     assert set(weights.values()) == {Weight.NEW}
+
+
+def test_missing_file_with_a_name_that_other_folders_have(lab: Lab) -> None:
+    """Every plugin has a config.json. The program gives up at the first one that is missing, it does not search."""
+    plugins = [("CreateFile", rf"C:\Acme\{name}\config.json") for name in ("one", "two")]
+    missing = ("CreateFile", r"C:\Acme\old\config.json", "NAME NOT FOUND")
+    report = lab.compare(runs(script(*plugins, *reads(40))), play(script(*plugins, missing, status=1), 9))
+    assert report.items[0].summary == (
+        r"CreateFile C:\Acme\old\config.json fails with NAME NOT FOUND; no good run tries it."
+    )
 
 
 def test_what_follows_is_grouped_and_marked_as_later(lab: Lab) -> None:

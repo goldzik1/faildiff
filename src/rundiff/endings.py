@@ -70,11 +70,16 @@ def endings_of(run: Run) -> list[Ending]:
 
 
 def other_ending(good: Sequence[Sequence[Ending]], bad: Sequence[Sequence[Ending]]) -> str:
-    """How the bad runs end, and how the good ones do. Empty unless the good runs agree and no bad run is like them."""
+    """How the bad runs end, and how the good ones do. Empty unless the good runs agree and no bad run is like them.
+
+    A good log that ends before the program does cannot tell how the program ends.
+    """
     has_codes = all(end.is_known for ends in (*good, *bad) for end in ends)
-    usual, *others = ([_in_short(end, has_codes) for end in ends] for ends in good)
+    finished = [ends for ends in good if all(end.has_exited for end in ends)]
+    usual, *others = ([_in_short(end, has_codes) for end in ends] for ends in finished or good)
+    known = [{_in_short(end, has_codes) for end in ends} for ends in good]
     unusual = [[_in_short(end, has_codes) for end in ends] for ends in bad]
-    if any(set(ends) != set(usual) for ends in others) or any(set(ends) == set(usual) for ends in unusual):
+    if any(set(ends) != set(usual) for ends in others) or any(set(ends) in known for ends in unusual):
         return ""
     # A program can start several times. The start that ends in another way tells the most.
     odd = dict.fromkeys(next((end for end in ends if end not in usual), ends[0]) for ends in unusual)

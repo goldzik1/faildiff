@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -124,6 +125,20 @@ def test_what_does_not_stand_out_comes_last(lab: Lab) -> None:
     assert (first.path, first.confidence) == (r"C:\Acme\part20.bin", "medium")
     assert (second.path, second.confidence) == (r"C:\5.db", "low")
     assert second.score > first.score
+
+
+@pytest.mark.parametrize("steps", [[], [("CreateFile", r"C:\Acme\x.dll", "NAME NOT FOUND")]], ids=["silent", "failed"])
+def test_known_noise_right_before_the_end_does_not_hide_it(lab: Lab, steps: list[tuple[str, ...]]) -> None:
+    """Good runs meet a locked file, too, and go on. So it is no reason for the end of the bad run."""
+
+    def app(log: Capture, *, locked: int = 7, end: Sequence[tuple[str, ...]] = reads(40)) -> None:
+        files = [("CreateFile", rf"C:\{n}.db", "SHARING VIOLATION" if n == locked else "SUCCESS") for n in range(8)]
+        script(*reads(20, "before"), *files, *end)(log)
+
+    good = [play(app, number, locked=number) for number in (1, 2, 3)]
+    first, second = lab.compare(good, play(app, 9, end=steps)).items
+    assert (first.path, first.confidence) == (steps[0][1] if steps else r"C:\Acme\part0.bin", "medium")
+    assert (second.path, second.confidence, second.nearby) == (r"C:\7.db", "low", 0)
 
 
 def test_early_end_is_significant_next_to_that_noise(lab: Lab) -> None:

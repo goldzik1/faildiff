@@ -7,6 +7,7 @@ each further comparison proportional to the number of distinct operations, not e
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from .details import (
@@ -145,6 +146,16 @@ class Prepared:
         """
         event = self.run.events[position]
         return ("TCP Connect", event.operation) if position in self._refused else (event.operation, event.result)
+
+    def following(self, position: int) -> Iterator[int]:
+        """Later events of the same thread, or of the same process if the log has no thread IDs."""
+        if self.thread_of:
+            steps = self.threads[self.thread_of[position]].events
+            yield from (steps[place] for place in range(self.place_in_thread[position] + 1, len(steps)))
+        else:
+            events = self.run.events
+            process = events[position].process
+            yield from (later for later in range(position + 1, len(events)) if events[later].process == process)
 
     def _find_refused(self) -> frozenset[int]:
         """Attempts to connect that failed, and no later one of the same connection succeeded."""

@@ -117,6 +117,31 @@ def test_early_end_is_no_other_answer(lab: Lab) -> None:
     assert "\n  CreateFile  C:\\Acme\\work.lock  NAME NOT FOUND  (here only in the good run)   <<<\n" in text
 
 
+def test_answer_in_the_sentence_is_the_one_that_is_shown(lab: Lab) -> None:
+    """The bad run stops after the first of three requests. Good runs get two other answers later."""
+    first, *later = (("CreateFile", FILE, result) for result in ("SUCCESS", "SHARING VIOLATION", "NAME NOT FOUND"))
+    main = lab.compare(runs(script(*BEFORE, first, *later, *AFTER)), play(script(*BEFORE, first), 9)).items[0]
+    assert main.summary == (
+        rf"CreateFile {FILE} is not repeated in the bad run; good runs do it again later and get SHARING VIOLATION."
+    )
+    assert main.good and main.good.result == "SHARING VIOLATION"
+
+
+def test_new_answer_is_shown_and_not_an_usual_one_at_an_unusual_place(lab: Lab) -> None:
+    usual = ["SUCCESS", "ACCESS DENIED", "SUCCESS", "SUCCESS"]
+    stories = [usual, ["SUCCESS", *usual], usual, ["SUCCESS", "SHARING VIOLATION", *usual]]
+    logs = [
+        play(
+            script(*(step for n, end in enumerate(story) for step in (("CreateFile", FILE, end), *reads(1, f"{n}-")))),
+            n,
+        )
+        for n, story in enumerate(stories, 1)
+    ]
+    main = lab.compare(logs[:3], logs[3]).items[0]
+    assert main.summary == rf"CreateFile {FILE} also returns SHARING VIOLATION, which no good run gets."
+    assert main.bad and main.bad.result == "SHARING VIOLATION"
+
+
 @pytest.mark.parametrize("files", [1, 2, 5])
 def test_early_end_among_files_with_invented_names(lab: Lab, files: int) -> None:
     """Good runs look for each of their two temporary files twice, before they create it and before they delete it."""

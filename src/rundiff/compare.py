@@ -110,9 +110,17 @@ def _merge(found: list[Difference], in_threads: dict[Key, Difference]) -> list[D
     """Join what both comparisons found. The aligned pair of events shows a changed result best."""
     for difference in found:
         aligned = in_threads.pop(difference.key, None)
-        if aligned and difference.kind is aligned.kind:
+        if aligned and difference.kind is aligned.kind and _is_about(difference, aligned):
             difference.good_event, difference.bad_event = aligned.good_event, aligned.bad_event
     return found + list(in_threads.values())
+
+
+def _is_about(difference: Difference, aligned: Difference) -> bool:
+    """The aligned pair has the result in question. The same request can also have got another one elsewhere."""
+    told, shown = difference.changes[0], aligned.changes[0]
+    if told.field != shown.field:
+        return True
+    return not set(told.bad or told.good).isdisjoint(shown.bad if told.bad else shown.good)
 
 
 def _calibrate(good: Sequence[Prepared]) -> tuple[list[Fold], Baseline]:

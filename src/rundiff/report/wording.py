@@ -32,7 +32,9 @@ _DIFFERENCE_REASONS = {
 def summary_of(analysis: Analysis, d: Difference) -> str:
     lens = analysis.lens
     bad_runs = "the bad runs" if len(lens.bad) > 1 else "the bad run"
-    view, position = (lens.reference, d.good_event) if d.good_event is not None else (lens.bad[0], d.bad_event)
+    # What has changed is told with the path in the bad run. The one in the good run can be another of the same form.
+    is_there = d.kind is not Kind.MISSING and d.bad_event is not None
+    view, position = (lens.bad[0], d.bad_event) if is_there else (lens.reference, d.good_event)
     assert position is not None
     path = view.run.events[position].path
     # The start of a process and a few others have no path. Then only the process tells what is meant.

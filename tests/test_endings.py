@@ -57,6 +57,15 @@ def test_ending_that_is_no_difference(lab: Lab, good: list[int | None], bad: int
     assert not report.is_significant
 
 
+def test_good_log_that_ends_before_the_program_does(lab: Lab) -> None:
+    """It cannot tell how the program ends, but the other good runs can."""
+    good = [play(script(*STEPS, status=status), seed) for seed, status in enumerate((0, 0, None), 1)]
+    report = lab.compare(good, play(script(*STEPS, status=CRASH), 9))
+    assert report.other_ending == "exit code 0xC0000005 (access violation) instead of exit code 0"
+    assert report.is_significant
+    assert lab.compare(good, play(script(*STEPS, status=None), 9)).other_ending == ""
+
+
 def test_program_that_starts_itself_again(lab: Lab) -> None:
     """The first start only starts the second one, which does the work and crashes. That is a child like any other."""
 

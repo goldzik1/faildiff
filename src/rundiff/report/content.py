@@ -265,7 +265,7 @@ def _item(analysis: Analysis, surroundings: Surroundings, entry: Entry, number: 
     good_event = lead.good_event if lead.kind is not Kind.NEW else None
     bad_event = lead.bad_event if lead.kind is not Kind.MISSING else None
     good, bad = _side(lens.reference, good_event), _side(lens.bad[0], bad_event)
-    shown = good or bad
+    shown = bad or good
     assert shown
     reasons = {name: text for name, text in reasons_of(analysis, entry).items() if getattr(score, name)}
     return Item(

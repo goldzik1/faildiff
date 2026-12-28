@@ -59,6 +59,7 @@ class View:
     def __init__(self, prepared: Prepared, lens: Lens):
         self.prepared = prepared
         self.run = prepared.run
+        self._recorded = prepared.run.events  # also when a report shows something else in their place
         self.cast = lens.table.cast(prepared)
         self.keys = [Key(self.cast[s.process], s.operation, lens.general_form(s.path)) for s in prepared.spots]
         self.facts = self._collect(lens)
@@ -97,7 +98,7 @@ class View:
 
     def data(self, position: int, name: str, lens: Lens) -> Iterator[tuple[str, str]]:
         """A Detail field of one request: normalized values with the text in the log. Only a listing has several."""
-        text = (self.run.events[position].detail or {}).get(name, "")
+        text = (self._recorded[position].detail or {}).get(name, "")
         folder, mask = _listed_folder(self.key_at(position), name), self.prepared.normalizer.mask
         for entry in text.split(ENTRY_SEPARATOR) if name == ENTRIES else (text,):
             yield lens.value(mask(entry, is_value=True), folder), entry

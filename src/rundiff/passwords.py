@@ -16,8 +16,8 @@ _WORD_BREAK = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[\W_]
 _SECRET_NAME = re.compile(
     r"pass ?(?:word|wd|phrase|code)|pwd|secret|token|credential|cookie|bearer|authorization|sess(?:ion)? ?id"
     # The others count only at the end: "ssh key" but not "keyboard" or "monkey", "db pass" but not "bypass".
-    r"|(?:\b(?:pw|rp|pin|otp|key|auth|sig|signature)|(?<!by)(?<!com)pass|serial(?: ?(?:number|no|key))?"
-    r"|(?:api|access|account|private|license|product|pid)key)[0-9 ]*$"
+    r"|(?:\b(?:rp|pin|otp|auth|sig|signature)|pw|(?<!by)(?<!com)pass|serial(?: ?(?:number|no))?"
+    r"|(?<!\bmon)(?<!\bdon)(?<!\btur)(?<!\bhoc)(?<!\bjoc)(?<!\bhot)key)[0-9 ]*$"
 )
 
 _URL_LOGIN = re.compile(r"(?<![a-z0-9+.-])(?P<scheme>[a-z][a-z0-9+.-]*+://)[^/?#\s]+@", re.IGNORECASE)
@@ -29,7 +29,8 @@ _KNOWN_FORMATS = re.compile(
 _NAME = re.compile(r"""(?<![\w.-])(?P<name>[\w.-]++)\\*+["']?+\s*+[=:]\s*+""")
 _VALUE = re.compile(
     r"""(?:(?:basic|bearer|digest|negotiate)\s++)?+(?:
-        (?P<quote>\\*["'])(?:(?P=quote){2}|(?!(?P=quote))\\?.)*+(?P=quote)?
+        \{(?:[^{}]|\}\})*+\}  # ODBC
+      | (?P<quote>\\*["'])(?:(?P=quote){2}|(?!(?P=quote))\\?.)*+(?P=quote)?
       | (?:[^\s,;&"']|["'](?=\w))++  # a quote inside a word belongs to it, one at the end was opened before the name
     )""",
     re.IGNORECASE | re.DOTALL | re.VERBOSE,
@@ -41,6 +42,7 @@ _ARGUMENT = re.compile(
 )
 _QUOTE = re.compile(r"""(?<!\\)\\*+["']""")
 _OPTION = re.compile(r"(?P<name>(?:^[-/]{1,2})?+[\w.-]++)(?P<sign>[=:]\s*+|$)")
+_PROPERTY = re.compile(r"[\w.]++=(?!=|$)")  # msbuild /p:Configuration=Release, but not the end of base64
 _SCHEMES = frozenset({"basic", "bearer", "digest", "negotiate"})  # Authorization: Bearer ...
 _MAX_DEPTH = 4  # quotes inside quotes
 
@@ -48,15 +50,20 @@ _MAX_DEPTH = 4  # quotes inside quotes
 _OWN_OPTIONS = {
     program: re.compile(option)
     for programs, option in (
-        ("7z 7za 7zg 7zr unrar mysql mysqladmin mysqldump", "-p"),
+        ("7z 7za 7zg 7zr unrar", "-p"),
+        ("mysql mysqladmin mysqlcheck mysqldump mysqlimport mysqlpump mysqlshow mysqlslap", "-p"),
+        ("mariadb mariadb-admin mariadb-check mariadb-dump mariadb-import mariadb-show", "-p"),
         ("rar winrar", "-h?p"),
         ("sqlcmd osql bcp", "-P"),
-        ("curl", r"-[A-Za-z]*?u|-U|--(?:proxy-)?user$"),
+        ("curl", r"-[A-Za-z]*?u|-[UEx]|--(?:proxy-)?(?:user|cert)$|--proxy$"),
+        ("powershell pwsh", r"[-/][eE](?:[cC]|[nN](?:[cC]\w*+)?)?$"),  # a script in base64, with all it contains
     )
     for program in programs.split()
 }
 # Commands whose password has no name. It is the first argument after these that is no option.
-_UNNAMED = re.compile(r"\b(?:net1?(?:\.exe)? (?:use (?:\S+ )?\\\\\S+|user \S+)|convertto-securestring)$")
+_UNNAMED = re.compile(
+    r"\b(?:net1?(?:\.exe)? (?:use (?:\S+ )?(?:\\\\|https?://)\S+|users? \S+)|convertto-securestring)$"
+)
 _LONGEST_COMMAND = 4  # words
 
 
@@ -134,7 +141,8 @@ class _CommandLine:
         """Remember what decides the meaning of the arguments that follow, such as `7z` or `net use`."""
         word = "".join(word.lower().split())
         self._words.append(word)
-        self._own_option = _OWN_OPTIONS.get(word.rpartition("\\")[2].removesuffix(".exe"), self._own_option)
+        program = word.replace("/", "\\").rpartition("\\")[2].removesuffix(".exe")
+        self._own_option = _OWN_OPTIONS.get(program, self._own_option)
 
     def _secret_option(self, argument: str) -> str:
         """The part of an argument that says that the rest of it, or the next one, is a secret."""
@@ -144,7 +152,8 @@ class _CommandLine:
         # A .NET program can expect "--Smtp:Password=...". But in "--sort=key" the last word is a value.
         while (named := _OPTION.match(argument, end)) and (named["sign"] or takes_next):
             end = named.end()
-            if names_secret(named["name"]) or named["name"].lower() in ("-p", "/p"):
+            is_password = named["name"].lower() in ("-p", "/p") and not _PROPERTY.match(argument, end)
+            if is_password or names_secret(named["name"]):
                 return argument[:end]
             takes_next = takes_next and "=" not in named["sign"]
         return ""

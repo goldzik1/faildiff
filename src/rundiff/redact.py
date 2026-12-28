@@ -14,7 +14,7 @@ from typing import overload
 
 from .compare import Analysis, Comparison
 from .conditions import Condition
-from .details import ENTRIES, ENTRY_SEPARATOR
+from .details import ENTRIES, ENTRY_SEPARATOR, is_network
 from .differences import STEPS, Difference, Kind
 from .identity import Key
 from .model import Event, Process, Run
@@ -23,31 +23,47 @@ from .passwords import HIDDEN, hide_arguments, hide_secrets, names_secret, split
 from .views import Lens, View
 
 _SID = re.compile(r"S-1-(?:5-21|12-1)(?:-\d+)++", re.IGNORECASE)
-# "react@18.2.0" is a version and "icon@2x.png" a size.
-_MAIL = re.compile(r"(?<![\w.+-])[\w.+-]++(?:@|%40)(?!\d+\.\d|\dx\.)[\w-]++(?:\.[\w-]++)++")
+# "react@18.2.0" and "sys@v0.15.0" are versions and "icon@2x.png" a size.
+_MAIL = re.compile(r"(?<![\w.+-])[\w.+-]++(?:@|%40)(?!v?\d+\.\d|\dx\.)(?=[\w.-]*?\.[A-Za-z]{2})[\w-]++(?:\.[\w-]++)++")
 
 _ACCOUNT = r"""[^\\/"\[\]:;|=,+*?<>@\s]++"""  # a name as Windows allows it, up to the first blank
-# Profiles are at the root of a volume or share. HKLM\SAM\...\Users\Names and src\users\index.ts are something else.
-_PROFILE = re.compile(
-    r"""(?:^|[:$%}\]\s"'=,;|(]|[\\/][a-z]|(?:volume|copy)\d++)[\\/]++(?:users|documents and settings)[\\/]++"""
-    rf"""(?P<name>{_ACCOUNT}(?:[ ](?!-){_ACCOUNT})*+(?=[\\/"';,|]|$)|{_ACCOUNT})""",
-    re.IGNORECASE,
-)
-# JSON doubles every backslash: "\\\\server\\share" names a computer, "\\Microsoft\\Windows" does not.
-# Nor does an IP address.
-_SHARE = re.compile(
-    r"""(?<![^\s"'=,;(|])(?P<slash>\\{1,2})(?P=slash)(?![\d.]++(?:[\\@]|$))(?P<name>[\w-][\w.-]*+)"""
-    r"""(?:(?P=slash)(?!\\)|[@*]|$)"""
-)
+_PROFILES = [
+    re.compile(form, re.IGNORECASE)
+    for form in (
+        # At the root of a volume. HKLM\SAM\...\Users\Names and src\users\index.ts are something else.
+        r"""(?:^|[:$%}\]\s"'=,;|(]|[\\/][a-z]|(?:volume|copy)\d++)[\\/]++(?:users|documents and settings)[\\/]++"""
+        rf"""(?P<name>{_ACCOUNT}(?:[ ](?!-){_ACCOUNT})*+(?=[\\/"';,|]|$)|{_ACCOUNT})""",
+        rf"\\\\[\w.-]++\\users\$?\\(?P<name>{_ACCOUNT})",
+        # Only a profile has these, wherever it is: in Windows.old or on the server for roaming profiles.
+        rf"[\\/](?P<name>{_ACCOUNT}(?:[ ]{_ACCOUNT})*+)[\\/]++"
+        r"(?:appdata[\\/]++(?:local|locallow|roaming)|ntuser\.dat)(?![\w-])",
+    )
+]
+_PROFILE_VERSION = re.compile(r"\.v\d$", re.IGNORECASE)  # of a roaming profile: kim.V6
+
+_SERVER = r"(?P<name>[\w-][\w.-]*+)"
+_SERVERS = [
+    re.compile(form, re.IGNORECASE)
+    for form in (
+        # JSON doubles every backslash: "\\\\server\\share" names a computer, "\\Microsoft\\Windows" does not.
+        rf"""(?<![^\s"'=,;(|])(?P<slash>\\{{1,2}})(?P=slash){_SERVER}(?:(?P=slash)(?!\\)|[@*]|$)""",
+        rf"\\(?:unc|device\\(?:mup|lanmanredirector)(?:\\;[^\\]*+)*+)\\{_SERVER}(?=\\|$)",  # \\?\UNC\server\share
+        rf"[/-]\w++:\\\\{_SERVER}\\",  # /LOG:\\server\share
+        rf"(?:\b(?:file|smb):|(?<![^\s\"'=]))//{_SERVER}/",
+        rf"\\##{_SERVER}#",  # Explorer remembers \\server\share as ##server#share
+    )
+]
+# An address, or what Docker, WSL, multicast and reverse lookups call this computer or a group.
+_NO_COMPUTER = re.compile(r"[\d.]*+|.*:.*|.*\.(?:docker\.internal|localhost|mcast\.net|arpa)", re.IGNORECASE)
 _HOST_VARIABLES = ("COMPUTERNAME", "USERDOMAIN", "USERDNSDOMAIN", "CLIENTNAME")
 
 # These tell nothing about anybody, and most are ordinary words in paths: HKLM\System must not become HKLM\<user>.
 _ORDINARY = COMMON_WORDS | {
-    "..", "all users", "azuread", "console", "default user", "desktop", "desktop.ini", "files", "localhost",
-    "localservice", "microsoft", "microsoftaccount", "network", "networkservice", "server", "software",
-    "systemprofile", "workgroup",
+    "..", "all users", "azuread", "console", "current", "default user", "desktop", "desktop.ini", "files", "hp",
+    "localhost", "localservice", "microsoft", "microsoftaccount", "network", "networkservice", "office", "owner",
+    "server", "software", "systemprofile", "workgroup",
 }  # fmt: skip
-_MOST_NAMES, _LONGEST_NAME = 500, 100  # a log with more or longer ones wants to be in the way
+_MOST_NAMES, _LONGEST_NAME = 5000, 100  # a log with more or longer ones wants to be in the way
 _SYSTEM_PID = 4
 
 _VARIABLE = "Environment variable "
@@ -65,7 +81,7 @@ class _Names:
         """Learn names of one person. If one of them is known already, the others are of the same person."""
         if len(self._numbers) >= _MOST_NAMES:
             return
-        new = [name for name in map(str.lower, names) if _is_personal(name)]
+        new = [name for name in map(_lower, names) if _is_personal(name)]
         known = (self._numbers[owner] for owner in map(self._owner, new) if owner in self._numbers)
         number = next(known, max(self._numbers.values(), default=0) + 1)
         self._numbers = dict.fromkeys(new, number) | self._numbers
@@ -93,29 +109,40 @@ class Redactor:
         servers: dict[str, None] = {}
         folders: dict[str, None] = {}
         for text in dict.fromkeys(text for run in runs for text in _texts(run)):
-            servers |= dict.fromkeys(share["name"] for share in _SHARE.finditer(text))
-            folders |= dict.fromkeys(profile["name"] for profile in _PROFILE.finditer(text))
+            servers |= dict.fromkeys(share["name"] for form in _SERVERS for share in form.finditer(text))
+            folders |= dict.fromkeys(profile["name"] for form in _PROFILES for profile in form.finditer(text))
         for name in servers:
-            hosts.add(name, name.partition(".")[0])
+            hosts.add(*_names_of(name))
         for name in sorted(folders, key=lambda name: "~" in name):  # DOS names last, when all others are known
-            users.add(name)
+            users.add(_PROFILE_VERSION.sub("", name))
         self._marks = hosts.marks() | users.marks()
-        names = _any_of(self._marks) if self._marks else "(?!)"
+        self._numbered: dict[str, dict[str, str]] = {"sid": {}, "mail": {}}
+        # Patterns of noise are in lower case, and there a Turkish capital "i" has become two characters.
+        names = _any_of(self._marks).replace("i", "i\u0307?") if self._marks else "(?!)"
         self._names = re.compile(rf"(?<![^\W_]){names}(?![^\W_])", re.IGNORECASE)
 
     def names(self, text: str) -> str:
         """For names and for sentences that rundiff has written. Nothing is replaced for its form alone."""
         # The expression takes U+017F for an "s", lower() does not: such a spelling has no mark of its own.
-        text = self._names.sub(lambda match: self._marks.get(match.group().lower(), HIDDEN), text)
-        return _SID.sub("<sid>", text)
+        text = self._names.sub(lambda match: self._marks.get(_lower(match.group()), HIDDEN), text)
+        return self._number(_SID, "sid", text)
 
     def text(self, text: str) -> str:
         """For a recorded path or value."""
-        return self.names(_MAIL.sub("<mail>", hide_secrets(text)))
+        return self.names(self._number(_MAIL, "mail", hide_secrets(text)))
 
     def command_line(self, line: str, program: str = "") -> str:
         """`program` is the first word, if it is not part of `line`."""
-        return self.names(_MAIL.sub("<mail>", hide_arguments(line, program)))
+        return self.names(self._number(_MAIL, "mail", hide_arguments(line, program)))
+
+    def _number(self, form: re.Pattern[str], word: str, text: str) -> str:
+        """<mail> for the first address that the report shows, <mail2> for the second, and so on."""
+        known = self._numbered[word]
+
+        def mark(match: re.Match[str]) -> str:
+            return known.setdefault(match.group().lower(), f"<{word}{len(known) + 1 if known else ''}>")
+
+        return form.sub(mark, text)
 
     def apply(self, comparison: Comparison) -> None:
         """Replace all recorded text in place. The runs are compared, so from here on it is only shown."""
@@ -175,7 +202,7 @@ class Redactor:
             if name == "Arguments":
                 return self.command_line(value, program)
             if name.startswith(_VARIABLE):
-                return self._stored(value, name.removeprefix(_VARIABLE))
+                return self._variable(name.removeprefix(_VARIABLE), value)
             return self.text(value)
 
         return Condition(self.text(name), list(map(shown, condition.good)), list(map(shown, condition.bad)))
@@ -194,7 +221,7 @@ class Redactor:
             command_line=self.command_line(process.command_line),
             user=self.names(process.user),
             current_directory=self.text(process.current_directory),
-            environment={name: self._stored(value, name) for name, value in process.environment.items()},
+            environment={name: self._variable(name, value) for name, value in process.environment.items()},
             modules={self.text(path): build for path, build in process.modules.items()},
         )
 
@@ -202,7 +229,7 @@ class Redactor:
         frames = tuple(replace(frame, module=self.names(frame.module)) for frame in event.caller.frames)
         return replace(
             event,
-            path=self.text(event.path),
+            path=self.names(event.path) if is_network(event.operation) else self.text(event.path),
             detail=event.detail and {field: self._field(event, field) for field in event.detail},
             caller=replace(event.caller, frames=frames),
         )
@@ -210,13 +237,17 @@ class Redactor:
     def _field(self, event: Event, field: str) -> str:
         detail = event.detail or {}
         value = detail.get(field, "")
-        if field == "Data":
+        if field == "Data" and detail.get("Type") not in ("REG_DWORD", "REG_QWORD"):  # a setting, not a password
             # The value without a name is that of the key. RegEnumValue has the name of the value in Detail.
             key = event.path.removesuffix("\\(Default)")
             return self._stored(value, key.rpartition("\\")[2], detail.get("Name", ""))
-        if field == "Command line" or field.startswith("%"):  # %...% is a variable of the environment
-            return self._stored(value, field)
-        return self.text(value)
+        if field.startswith("%"):
+            return self._variable(field.strip("%"), value)
+        return self.command_line(value) if field == "Command line" else self.text(value)
+
+    def _variable(self, name: str, value: str) -> str:
+        """PWD is the folder in which a Unix shell works. Everywhere else it is a password."""
+        return self._stored(value, *[name] * (name not in ("PWD", "OLDPWD")))
 
     def _stored(self, value: str, *names: str) -> str:
         """What the registry or the environment holds. The name can tell that it is a secret, the data does not."""
@@ -246,6 +277,16 @@ class _ShownEvents(Sequence[Event]):
         return self._shown[position]
 
 
+def _lower(name: str) -> str:
+    """lower() makes two characters of U+0130, a capital "i" with a dot. An expression takes it for an "i"."""
+    return name.lower().replace("i\u0307", "i")
+
+
+def _names_of(computer: str) -> tuple[str, ...]:
+    """The whole name and the short one."""
+    return () if _NO_COMPUTER.fullmatch(computer) else (computer, computer.partition(".")[0])
+
+
 def _is_personal(name: str) -> bool:
     """False for ordinary words, for accounts of computers such as pc-1$ and for what cannot be a name."""
     return 1 < len(name) <= _LONGEST_NAME and name[-1] != "$" and name not in _ORDINARY
@@ -254,7 +295,7 @@ def _is_personal(name: str) -> bool:
 def _any_of(names: Iterable[str]) -> str:
     """An expression for all names that writes their common beginnings once.
 
-    So a word of a text is read once, and not again for each of 500 names that a program has made up.
+    So a word of a text is read once, and not again for each of 5000 names that a program has made up.
     """
     rests: dict[str, list[str]] = {}
     for name in names:
@@ -265,12 +306,17 @@ def _any_of(names: Iterable[str]) -> str:
 
 def _learn_accounts(run: Run, users: _Names, hosts: _Names) -> None:
     hosts.add(run.host.computer)
+    # The local end of a connection has the whole name. All others are cut after 15 characters, and a CSV may lack them.
+    ends = {event.path.partition(" -> ")[0].rpartition(":")[0] for event in run.events if is_network(event.operation)}
+    for name in sorted(ends):
+        if names := _names_of(name):
+            hosts.add(run.host.computer, *names)
     # Process 4 is Windows itself. That tells what the domain of its accounts is called in the language of this Windows.
     of_windows = {process.user.rpartition("\\")[0] for process in run.processes if process.pid == _SYSTEM_PID}
     for process in run.processes:
         name, domain, block = account_name(process.user), process.user.rpartition("\\")[0], process.environment
         for host in (block.get(variable, "") for variable in _HOST_VARIABLES):
-            hosts.add(host, host.partition(".")[0])
+            hosts.add(*_names_of(host))
         if not process.user or (name and domain not in of_windows):
             hosts.add(domain)
             folder = block.get("USERPROFILE", "").rstrip("\\").rpartition("\\")[2]

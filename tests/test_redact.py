@@ -20,7 +20,7 @@ from synth import PC, VM, Capture, Machine, Script, play, reads, runs, script
 
 OWNER = Machine("ANNAS-LAPTOP", "Anna Kowalska", "S-1-5-21-1111-2222-3333-1001")
 SECRETS = ("hunter2", "s3cr3t-token", "ghp_0123456789abcdefghijABCDEFGHIJ")
-MARK = re.compile(r"<(?:user|host)\d*>|<sid>|<mail>|<redacted>")
+MARK = re.compile(r"<(?:user|host|sid|mail)\d*>|<redacted>")
 
 
 def app(log: Capture, *, result: str = "SUCCESS") -> None:
@@ -122,6 +122,25 @@ def test_computer_of_somebody_from_a_domain() -> None:
     assert Redactor([log]).text(r"\\PC-1\c$ of CORP\kim") == r"\\<host1>\c$ of <host2>\<user>"
 
 
+@pytest.mark.parametrize("csv", [False, True], ids=["pml", "csv"])
+def test_whole_name_of_the_own_computer(lab: Lab, csv: bool) -> None:
+    """Windows cuts it after 15 characters. Only the network events have the rest, and with a CSV nothing else."""
+
+    def app(log: Capture, *, status: int = 0) -> None:
+        log.writer.hosts = {"192.0.2.10": "annas-new-laptop-2.example", "192.0.2.20": "api.shop.example"}
+        connection = "192.0.2.10:50123 -> 192.0.2.20:443"
+        ends = () if status else (("TCP Send", connection), *reads(8, "after"))
+        script(*reads(8), ("TCP Connect", connection), *ends, status=status)(log)
+
+    on = Machine("ANNAS-NEW-LAPTO")
+    *good, bad = lab.save([*runs(app, on=on), play(app, 9, on=on, status=5)], csv=csv)
+    lab.compare(good, bad, redact=True)
+    assert lab.comparison
+    events = lab.comparison.analysis.lens.good[0].run.events
+    assert "<host>:50123 -> api.shop.example:443" in {event.path for event in events}
+    assert "annas" not in output(lab.compare(good, bad, redact=True)).lower()
+
+
 def test_names_without_a_column_for_the_user() -> None:
     """A CSV log often has none. The environment names the user, and services name the computer in his place."""
     block = {"USERDOMAIN": "CORP", "USERDNSDOMAIN": "corp.example", "CLIENTNAME": "Console"}
@@ -138,10 +157,26 @@ def test_names_without_a_column_for_the_user() -> None:
         (r"HKU\S-1-5-21-1111-2222-3333-1001_Classes", r"HKU\<sid>_Classes"),
         (r"HKU\S-1-5-18\Software", r"HKU\S-1-5-18\Software"),
         ("https://example.com/?hint=kim.lee%40example.com", "https://example.com/?hint=<mail>"),
+        (r"C:\Outlook\kim.lee@example.com_2024\x.ost", r"C:\Outlook\<mail>\x.ost"),
     ],
 )
 def test_known_names_are_replaced_as_whole_words(text: str, expected: str) -> None:
     assert redactor().text(text) == expected
+
+
+@pytest.mark.parametrize("folder", ["İbrahim", "İbrahim".lower(), "ibrahim", "IBRAHIM"], ids=ascii)
+def test_name_with_a_letter_that_grows_in_lower_case(folder: str) -> None:
+    """Python makes two characters of a Turkish capital "i", so the name was not found again."""
+    for known in (redactor(processes=[process(r"PC-1\İbrahim")]), redactor(r"C:\Users\İbrahim\x")):
+        assert re.fullmatch(r"D:\\<user2?>\\x", known.text(rf"D:\{folder}\x"))
+
+
+def test_account_ids_and_mail_addresses_stay_apart() -> None:
+    known = redactor()
+    assert known.text(r"HKU\S-1-5-21-1-2-3-1001\X") == r"HKU\<sid>\X"
+    assert known.text(r"HKU\S-1-5-21-1-2-3-1002\X") == r"HKU\<sid2>\X"
+    assert known.text("Mail to lee@example.com, KIM@example.com") == "Mail to <mail>, <mail2>"
+    assert known.text("kim@example.com and S-1-5-21-1-2-3-1002") == "<mail2> and <sid2>"
 
 
 @pytest.mark.parametrize(
@@ -153,6 +188,10 @@ def test_known_names_are_replaced_as_whole_words(text: str, expected: str) -> No
         "file:///C:/Users/bob.smith/x.txt",
         r"C:\Documents and Settings\bob.smith\x.txt",
         r"HKCU\Software\Layers\C:\Users\bob.smith",
+        r"\\192.0.2.7\Users\bob.smith\x.txt",
+        r"\\192.0.2.7\profiles$\bob.smith.V6\AppData\Roaming\x.ini",
+        r"C:\Windows.old\Users\bob.smith\AppData\Local\x.ini",
+        r"D:\Profiles\bob.smith\NTUSER.DAT",
     ],
 )
 def test_people_are_known_by_their_profiles(path: str) -> None:
@@ -175,6 +214,12 @@ def test_people_in_a_listing_of_all_profiles(lab: Lab) -> None:
     assert not re.search("kim|bob|carol", output(report))
 
 
+def test_everybody_on_a_large_server() -> None:
+    """A terminal server has many profiles, and the last one belongs to somebody, too."""
+    known = redactor(*(rf"C:\Users\person{number:04}\NTUSER.DAT" for number in range(2000)))
+    assert known.text(r"D:\person1999.zip") == r"D:\<user2001>.zip"
+
+
 def test_computers_are_known_by_their_shares() -> None:
     known = redactor(r"\\FILESRV\projects\x", r"\\dc7.corp.example\netlogon", r"\\192.0.2.7\c$")
     assert known.text(r"\\dc7.corp.example\netlogon") == r"\\<host3>\netlogon"
@@ -184,14 +229,34 @@ def test_computers_are_known_by_their_shares() -> None:
 @pytest.mark.parametrize(
     "text",
     [
+        r"\\?\UNC\FILESRV\projects\x", r"\Device\Mup\FILESRV\projects\x", "file://FILESRV/projects/x.html",
+        "//FILESRV/projects/x", r"/LOG:\\FILESRV\logs\run.log", r"HKCU\Software\MountPoints2\##FILESRV#projects",
+        r"\Device\LanmanRedirector\;Z:000000000001a2b3\FILESRV\projects",
+    ],
+)  # fmt: skip
+def test_other_ways_to_write_a_share(text: str) -> None:
+    assert redactor(text).text(text) == text.replace("FILESRV", "<host2>")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         r"C:\Users\Public\Documents\a.txt", r"C:\Users\desktop.ini", r"HKLM\SAM\Domains\Account\Users\Names\x",
         r"C:\dev\shop\src\users\index.ts", r"HKLM\System\CurrentControlSet\Services", r"C:\Program Files\Desktop\x",
-        r'{"icon": "%ProgramData%\\Acme\\Setup\\x.ico"}',
+        r'{"icon": "%ProgramData%\\Acme\\Setup\\x.ico"}', r"\\wsl.localhost\Ubuntu\bin\wsl",
     ],
 )  # fmt: skip
 def test_what_is_no_name_of_anybody(text: str) -> None:
     accounts = [process(r"DESKTOP\admin"), process(r"DESKTOP\system")]
     assert redactor(text, processes=accounts).text(text) == text
+
+
+@pytest.mark.parametrize("name", ["224.0.0.251", "fe80::1", "igmp.mcast.net", "kubernetes.docker.internal"])
+def test_address_that_is_no_name_of_this_computer(name: str) -> None:
+    """The local end of a connection is this computer. But Docker gives it names, and a group has one as well."""
+    text = rf"C:\Program Files\Kubernetes\igmp\{name.replace(':', '-')}"
+    connection = Event(1, 0, 1, "UDP Receive", f"{name}:5353 -> peer.example:5353", "SUCCESS")
+    assert Redactor([Run("a", Path("a"), "PML", [process()], [connection], [0])]).text(text) == text
 
 
 @pytest.mark.parametrize("domain", ["NT AUTHORITY", "NT-AUTORITÄT", "ZARZĄDZANIE NT"])
@@ -304,6 +369,51 @@ def test_secret_that_is_still_the_same_in_some_requests(lab: Lab) -> None:
     report = lab.compare(runs(good), play(bad, 9), redact=True)
     assert report.items[0].summary == f"RegQueryValue {path}: Data is never {HIDDEN}, only {HIDDEN}."
     assert not re.search("hunter2|Tr0ub4dor", output(report))
+
+
+def test_working_folder_and_password_have_the_same_name(lab: Lab) -> None:
+    """PWD is the current folder in Git Bash. In the registry it is what it says."""
+
+    def app(folder: str, password: str) -> Script:
+        step = ("RegQueryValue", r"HKCU\Software\Acme\PWD", {"Type": "REG_SZ", "Data": password})
+        return script(*reads(8), step, *reads(8, "after"), environment={"PWD": folder})
+
+    report = lab.compare(runs(app("/c/one", "hunter2")), play(app("/c/two", "Tr0ub4dor"), 9), redact=True)
+    assert [(condition.good, condition.bad) for condition in report.conditions] == [(["/c/one"], ["/c/two"])]
+    assert report.items[0].summary.endswith(rf"\PWD: Data is {HIDDEN} instead of {HIDDEN}.")
+    assert not re.search("hunter2|Tr0ub4dor", output(report))
+
+
+def test_number_in_the_registry_is_no_password(lab: Lab) -> None:
+    """This policy of Windows decides what an administrator may do over the network."""
+    path = r"HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\LocalAccountTokenFilterPolicy"
+
+    def app(value: int) -> Script:
+        step = ("RegQueryValue", path, {"Type": "REG_DWORD", "Data": value})
+        return script(*reads(8), step, *reads(8, "after"))
+
+    report = lab.compare(runs(app(1)), play(app(0), 9), redact=True)
+    assert report.items[0].summary == f"RegQueryValue {path}: Data is 0 instead of 1."
+
+
+def test_port_of_a_server_with_an_unlucky_name() -> None:
+    connection = Event(1, 0, 1, "TCP Connect", "PC-1:50001 -> token.example.com:8443", "SUCCESS")
+    run = Run("a", Path("a"), "PML", [process()], [connection], [0])
+    assert Redactor([run])._event(connection).path == "<host>:50001 -> token.example.com:8443"
+
+
+def test_marks_next_to_events_do_not_depend_on_redaction(lab: Lab) -> None:
+    """The listing says where a request got other data. Hidden data are all equal, the recorded ones are not."""
+
+    def app(*passwords: str) -> Script:
+        path = r"HKCU\Software\Acme\Password"
+        return script(*reads(8), *(("RegQueryValue", path, {"Data": word}) for word in passwords), *reads(8, "after"))
+
+    good, bad = runs(app("one", "hunter2")), play(app("two", "Tr0ub4dor"), 9)
+    shown = [lab.compare(good, bad, redact=redact).items[0].context for redact in (False, True)]
+    marks = [[line.mark for line in context] for context in shown]
+    assert marks[0] == marks[1]
+    assert marks[0].count("!") == 2
 
 
 @pytest.mark.parametrize("bad", [["ACCESS DENIED"], ["SUCCESS", "SUCCESS"]], ids=["changed", "not repeated"])
@@ -425,6 +535,19 @@ def test_password_that_only_this_program_expects(lab: Lab, process: str) -> None
         f"app.exe «sk_live_{'x1' * 12}»",
         r'cmd.exe /d /s /c ""C:\Program Files\MySQL\mysql.exe" -u root -p«hunter2»"',
         r'cmd.exe /c "app.exe --token «\"correct horse\"» --mode \"a b\"" --go',
+        "C:/xampp/mysql/bin/mysqldump.exe -uroot -p«hunter2» shop",
+        "mariadb-dump.exe -uroot -p«hunter2» shop",
+        "net.exe use Z: https://dav.example.com/x «hunter2» /user:kim",
+        "net1.exe users guest1 «hunter2» /add",
+        "curl.exe --cert «client.pem:hunter2» -x «kim:hunter2@proxy:8080» https://example.com/x",
+        "powershell.exe -NoProfile -EncodedCommand «aAB1AG4AdABlAHIAMgA=» -Wait",
+        "pwsh.exe -e «aAB1AG4AdABlAHIAMgA=»",
+        "tailscale.exe up --authkey=«hunter2»",
+        "msiexec.exe /i a.msi TS_AUTHKEY=«hunter2» SKEY=«hunter2» ADMINPW=«hunter2» /qn",
+        "app.exe --encryptionkey «hunter2»",
+        "app.exe Driver={SQL Server};Server=db;Uid=sa;Pwd=«{hunt;er}}2}»;Encrypt=yes",
+        "MSBuild.exe app.sln -p:PublishDir=out -p:CertificatePassword=«hunter2»",
+        "app.exe -p:«aHVudGVyMg==»",
     ],
 )
 def test_secret_in_a_command_line(marked: str) -> None:
@@ -446,6 +569,9 @@ def test_secret_in_a_command_line(marked: str) -> None:
         "curl.exe -o x -L https://example.org/x?y=1&z=2 --user-agent 'a b'",
         "System.Core, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089",
         'git.exe commit -m "do not print the --password"',
+        "dotnet.exe publish -c Release -p:PublishSingleFile=true /p:Platform=x64",
+        "powershell.exe -ExecutionPolicy Bypass -ep Bypass -File a.ps1",
+        "app.exe --hotkey F9 --monkey=1 --turkey 2",
     ],
 )
 def test_ordinary_command_line_stays(line: str) -> None:
@@ -458,6 +584,7 @@ def test_ordinary_command_line_stays(line: str) -> None:
         r"C:\Windows\System32\passwordless.dll", r"HKLM\Software\Microsoft\Cryptography", "--port 8080 --verbose",
         "C:\\Program Files\\App\\token_ring.dll", r"C:\Users\Public\Documents\a.txt",
         r"C:\dev\node_modules\react@18.2.0\index.js", r"C:\Acme\icon@2x.png",
+        r"C:\go\pkg\mod\golang.org\x\sys@v0.15.0\windows", r"C:\dev\.pnpm\x@npm.1\index.js",
     ],
 )  # fmt: skip
 def test_ordinary_text_stays(text: str) -> None:
@@ -506,6 +633,8 @@ def test_texts_that_want_to_be_in_the_way() -> None:
     pieces = (
         "1pass", "auth", "a.", "a@", "a@a.", "://", "a:", "key=", "-p ", '"', "'", '\\"', '"\\" \\"', "= '", "a ", "\\",
         "-1", "ABCDE-", "eyJaaaaaaaaaa.", "S-1-5-21-1", "C:\\Users\\a ", "\\Users/", "\\\\a.", "\\\\\\\\", "a_",
+        "key={", "key={}}", "-p:a.", "/a:\\\\a", "/a ", "/a/AppData/", "\\UNC\\", "\\Device\\Mup\\;", "file://a",
+        "\\##a", "i\u0307",
     )  # fmt: skip
     crafted = [f"C:\\Users\\{'a_' * 40}{number}" for number in range(50_000)]
     start = time.perf_counter()

@@ -6,6 +6,7 @@ import random
 import re
 import string
 from collections.abc import Callable
+from time import perf_counter
 
 import pytest
 
@@ -91,6 +92,29 @@ def test_fixed_parts_of_a_name_stay() -> None:
     patterns = NamePatterns([[r"c\app-1234-main.log"], [r"c\app-87-main.log"], [r"c\app-90210-main.log"]])
     assert patterns(r"c\app-5-main.log") == r"c\app-*-main.log"
     assert patterns(r"c\app-5-crash.log") == r"c\app-5-crash.log"
+
+
+def test_name_that_fits_two_patterns() -> None:
+    """The one that says more about it counts."""
+    runs = [
+        ["cache-1a2b.tmp", "k3f9a-5e6f.tmp"],
+        ["cache-2b3c.tmp", "z81xq-6f7a.tmp"],
+        ["cache-3c4d.tmp", "m4p7t-7a8b.tmp"],
+    ]
+    patterns = NamePatterns(runs)
+    assert patterns.learned == ["cache-*.tmp", "*-*.tmp"]
+    assert [patterns(name) for name in ("cache-4d5e.tmp", "w5r8y-4d5e.tmp")] == patterns.learned
+
+
+@pytest.mark.parametrize("form", [r"{random}\file{number}.bin", "item{number}-{random}.tmp"])
+def test_thousands_of_invented_names_in_one_folder(form: str) -> None:
+    """A build does that. Trying every name with every folder or with every pattern would take far too long."""
+    source = random.Random(1)
+    runs = [[form.format(random=f"{source.getrandbits(32):08x}", number=n) for n in range(6000)] for _ in range(4)]
+    start = perf_counter()
+    patterns = NamePatterns(runs[:3])
+    assert [patterns(path) for path in runs[3]] == [form.format(random="*", number=n) for n in range(6000)]
+    assert perf_counter() - start < 3
 
 
 def test_very_deep_and_very_long_paths() -> None:

@@ -26,6 +26,7 @@ _RANDOM_8_3 = re.compile(
     r"[a-z0-5]{3}"
 )
 _PYTHON = re.compile(r"tmp[a-z0-9_]{8}(?P<suffix>(?:[^a-z0-9_].*)?)")  # tempfile, "_" is not a separator here
+_WILDCARD = re.compile(r"[*?]")
 _MAX_DEPTH = 48
 _CERTAIN = 12  # with fewer sample characters, hex digits can look like a decimal number by accident
 
@@ -44,8 +45,28 @@ class NamePattern:
 
 @dataclass(slots=True)
 class _Node:
+    """What is known about one directory."""
+
     names: dict[str, _Node] = field(default_factory=dict)
     patterns: list[tuple[NamePattern, _Node]] = field(default_factory=list)  # most specific first
+    by_start: dict[str, list[int]] = field(default_factory=dict)  # constant start of a pattern -> its positions
+    lengths: set[int] = field(default_factory=set)  # of these starts
+
+    def add(self, pattern: NamePattern, below: _Node) -> None:
+        start = _WILDCARD.split(pattern.text)[0]
+        self.by_start.setdefault(start, []).append(len(self.patterns))
+        self.lengths.add(len(start))
+        self.patterns.append((pattern, below))
+
+    def find(self, name: str) -> tuple[str, _Node | None]:
+        """General form of a name and what is below it. A directory can have thousands of patterns to try."""
+        if name in self.names:
+            return name, self.names[name]
+        for position in sorted(i for length in self.lengths for i in self.by_start.get(name[:length], ())):
+            pattern, below = self.patterns[position]
+            if pattern.accepts(name):
+                return pattern.text, below
+        return name, None
 
 
 class NamePatterns:
@@ -61,23 +82,8 @@ class NamePatterns:
         node: _Node | None = self._root
         out = []
         for name in path.split("\\", _MAX_DEPTH):
-            if node is None or not (node.names or node.patterns):
-                node = None
-                out.append(name)
-                continue
-            known = node.names.get(name)
-            if known is not None:
-                node = known
-                out.append(name)
-                continue
-            for pattern, child in node.patterns:
-                if pattern.accepts(name):
-                    node = child
-                    out.append(pattern.text)
-                    break
-            else:
-                node = None
-                out.append(name)
+            text, node = node.find(name) if node else (name, None)
+            out.append(text)
         return "\\".join(out)
 
     def _merge(self, runs: list[list[Tree]], where: str) -> _Node:
@@ -85,22 +91,30 @@ class NamePatterns:
         node = _Node()
         if len(runs) < 2:
             return node
-        names = [sorted({name for tree in trees for name in tree}) for trees in runs]
+        entries = [_by_name(trees) for trees in runs]
+        names = [sorted(group) for group in entries]
         seen = Counter(name for group in names for name in group)
         for name in sorted(seen):
             if seen[name] > 1:
-                node.names[name] = self._merge(_below(runs, [{name}] * len(runs)), f"{where}{name}\\")
+                node.names[name] = self._merge(_below(entries, [{name}] * len(runs)), f"{where}{name}\\")
         found = _patterns([[name for name in group if seen[name] == 1] for group in names])
         for pattern, members in sorted(found, key=lambda pair: (-pair[0].fixed, pair[0].text)):
             self.learned.append(where + pattern.text)
-            node.patterns.append((pattern, self._merge(_below(runs, members), f"{where}{pattern.text}\\")))
+            node.add(pattern, self._merge(_below(entries, members), f"{where}{pattern.text}\\"))
         return node
 
 
-def _below(runs: list[list[Tree]], members: Sequence[set[str]]) -> list[list[Tree]]:
-    found = []
-    for trees, chosen in zip(runs, members):
-        found.append([tree[name] for tree in trees for name in sorted(chosen) if name in tree])
+def _by_name(trees: list[Tree]) -> dict[str, list[Tree]]:
+    """All subtrees of each name. Looking through every tree for every name would take far too long."""
+    found: dict[str, list[Tree]] = {}
+    for tree in trees:
+        for name, subtree in tree.items():
+            found.setdefault(name, []).append(subtree)
+    return found
+
+
+def _below(runs: list[dict[str, list[Tree]]], members: Sequence[set[str]]) -> list[list[Tree]]:
+    found = [[tree for name in sorted(chosen) for tree in run.get(name, ())] for run, chosen in zip(runs, members)]
     return [trees for trees in found if trees]
 
 

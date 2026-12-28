@@ -1,0 +1,26 @@
+# Real Procmon logs contain user names, paths and command lines. Never commit them.
+*.pml
+*.PML
+*.csv
+*.CSV
+# Synthetic test data is the only exception.
+!tests/data/synthetic/*.pml
+!tests/data/synthetic/*.csv
+
+# Process Monitor may not be redistributed.
+[Pp]rocmon*.exe
+
+# Reports quote the logs.
+/reports/
+/*.json
+/*.html
+
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+/build/
+/dist/
+*.egg-info/

@@ -1,0 +1,3 @@
+# Line ends are normal text, except in these files, where every byte has its place.
+* text=auto
+*.pml binary

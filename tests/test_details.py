@@ -1,0 +1,126 @@
+"""Differences in the Detail column. All logs are SYNTHETIC."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from conftest import Lab
+from rundiff.report.content import Report
+from synth import Capture, play, reads, runs, script
+
+BIOS = r"HKLM\HARDWARE\Description\System\SystemBiosVersion"
+BLOB = r"HKCU\Software\Acme\Blob"
+BEFORE, AFTER = reads(10, "before"), reads(30, "after")
+
+
+def query(path: str, data: Any, kind: str = "REG_SZ") -> tuple[Any, ...]:
+    return ("RegQueryValue", path, {"Type": kind, "Data": data})
+
+
+def test_other_registry_data_before_the_runs_part(lab: Lab) -> None:
+    """Both machines answer SUCCESS. The program reads the data and leaves."""
+    good = script(*BEFORE, query(BIOS, "ALASKA - 1072009"), *AFTER)
+    bad = script(*BEFORE, query(BIOS, "VBOX - 1"))
+    report = lab.compare(runs(good), play(bad, 9))
+    main = report.items[0]
+    assert (main.kind, main.path, main.confidence) == ("DETAIL_CHANGED", BIOS, "high")
+    assert (main.changes[0].good, main.changes[0].bad) == (["ALASKA - 1072009"], ["VBOX - 1"])
+    assert main.summary == f"RegQueryValue {BIOS}: Data is VBOX - 1 instead of ALASKA - 1072009."
+    assert report.split and report.split.is_explained
+
+
+def test_answer_from_windows_counts_more_than_a_choice_of_the_program(lab: Lab) -> None:
+    def steps(value: str) -> list[tuple[Any, ...]]:
+        return [*BEFORE, query(BIOS, value), ("RegSetValue", BLOB, {"Type": "REG_SZ", "Data": value}), *AFTER]
+
+    report = lab.compare(runs(script(*steps("one"))), play(script(*steps("two")), 9))
+    points = {item.path: item.points["difference"] for item in report.items}
+    assert points == {BIOS: 35, BLOB: 15} or (points == {BIOS: 35} and report.items[0].followers == 1)
+
+
+def test_data_that_changes_in_every_run_is_noise(lab: Lab) -> None:
+    def app(log: Capture) -> None:
+        script(*BEFORE, query(BLOB, f"token {log.random.random()}"), *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 9)).differences == 0
+
+
+def test_only_the_recorded_part_of_binary_data_is_compared(lab: Lab) -> None:
+    """Procmon keeps 16 bytes. An export to CSV fills the rest with bytes of the next event."""
+
+    def app(log: Capture, *, length: int = 38) -> None:
+        start = bytes(range(16))
+        rest = bytes(log.random.randrange(256) for _ in range(length - 16))
+        script(*BEFORE, query(BLOB, start + rest, "REG_BINARY"), *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 9)).differences == 0
+    longer = lab.compare(runs(app), play(app, 9, length=40))
+    assert longer.differences == 1
+    assert "40 bytes, only the first 16 are recorded" in longer.items[0].changes[0].bad[0]
+
+
+def test_one_more_name_in_a_listing_is_one_difference(lab: Lab) -> None:
+    """Every later index moves by one. Comparing (index, name) would report the whole rest."""
+
+    def app(log: Capture, *, names: str) -> None:
+        listing = [("RegEnumKey", r"HKLM\SYSTEM\Setup", {"Index": i, "Name": name}) for i, name in enumerate(names)]
+        script(*BEFORE, *listing, *AFTER)(log)
+
+    report = lab.compare(runs(app, names="ABC"), play(app, 9, names="AXBC"))
+    assert report.differences == 1
+    assert (report.items[0].changes[0].good, report.items[0].changes[0].bad) == ([], ["X"])
+    assert report.items[0].summary == r"RegEnumKey HKLM\SYSTEM\Setup: Name has X in addition."
+
+
+def test_directory_listing_is_compared_by_names(lab: Lab) -> None:
+    def app(log: Capture, *, names: tuple[str, ...]) -> None:
+        script(*BEFORE, ("QueryDirectory", r"C:\Acme\plugins\*", {"names": names}), *AFTER)(log)
+
+    report = lab.compare(runs(app, names=("a.dll", "b.dll")), play(app, 9, names=("a.dll",)))
+    assert report.differences == 1
+    assert (report.items[0].changes[0].good, report.items[0].changes[0].bad) == (["b.dll"], [])
+
+
+def test_other_file_size_is_an_answer(lab: Lab) -> None:
+    def app(log: Capture, *, size: int) -> None:
+        script(*BEFORE, ("QueryStandardInformationFile", r"C:\Acme\model.bin", {"EndOfFile": size}), *AFTER)(log)
+
+    report = lab.compare(runs(app, size=4096), play(app, 9, size=0))
+    assert report.items[0].summary.endswith("EndOfFile is 0 instead of 4096.")
+    assert report.items[0].points["difference"] == 35
+
+
+def test_operation_whose_detail_the_parser_does_not_know(lab: Lab) -> None:
+    """procmon-parser returns no fields for LockFile. The event itself is compared all the same."""
+    lock = ("LockFile", r"C:\Acme\db.sqlite")
+    good = script(*BEFORE, lock, *AFTER)
+    assert lab.compare(runs(good), play(good, 9)).differences == 0
+    report = lab.compare(runs(good), play(script(*BEFORE, (*lock, "ACCESS DENIED"), *AFTER), 9))
+    assert report.differences == 1
+    assert report.items[0].good and report.items[0].good.detail == {}
+
+
+def test_missing_detail_is_not_a_changed_detail(lab: Lab) -> None:
+    """The bad log was exported without the Detail column."""
+    app = script(*BEFORE, query(BIOS, "same"), *AFTER)
+    good = lab.save(runs(app), csv=True)
+    bad = lab.save([play(app, 9)], csv=True, without=["Detail"])
+    report = lab.compare(good, bad)
+    assert report.differences == 0
+    assert "run9.csv: no Detail column, so details are not compared for this log" in report.warnings
+
+
+def conditions_of(report: Report) -> dict[str, tuple[list[str], list[str]]]:
+    return {condition.name: (condition.good, condition.bad) for condition in report.conditions}
+
+
+def test_environment_and_arguments_are_conditions_not_differences(lab: Lab) -> None:
+    good = script(*BEFORE, arguments="--fast", environment={"ACME_HOME": r"C:\Acme"})
+    bad = script(*BEFORE, arguments="--safe", environment={"ACME_DEBUG": "1"})
+    report = lab.compare(runs(good), play(bad, 9))
+    assert report.differences == 0
+    assert conditions_of(report) == {
+        "Arguments": (["--fast"], ["--safe"]),
+        "Environment variable ACME_DEBUG": (["(not set)"], ["1"]),
+        "Environment variable ACME_HOME": ([r"C:\Acme"], ["(not set)"]),
+    }

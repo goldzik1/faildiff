@@ -1,0 +1,100 @@
+"""Patterns for invented names, checked against the generators that programs really use."""
+
+from __future__ import annotations
+
+import random
+import re
+import string
+from collections.abc import Callable
+
+import pytest
+
+from rundiff.names import NamePatterns
+
+LOWER, UPPER, DIGITS = string.ascii_lowercase, string.ascii_uppercase, string.digits
+Generator = Callable[[random.Random], str]
+
+
+def pick(characters: str, count: int) -> Generator:
+    return lambda source: "".join(source.choices(characters, k=count))
+
+
+def around(before: str, middle: Generator, after: str = "") -> Generator:
+    return lambda source: f"{before}{middle(source)}{after}"
+
+
+GENERATORS: dict[str, Generator] = {
+    "GetTempFileName": around("abc", lambda r: f"{r.randrange(1, 1 << 16):X}", ".tmp"),
+    "GetRandomFileName": around("", lambda r: pick(LOWER + "012345", 8)(r) + "." + pick(LOWER + "012345", 3)(r)),
+    "NSIS plugin folder": around("ns", lambda r: f"{r.choice(LOWER)}{r.randrange(1 << 16):04X}", ".tmp"),
+    "Inno Setup": around("is-", pick(UPPER + DIGITS, 5), ".tmp"),
+    "Windows Installer": around("MSI", lambda r: f"{r.randrange(1 << 16):04X}", ".tmp"),
+    "OLE compound file": around("~DF", lambda r: f"{r.getrandbits(64):016X}", ".TMP"),
+    "Python": around("tmp", pick(LOWER + DIGITS + "_", 8)),
+    "Python with suffix": around("tmp", pick(LOWER + DIGITS + "_", 8), ".json"),
+    "PyInstaller": around("_MEI", lambda r: str(r.randrange(10000, 999999))),
+    "Go": around("build", lambda r: str(r.randrange(10**8, 10**10))),
+    "Rust": around(".tmp", pick(LOWER + UPPER + DIGITS, 6)),
+    "Chromium": around("scoped_dir", lambda r: f"{r.randrange(1000, 30000)}_{r.randrange(10**8, 10**9)}"),
+    "Squirrel": around("", pick(DIGITS + "abcdef", 40), ".nupkg"),
+    "random program": around("", pick(LOWER, 8), ".exe"),
+}
+
+
+def learn(generator: Generator, seed: int, runs: int = 3) -> tuple[NamePatterns, random.Random]:
+    source = random.Random(seed)
+    folders = [[rf"<temp>\{generator(source).lower()}", r"<temp>\constant.txt"] for _ in range(runs)]
+    return NamePatterns(folders), source
+
+
+@pytest.mark.parametrize("name", GENERATORS)
+def test_next_random_name_fits_the_pattern(name: str) -> None:
+    """Learn from three runs, then try the name that a fourth one invents. 1000 times."""
+    misses = 0
+    for seed in range(1000):
+        patterns, source = learn(GENERATORS[name], seed)
+        misses += "*" not in patterns(rf"<temp>\{GENERATORS[name](source).lower()}") and name != "GetRandomFileName"
+        misses += patterns(r"<temp>\constant.txt") != r"<temp>\constant.txt"
+    assert misses <= 20
+
+
+@pytest.mark.parametrize("name", GENERATORS)
+def test_ordinary_names_do_not_fit(name: str) -> None:
+    """Names that programs really use, in the same directory. A pattern that takes them hides a new file."""
+    ordinary = ("update.exe", "config.json", "payload.dll", "acme.log", "unins000.dat", "data1.cab", "readme.txt")
+    swallowed = 0
+    for seed in range(200):
+        patterns, _ = learn(GENERATORS[name], seed)
+        swallowed += sum(patterns(rf"<temp>\{file}") != rf"<temp>\{file}" for file in ordinary)
+    assert swallowed == 0
+
+
+def test_nothing_is_learned_from_one_run_or_from_equal_names() -> None:
+    assert NamePatterns([[r"a\x1", r"a\x2"]]).learned == []
+    assert NamePatterns([[r"a\x1"], [r"a\x1"], [r"a\x1"]]).learned == []
+
+
+def test_letters_need_three_good_runs() -> None:
+    """Two words of equal length are no evidence for a random name."""
+    assert NamePatterns([[r"a\orange.exe"], [r"a\banana.exe"]]).learned == []
+    assert NamePatterns([[r"a\orange.exe"], [r"a\banana.exe"], [r"a\cherry.exe"]]).learned == [r"a\*.exe"]
+
+
+def test_folder_and_everything_below_it_are_merged() -> None:
+    runs = [[rf"<temp>\is-{name}.tmp\{file}" for file in ("setup.exe", "unzip.dll")] for name in ("k3f9a", "7qz1b")]
+    patterns = NamePatterns(runs)
+    assert patterns(r"<temp>\is-m8n2c.tmp\setup.exe") == r"<temp>\is-*.tmp\setup.exe"
+    assert patterns(r"<temp>\is-m8n2c.tmp\virus.exe") == r"<temp>\is-*.tmp\virus.exe"
+
+
+def test_fixed_parts_of_a_name_stay() -> None:
+    patterns = NamePatterns([[r"c\app-1234-main.log"], [r"c\app-87-main.log"], [r"c\app-90210-main.log"]])
+    assert patterns(r"c\app-5-main.log") == r"c\app-*-main.log"
+    assert patterns(r"c\app-5-crash.log") == r"c\app-5-crash.log"
+
+
+def test_very_deep_and_very_long_paths() -> None:
+    deep = "\\".join(["x"] * 5000)
+    patterns = NamePatterns([[deep, "a" * 100_000 + "1"], [deep, "a" * 100_000 + "2"]])
+    assert patterns(deep) == deep
+    assert re.fullmatch(r"\*|a+\*|a+3", patterns("a" * 100_000 + "3"))

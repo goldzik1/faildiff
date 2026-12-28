@@ -1,0 +1,169 @@
+"""Finding the same process in every log without its PID. All logs are SYNTHETIC."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from conftest import Lab
+from rundiff.model import InputError
+from synth import SECOND, Capture, play, reads, runs, script
+
+HELPER = r"C:\Acme\helper.exe"
+
+
+def test_child_processes_belong_to_the_program(lab: Lab) -> None:
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        parent = log.start()
+        child = log.start(HELPER, by=parent)
+        grandchild = log.start(r"C:\Windows\System32\cmd.exe", "/c run", by=child)
+        grandchild.main.do("CreateFile", r"C:\Acme\data.db", result, at=None)
+        grandchild.exit()
+        child.exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    assert report.differences == 1
+    assert report.items[0].process == "app.exe > helper.exe > cmd.exe"
+
+
+def test_child_that_is_never_started_is_one_difference(lab: Lab) -> None:
+    def app(log: Capture, *, starts: bool = True) -> None:
+        parent = log.start()
+        for operation, path in reads(10):
+            parent.main.do(operation, path)
+        if starts:
+            child = log.start(HELPER, by=parent)
+            for operation, path in reads(50, "child"):
+                child.main.do(operation, path)
+            child.exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9, starts=False))
+    assert report.items[0].operation == "Process Create"
+    assert "The whole process is missing" in report.items[0].summary
+    assert report.differences == 1
+
+
+def test_twins_are_told_apart_by_their_work(lab: Lab) -> None:
+    """Three helpers with one command line. If the first one is missing, order alone would shift all others."""
+
+    def app(log: Capture, *, sizes: tuple[int, ...] = (6, 9, 50), fails: bool = False) -> None:
+        parent = log.start()
+        for size in sizes:
+            child = log.start(HELPER, "--worker", by=parent)
+            for operation, path in reads(size, f"job{size}-"):
+                child.main.do(operation, path)
+            child.main.do(
+                "CreateFile", rf"C:\Acme\out{size}.db", "ACCESS DENIED" if fails and size == 50 else "SUCCESS"
+            )
+            child.exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9, sizes=(9, 50), fails=True))
+    paths = {item.path: item for item in report.items}
+    assert paths[r"C:\Acme\out50.db"].kind == "RESULT_CHANGED"
+    assert report.differences == 2
+    assert any("The whole process is missing" in item.summary for item in report.items)
+
+
+def test_program_whose_parent_is_not_in_the_log(lab: Lab) -> None:
+    app = script(*reads(10))
+    bad = play(app, 9)
+    bad.writer.processes[1] = replace(bad.writer.processes[1], parent=None, parent_pid=99999)
+    assert lab.compare(runs(app), bad).differences == 0
+
+
+def test_child_that_seems_older_than_its_parent(lab: Lab) -> None:
+    """A virtual machine that corrects its clock can do that. The link in the file is still right."""
+
+    def app(log: Capture) -> None:
+        parent = log.start()
+        child = log.start(HELPER, by=parent)
+        for operation, path in reads(10):
+            child.main.do(operation, path)
+        child.exit()
+        parent.exit()
+
+    bad = play(app, 9)
+    bad.writer.processes[2] = replace(bad.writer.processes[2], start_time=bad.clock - 7200 * SECOND)
+    assert lab.compare(runs(app), bad).differences == 0
+
+
+def test_process_id_that_is_used_twice(lab: Lab) -> None:
+    """The second owner of the PID is another program and none of our business."""
+
+    def app(log: Capture) -> None:
+        script(*reads(10))(log)
+        stranger = log.start(r"C:\Windows\notepad.exe")
+        stranger.main.do("CreateFile", rf"C:\Users\{log.random.random()}.txt")
+
+    bad = play(app, 9)
+    bad.writer.processes[2] = replace(bad.writer.processes[2], pid=bad.writer.processes[1].pid)
+    assert lab.compare(runs(app), bad).differences == 0
+
+
+def test_elevation_prompt_leaves_a_stub(lab: Lab) -> None:
+    """Without administrator rights the program is started twice. The first start ends at once."""
+
+    def app(log: Capture, *, asks: bool = False, result: str = "SUCCESS") -> None:
+        if asks:
+            stub = log.start()
+            stub.main.do("QueryOpen", r"C:\Acme\app.exe")
+            stub.exit(0xC000042C)
+        script(*reads(20), ("CreateFile", r"C:\Windows\acme.sys", result), *reads(5, "end"))(log)
+
+    report = lab.compare(runs(app), play(app, 9, asks=True, result="ACCESS DENIED"))
+    assert report.differences == 1
+    assert report.items[0].path == r"C:\Windows\acme.sys"
+    assert "run9.pml: the program asked for administrator rights (UAC) before this start" in report.warnings
+
+
+def test_thread_created_inside_another_process(lab: Lab) -> None:
+    """Code injection. The victim is not a child, so only the creation of the thread shows it."""
+
+    def sample(log: Capture, *, injects: bool = True) -> None:
+        process = log.start()
+        for operation, path in reads(10):
+            process.main.do(operation, path)
+        if injects:
+            log.desktop.thread(by=process.main)
+        process.exit()
+
+    def record(seed: int, *, injects: bool = True) -> Capture:
+        log = play(sample, seed, injects=injects)
+        for event in log.writer.events:  # Procmon lists the event under the victim, with the TID of the creator
+            if event.op == "Thread Create" and event.process == 1 and event.tid == log.programs[1].main.tid:
+                event.process = 0
+        return log
+
+    assert lab.compare([record(seed) for seed in (1, 2, 3)], record(9)).differences == 0
+    report = lab.compare([record(seed) for seed in (1, 2, 3)], record(9, injects=False))
+    main = report.items[0]
+    assert (main.kind, main.operation, main.path) == ("MISSING", "Thread Create (remote)", r"C:\Windows\explorer.exe")
+
+
+def test_service_that_works_for_the_program(lab: Lab) -> None:
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        service = log.start(r"C:\Windows\System32\svchost.exe", "-k acme")
+        process = log.start()
+        service.main.do("RegOpenKey", r"HKLM\Software\Acme\Service", result, at=None)
+        process.exit()
+
+    good, bad = runs(app), play(app, 9, result="ACCESS DENIED")
+    assert lab.compare(good, bad).differences == 0
+    report = lab.compare(good, bad, include=["svchost.exe"])
+    assert report.differences == 1
+    assert report.items[0].process == "svchost.exe"
+
+
+@pytest.mark.parametrize("pattern", ["APP.EXE", "app", r"C:\Acme\app.exe", "*--profile test*", "a?p.exe"])
+def test_process_can_be_named_in_several_ways(lab: Lab, pattern: str) -> None:
+    app = script(*reads(3), arguments="--profile test")
+    assert lab.compare(runs(app), play(app, 9), process=pattern).program == "app.exe"
+
+
+def test_unknown_process_lists_what_is_there(lab: Lab) -> None:
+    with pytest.raises(InputError, match=r"no process matches other\.exe.*app\.exe, explorer\.exe"):
+        lab.compare(runs(script()), play(script(), 9), process="other.exe")

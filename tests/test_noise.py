@@ -1,0 +1,157 @@
+"""What the good runs teach. All logs are SYNTHETIC."""
+
+from __future__ import annotations
+
+import random
+import string
+import uuid
+from collections.abc import Callable
+
+import pytest
+
+from conftest import Lab
+from synth import PC, Capture, play, reads, runs, script
+
+BEFORE, AFTER = reads(15, "before"), reads(15, "after")
+TEMP = PC.temp
+
+Namer = Callable[[random.Random], str]
+
+
+def letters(source: random.Random, count: int) -> str:
+    return "".join(source.choices(string.ascii_lowercase, k=count))
+
+
+NAMES: dict[str, Namer] = {
+    "GetTempFileName": lambda r: f"acm{r.randrange(1, 1 << 16):X}.tmp",
+    "Inno Setup": lambda r: f"is-{''.join(r.choices(string.ascii_uppercase + string.digits, k=5))}.tmp",
+    "NSIS": lambda r: f"ns{r.choice(string.ascii_lowercase)}{r.randrange(1 << 16):04X}.tmp",
+    "Python tempfile": lambda r: f"tmp{''.join(r.choices(string.ascii_lowercase + string.digits + '_', k=8))}",
+    "GUID": lambda r: f"{{{uuid.UUID(int=r.getrandbits(128))}}}",
+    "time stamp": lambda r: f"setup_202612{r.randrange(10, 28)}_{r.randrange(24):02}{r.randrange(60):02}31.log",
+    "hash": lambda r: f"{r.getrandbits(128):032x}.bin",
+}
+
+
+@pytest.mark.parametrize("kind", NAMES)
+def test_new_random_name_is_no_difference(lab: Lab, kind: str) -> None:
+    def app(log: Capture) -> None:
+        path = rf"{TEMP}\{NAMES[kind](log.random)}"
+        created = {"Disposition": "Create", "OpenResult": "Created"}
+        script(*BEFORE, ("CreateFile", path, created), ("WriteFile", path), *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9))
+    assert report.differences == 0
+    assert [fold.differences for fold in report.calibration] == [0, 0, 0]
+
+
+@pytest.mark.parametrize("kind", NAMES)
+def test_changed_result_behind_a_random_name_is_found(lab: Lab, kind: str) -> None:
+    """The name is noise, the file is not. The report shows the real names of both runs."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        path = rf"{TEMP}\{NAMES[kind](log.random)}"
+        script(*BEFORE, ("CreateFile", path, result), *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    main = report.items[0]
+    assert report.differences == 1
+    assert main.kind == "RESULT_CHANGED"
+    assert main.good and main.bad
+    assert main.good.path != main.bad.path
+
+
+def test_payload_with_a_random_name_is_missed(lab: Lab) -> None:
+    """Six letters could be a word, but three good runs with three different ones say otherwise."""
+
+    def dropper(log: Capture, *, drops: bool = True) -> None:
+        app = log.start()
+        for operation, path in BEFORE:
+            app.main.do(operation, path)
+        if drops:
+            payload = rf"{TEMP}\{letters(log.random, 6)}.exe"
+            app.main.do("CreateFile", payload, at=0x1500, Disposition="Create", OpenResult="Created")
+            app.main.do("WriteFile", payload, at=0x1500)
+            log.start(payload, by=app).exit()
+        for operation, path in AFTER:
+            app.main.do(operation, path)
+        app.exit()
+
+    assert lab.compare(runs(dropper), play(dropper, 9)).differences == 0
+    report = lab.compare(runs(dropper), play(dropper, 9, drops=False))
+    found = [report.items[0].summary, *report.items[0].followed_by]
+    assert any("Process Create" in text and "The whole process is missing" in text for text in found)
+
+
+def test_one_more_program_next_to_random_ones(lab: Lab) -> None:
+    """The pattern *.exe learned from random names must not swallow update.exe."""
+
+    def dropper(log: Capture, *, extra: tuple[str, ...] = ()) -> None:
+        names = [f"{letters(log.random, 6)}.exe", "setup.exe", *extra]
+        script(*BEFORE, *(("CreateFile", rf"{TEMP}\{name}") for name in names), *AFTER)(log)
+
+    assert lab.compare(runs(dropper), play(dropper, 9)).differences == 0
+    report = lab.compare(runs(dropper), play(dropper, 9, extra=("update.exe",)))
+    assert report.differences == 1
+    assert report.items[0].kind == "NEW"
+    assert any(name.endswith("update.exe") for name in report.items[0].changes[0].bad)
+
+
+def test_guid_that_all_good_runs_share_is_a_name(lab: Lab) -> None:
+    """Masking every GUID would merge all COM lookups and hide the one missing registration."""
+    ids = [uuid.UUID(int=random.Random(number).getrandbits(128)) for number in range(3)]
+
+    def app(log: Capture, *, second: str = "SUCCESS") -> None:
+        hive = rf"\REGISTRY\A\{{{uuid.UUID(int=log.random.getrandbits(128))}}}\Settings"
+        results = ("SUCCESS", second, "NAME NOT FOUND")
+        opens = [("RegOpenKey", rf"HKCR\CLSID\{{{i}}}\InprocServer32", r) for i, r in zip(ids, results)]
+        script(*BEFORE, ("RegOpenKey", hive), *opens, *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9, second="NAME NOT FOUND"))
+    assert report.differences == 1
+    assert str(ids[1]) in report.items[0].path
+
+
+def test_number_equal_to_a_process_id_stays_a_name(lab: Lab) -> None:
+    """Replacing every number that happens to be a PID would change constant names in one run only."""
+
+    def app(log: Capture) -> None:
+        library = f"Microsoft.UI.Xaml.CBS_9.{log.programs[0].pid if log.label == 'run2.pml' else 2504}.3002.0"
+        constant = r"C:\Windows\SystemApps\Microsoft.UI.Xaml.CBS_9.2504.3002.0\resources.pri"
+        script(*BEFORE, ("ReadFile", constant), ("ReadFile", rf"C:\Cache\{library}\x.pri"), *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9))
+    assert all("resources.pri" not in item.path for item in report.items)
+
+
+def test_operation_that_only_some_good_runs_do_is_noise(lab: Lab) -> None:
+    def app(log: Capture) -> None:
+        extra = reads(5, "cache") if log.label in ("run1.pml", "run9.pml") else []
+        script(*BEFORE, *extra, *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9))
+    assert report.differences == 0
+    assert report.noise.varying_operations == 5
+
+
+def test_loop_that_runs_a_different_number_of_times(lab: Lab) -> None:
+    def app(log: Capture, *, rounds: int = 0) -> None:
+        loop = [("QueryOpen", r"C:\Acme\ready.flag", "NAME NOT FOUND"), ("RegOpenKey", r"HKCU\Software\Acme")]
+        script(*BEFORE, *(loop * (rounds or log.random.randrange(20, 400))), *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 9, rounds=900)).differences == 0
+
+
+def test_order_of_independent_threads_is_noise(lab: Lab) -> None:
+    def app(log: Capture) -> None:
+        process = log.start()
+        workers = [process.thread() for _ in range(5)]
+        with log.parallel():
+            for number, worker in enumerate(workers):
+                for operation, path in reads(20, f"worker{number}-"):
+                    worker.do(operation, path, at=0x2000 + number * 0x100)
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9))
+    assert report.differences == 0
+    assert [fold.differences for fold in report.calibration] == [0, 0, 0]

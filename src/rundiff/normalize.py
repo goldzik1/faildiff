@@ -30,6 +30,7 @@ class Token(NamedTuple):
 
 
 Masked = tuple[str | Token, ...]
+Texts = tuple[str, ...]
 
 TEMPORARY = "tmp"
 VOLATILE = r"<(?:guid|package|date|tmp|hex|id|volume|n)>"  # what a token looks like after rendering
@@ -101,25 +102,34 @@ class NumberedForms:
     """
 
     def __init__(self, forms: Iterable[str]):
-        self._forms: dict[tuple[str, ...], list[tuple[str, list[str]]]] = {}  # text between the numbers -> forms
-        for form in forms:
-            if "<n>" in form or "<id>" in form:
-                parts = _NUMBERS.split(form)
-                self._forms.setdefault(tuple(parts[::2]), []).append((form, parts[1::2]))
+        self._forms = {form for form in forms if "<n>" in form or "<id>" in form}
+        self._varying: dict[Texts, list[Texts]] = {}  # text around the numbers -> marks, "" for one that stays
+        for form in sorted(self._forms):
+            parts = _NUMBERS.split(form)
+            marks = tuple(number if number in ("<n>", "<id>") else "" for number in parts[1::2])
+            known = self._varying.setdefault(tuple(parts[::2]), [])
+            if marks not in known:
+                known.append(marks)
 
     def __bool__(self) -> bool:
         return bool(self._forms)
 
     def find(self, text: str) -> str | None:
         parts = _NUMBERS.split(text)
-        found = self._forms.get(tuple(parts[::2]), ())
-        return next((form for form, numbers in found if all(map(_is_example, parts[1::2], numbers))), None)
+        for marks in self._varying.get(tuple(parts[::2]), ()):
+            if all(map(_is_example, parts[1::2], marks)):
+                general = list(parts)
+                general[1::2] = [mark or number for number, mark in zip(parts[1::2], marks)]
+                if (form := "".join(general)) in self._forms:
+                    return form
+        return None
 
 
-def _is_example(number: str, form: str) -> bool:
-    if form == "<n>" and number.isdigit():
+def _is_example(number: str, mark: str) -> bool:
+    if mark == "<n>" and number.isdigit():
         return number.strip("0") != ""
-    return number == form or (form == "<id>" and number == "<n>")  # a hex string can have no letter by accident
+    # A hex string can have no letter by accident.
+    return not mark or number == mark or (mark == "<id>" and number == "<n>")
 
 
 def in_known_form(values: AbstractSet[str], known: AbstractSet[str]) -> set[str]:

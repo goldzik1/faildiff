@@ -111,6 +111,15 @@ def test_name_that_fits_two_patterns() -> None:
     assert [patterns(name) for name in ("cache-4d5e.tmp", "w5r8y-4d5e.tmp")] == patterns.learned
 
 
+def test_number_with_fewer_digits_in_thousands_of_names() -> None:
+    """Every name has two numbers that mean something and one that is another one in every run."""
+    names = [rf"c:\cache\tile-{x}-{y}-" for x in range(150) for y in range(150)]
+    start = perf_counter()
+    patterns = NamePatterns([[f"{name}<n>.png" for name in names]] * 3)
+    assert [patterns(f"{name}812.png") for name in names] == [f"{name}<n>.png" for name in names]
+    assert perf_counter() - start < 5
+
+
 @pytest.mark.parametrize("form", [r"{random}\file{number}.bin", "item{number}-{random}.tmp"])
 def test_thousands_of_invented_names_in_one_folder(form: str) -> None:
     """A build does that. Trying every name with every folder or with every pattern would take far too long."""

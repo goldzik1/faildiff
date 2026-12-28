@@ -12,7 +12,7 @@ import pytest
 from conftest import Lab
 from rundiff.report.content import Report
 from rundiff.report.terminal import render_terminal
-from synth import Capture, play, reads, runs, script
+from synth import Capture, Script, play, reads, runs, script
 
 BIOS = r"HKLM\HARDWARE\Description\System\SystemBiosVersion"
 BLOB = r"HKCU\Software\Acme\Blob"
@@ -43,6 +43,19 @@ def test_value_that_ends_with_a_full_stop(lab: Lab) -> None:
     good, bad = (script(*BEFORE, query(BIOS, maker), *AFTER) for maker in ("Dell Inc.", "VMware, Inc."))
     summary = lab.compare(runs(good), play(bad, 9)).items[0].summary
     assert summary == f"RegQueryValue {BIOS}: Data is VMware, Inc. instead of Dell Inc."
+
+
+def test_value_that_changes_with_every_request(lab: Lab) -> None:
+    """A counter that is read hundreds of times. Its values say nothing, not even with a single good run."""
+    good, bad = (script(*BEFORE, *[query(BLOB, f"step {n}") for n in range(start, start + 300)]) for start in (0, 50))
+    assert lab.compare(runs(good, 1), play(bad, 9)).differences == 0
+
+
+def test_backslash_at_the_end_of_a_value_counts(lab: Lab) -> None:
+    """It is the same folder, but the program may simply append the name of a file."""
+    good, bad = (script(*BEFORE, query(BLOB, value), *AFTER) for value in ("C:\\Acme\\", "C:\\Acme"))
+    summary = lab.compare(runs(good), play(bad, 9)).items[0].summary
+    assert summary == rf"RegQueryValue {BLOB}: Data is C:\Acme instead of C:\Acme\."
 
 
 def test_answer_from_windows_counts_more_than_a_choice_of_the_program(lab: Lab) -> None:
@@ -88,6 +101,7 @@ def test_one_more_name_in_a_listing_is_one_difference(lab: Lab) -> None:
     assert report.differences == 1
     assert (report.items[0].changes[0].good, report.items[0].changes[0].bad) == ([], ["X"])
     assert report.items[0].summary == r"RegEnumKey HKLM\SYSTEM\Setup: the listing has X in addition."
+    assert report.items[0].points["difference"] == 35  # an answer, not a request of the program
 
 
 def test_directory_listing_is_compared_by_names(lab: Lab) -> None:
@@ -97,6 +111,33 @@ def test_directory_listing_is_compared_by_names(lab: Lab) -> None:
     report = lab.compare(runs(app, names=("a.dll", "b.dll")), play(app, 9, names=("a.dll",)))
     assert report.differences == 1
     assert (report.items[0].changes[0].good, report.items[0].changes[0].bad) == (["b.dll"], [])
+
+
+@pytest.mark.parametrize("wanted", [{}, {"Filter": "*"}], ids=["everything", "with a wildcard"])
+def test_invented_name_in_a_listing(lab: Lab, wanted: dict[str, str]) -> None:
+    """Every run finds the file that it has just created, each time under another name."""
+
+    def app(log: Capture) -> None:
+        name = "".join(log.random.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", k=5))
+        create = ("CreateFile", rf"C:\Acme\Temp\is-{name}.tmp")
+        listing = ("QueryDirectory", r"C:\Acme\Temp", {"names": [f"is-{name}.tmp", "a.txt"], **wanted})
+        script(*BEFORE, create, listing, *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 9)).items == []
+
+
+def test_values_are_shown_as_recorded(lab: Lab) -> None:
+    """They are compared in lower case, and a listing is split into its names."""
+
+    def app(names: tuple[str, ...], data: str) -> Script:
+        value = ("RegQueryValue", r"HKCU\Acme\Mode", {"Data": data})
+        return script(*BEFORE, ("QueryDirectory", r"C:\Acme\*", {"names": names}), value, *AFTER)
+
+    report = lab.compare(runs(app(("a.txt", "ReadMe.TXT"), "Fast|Safe")), play(app(("a.txt",), "Slow|Safe"), 9))
+    assert {change.field: (change.good, change.bad) for item in report.items for change in item.changes} == {
+        "Entries": (["ReadMe.TXT"], []),
+        "Data": (["Fast|Safe"], ["Slow|Safe"]),
+    }
 
 
 def listing(names: str, pattern: str = "*.dll") -> list[tuple[Any, ...]]:
@@ -254,6 +295,44 @@ def test_value_that_comes_or_goes(lab: Lab) -> None:
     both, one = script(*BEFORE, query(BIOS, "a"), query(BIOS, "b")), script(*BEFORE, query(BIOS, "b"), query(BIOS, "b"))
     assert lab.compare(runs(both), play(one, 9)).items[0].summary.endswith("Data is never a, only b.")
     assert lab.compare(runs(one), play(both, 9)).items[0].summary.endswith("Data is also a, unlike in any good run.")
+
+
+def test_other_value_before_the_one_that_good_runs_wait_for(lab: Lab) -> None:
+    """The bad run asks less often, but it did not just stop: it got a value that no good run gets."""
+    good = script(*BEFORE, query(BLOB, "wait"), query(BLOB, "wait"), query(BLOB, "ready"), *AFTER)
+    bad = script(*BEFORE, query(BLOB, "wait"), query(BLOB, "failed"), *AFTER)
+    main = lab.compare(runs(good), play(bad, 9)).items[0]
+    assert (main.kind, main.changes[0].good, main.changes[0].bad) == ("DETAIL_CHANGED", ["ready"], ["failed"])
+    assert main.changes[0].same == ["wait"]
+
+
+def test_value_that_one_good_run_does_not_ask_for(lab: Lab) -> None:
+    """Whether it is read at all is up to chance, so another value says nothing."""
+
+    def app(log: Capture, *, value: str = "one") -> None:
+        script(*BEFORE, *([query(BLOB, value)] if log.label != "run2.pml" else []), *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 9, value="two")).differences == 0
+
+
+def test_new_name_in_a_listing_that_varies(lab: Lab) -> None:
+    """One good run finds a file more. A name that no good run finds is still news."""
+
+    def app(log: Capture, *, names: str = "") -> None:
+        script(*BEFORE, *listing(names or ("abc" if log.label == "run2.pml" else "ab")), *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 9, names="abc")).differences == 0
+    report = lab.compare(runs(app), play(app, 9, names="abx"))
+    assert [item.summary.partition(": ")[2] for item in report.items] == ["the listing has x.dll in addition."]
+
+
+def test_answer_counts_when_the_request_differs_as_well(lab: Lab) -> None:
+    good = {"Disposition": "OpenIf", "OpenResult": "Opened"}
+    bad = {"Disposition": "OverwriteIf", "OpenResult": "Created"}
+    app = [script(*BEFORE, ("CreateFile", r"C:\Acme\a.log", detail), *AFTER) for detail in (good, bad)]
+    main = lab.compare(runs(app[0]), play(app[1], 9)).items[0]
+    assert [change.field for change in main.changes] == ["OpenResult", "Disposition"]
+    assert main.points["difference"] == 35
 
 
 @pytest.mark.parametrize("csv", [False, True])

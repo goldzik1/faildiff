@@ -152,7 +152,7 @@ class Capture:
     def start(self, image: str = "C:\\Acme\\app.exe", arguments: str = "", *, by: Program | None = None,
               at: int = 0x1900, environment: dict[str, str] | None = None, on: Machine | None = None,
               version: str = "1.0.0.0", timestamp: int = 0x66000000, size: int = 0x40000,
-              is_64bit: bool = True) -> Program:  # fmt: skip
+              is_64bit: bool = True, directory: str = "") -> Program:  # fmt: skip
         """Start a program, from another one or from the desktop."""
         on = on or self.machine
         parent = by or self.desktop
@@ -163,8 +163,8 @@ class Capture:
         block = {"USERPROFILE": on.profile, "TEMP": on.temp, "TMP": on.temp, "COMPUTERNAME": on.computer}
         born = Thread(program, parent.main.tid)  # Procmon records a birth with the thread ID of the parent
         born.do(
-            "Process Start", at=None, Parent_PID=parent.pid, Command_line=line, Current_directory=f"{program.folder}\\",
-            Environment=block | (environment or {}),
+            "Process Start", at=None, Parent_PID=parent.pid, Command_line=line,
+            Current_directory=directory or f"{program.folder}\\", Environment=block | (environment or {}),
         )  # fmt: skip
         born.do("Thread Create", at=None, Thread_ID=program.main.tid)
         for module in list(program.modules.values()):
@@ -204,7 +204,7 @@ class Capture:
         self, thread: Thread, op: str, path: str, result: str, stack: list[int], after: float, detail: dict[str, Any]
     ) -> None:
         event = SynthEvent(thread.program.index, thread.tid, op, path, result, detail, stack=stack)
-        if op.startswith("TCP "):  # Procmon attributes network events to the process only
+        if op.startswith(("TCP ", "UDP ")):  # Procmon attributes network events to the process only
             event = replace(event, tid=0, stack=())
         if self._waiting is not None:
             self._waiting.append((thread, event, after))

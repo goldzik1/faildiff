@@ -39,6 +39,23 @@ def test_difference_must_occur_in_every_bad_run(lab: Lab) -> None:
     assert "  For comparison, the bad runs: 26 differences." in render_terminal(both).splitlines()
 
 
+@pytest.mark.parametrize("skipped", [(20, 20), (0, 19)], ids=["the same work", "one step less, not the same one"])
+def test_two_bad_runs_without_a_significant_difference(lab: Lab, skipped: tuple[int, int]) -> None:
+    steps = reads(20)
+    bad = [script(*steps[:number], *steps[number + 1 :]) for number in skipped]
+    report = lab.compare(runs(script(*steps)), [play(app, seed) for seed, app in enumerate(bad, 8)])
+    assert (report.headline, report.is_significant) == ("No difference found.", False)
+
+
+def test_only_one_of_the_bad_runs_fails(lab: Lab) -> None:
+    """The other one does all that the good runs do. Both have nothing in common, and still there is a finding."""
+    good = script(*reads(20), ("CreateFile", FILE), *WORK)
+    report = lab.compare(runs(good), [play(good, 8), play(script(*reads(20), denied(FILE)), 9)])
+    assert (report.items, [run.is_significant for run in report.bad_runs]) == ([], [False, True])
+    assert report.headline.startswith("The bad runs share no significant difference.")
+    assert report.is_significant
+
+
 def test_order_of_the_bad_runs_does_not_matter(lab: Lab) -> None:
     """What only one of them does after the failure must not count for the difference they share."""
 
@@ -74,6 +91,46 @@ def test_each_bad_run_invents_its_own_name(lab: Lab) -> None:
 
     report = lab.compare(runs(app), [play(app, 8), play(app, 9)])
     assert (report.differences, report.noise.only_in_some_bad_runs, len(report.noise.hidden_new_names)) == (0, 0, 2)
+
+
+@pytest.mark.parametrize("helps", [True, False], ids=["missing", "new"])
+def test_process_that_differs_in_only_one_bad_run(lab: Lab, helps: bool) -> None:
+    """The bad runs do not share it, so it says nothing about both of them."""
+
+    def app(log: Capture, *, helps: bool = helps) -> None:
+        parent = log.start()
+        if helps:
+            log.start(r"C:\Acme\helper.exe", by=parent).exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), [play(app, 8, helps=not helps), play(app, 9)])
+    assert report.items == []
+    assert [run.item is not None for run in report.bad_runs] == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("usual", "odd"),
+    [
+        ([("CreateFile", FILE)], [("CreateFile", FILE), denied(FILE)]),
+        ([denied(FILE), ("CreateFile", FILE)], [denied(FILE), denied(FILE)]),
+        ([mode("fast")], [mode("fast"), mode("slow")]),
+        ([mode("fast"), mode("slow")], [mode("fast"), mode("fast")]),
+    ],
+    ids=["one more result", "one result less", "one more answer", "one answer less"],
+)
+def test_partial_change_in_only_one_bad_run_is_counted(lab: Lab, usual: list[Step], odd: list[Step]) -> None:
+    good, bad = script(*reads(10), *usual, *WORK), script(*reads(10), *odd, *WORK)
+    report = lab.compare(runs(good), [play(bad, 8), play(good, 9)])
+    assert (report.differences, report.noise.only_in_some_bad_runs) == (0, 1)
+
+
+def test_answers_that_only_some_bad_runs_get_are_listed_as_well(lab: Lab) -> None:
+    def bad(own: str) -> Script:
+        return script(*reads(10), mode("slow"), mode(own), *WORK)
+
+    report = lab.compare(runs(script(*reads(10), mode("fast"), *WORK)), [play(bad("red"), 8), play(bad("blue"), 9)])
+    change = next(change for change in report.items[0].changes if change.field == "Data")
+    assert (change.good, change.bad) == (["fast"], ["slow", "red", "blue"])
 
 
 def test_detail_that_one_bad_run_does_not_have(lab: Lab) -> None:
@@ -281,6 +338,27 @@ def test_failed_run_among_the_good_ones(lab: Lab, odd: int) -> None:
     assert "like a bad run: exit code 5. Is it really a good run?" in warning
 
 
+def test_good_run_with_an_exit_code_of_its_own(lab: Lab) -> None:
+    good, odd, bad = (script(*reads(20), status=status) for status in (0, 3, 5))
+    report = lab.compare([play(good, 1), play(good, 2), play(odd, 3)], play(bad, 9))
+    text = "run3.pml ends differently from the other good runs: exit code 3. Is it really a good run?"
+    assert text in report.warnings
+
+
+@pytest.mark.parametrize("status", [1, None], ids=["ends", "waits"])
+def test_ordinary_comparison_has_no_warning(lab: Lab, status: int | None) -> None:
+    """The bad run was recorded between two good ones and does less than they do."""
+    good = script(*reads(20), ("CreateFile", FILE), *WORK)
+    bad = script(*reads(20), *([denied(FILE)] if status is None else []), status=status)
+    assert lab.compare([play(good, 1), play(good, 2), play(good, 12)], play(bad, 9)).warnings == []
+
+
+def test_only_logs_that_were_cut_are_named(lab: Lab) -> None:
+    whole, cut = script(*reads(10)), script(*reads(10), status=None)
+    report = lab.compare(runs(script(*reads(40))), [play(whole, 8), play(cut, 9)])
+    assert any(text.startswith("the program does not end in run9.pml: ") for text in report.warnings)
+
+
 def test_one_good_run_cannot_filter_noise(lab: Lab) -> None:
     report = lab.compare([play(script(*reads(20)), 1)], play(script(*reads(20), denied(r"C:\x")), 9))
     assert report.items[0].confidence == "unrated"
@@ -316,3 +394,12 @@ def test_order_of_recording_is_checked(lab: Lab) -> None:
     assert any("recorded before the bad ones" in text for text in lab.compare(runs(app), late).warnings)
     good = [play(app, 1), play(app, 3), play(app, 4)]
     assert not any("recorded before the bad ones" in text for text in lab.compare(good, between).warnings)
+
+
+def test_order_of_recording_that_says_nothing(lab: Lab) -> None:
+    """One bad run was recorded between the good ones, or the logs have only the time of the day."""
+    app = script(*reads(5))
+    mixed = lab.compare([play(app, 1), play(app, 3), play(app, 4)], [play(app, 2), play(app, 9)])
+    *good, bad = lab.save([*runs(app), play(app, 9)], csv=True, without=["Date & Time"])
+    for report in (mixed, lab.compare(good, bad)):
+        assert not any("recorded before the bad ones" in text for text in report.warnings)

@@ -174,6 +174,14 @@ def test_log_that_was_cut_off(tmp_path: Path, share: float) -> None:
         load(data[: int(len(data) * share)], tmp_path)
 
 
+def test_log_that_is_too_large_for_the_parser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It would read the wrong events: positions behind 4 GB do not fit into its numbers."""
+    data = play(APP, 1).to_bytes()
+    monkeypatch.setattr("rundiff.loading.pml._MAX_SIZE", len(data))
+    with pytest.raises(InputError, match="4 GB and more cannot be read yet"):
+        load(data, tmp_path)
+
+
 @pytest.mark.parametrize("position", [COUNT_AT, PROCESSES_AT, STRINGS_AT, EVENTS_AT, OFFSETS_AT])
 @pytest.mark.parametrize("value", [b"\xff" * 4, b"\0" * 4, b"\x01\0\0\0", b"\xf0\xff\xff\x7f"])
 def test_header_that_lies_ends_in_a_message_or_in_a_result(tmp_path: Path, position: int, value: bytes) -> None:
@@ -315,9 +323,37 @@ def test_capture_filter_that_hid_a_whole_class(lab: Lab, prefix: str, name: str)
     assert text in report.warnings
 
 
+def test_log_without_network_events_is_still_compared(lab: Lab) -> None:
+    """Only this program uses the network. When it does not get that far, the log looks like one with a filter."""
+    good = runs(script(*reads(20), ("TCP Connect", "192.0.2.7:50000 -> 203.0.113.7:443"), *reads(20, "after")))
+    bad = play(script(*reads(20), status=1), 9)
+    for log in (*good, bad):
+        log.writer.events = [e for e in log.writer.events if e.process != log.desktop.index or e.op[:3] != "TCP"]
+    report = lab.compare(good, bad)
+    assert "TCP Connect" in [item.operation for item in report.items]
+    text = "no network events at all in run9.pml. If a capture filter hid them, the network differences are not real."
+    assert text in report.warnings
+
+
 def test_program_that_stops_using_the_registry_while_others_go_on(lab: Lab) -> None:
     good = script(*reads(20), *[("RegOpenKey", rf"HKLM\{number}") for number in range(20)])
     assert lab.compare(runs(good), play(script(*reads(20)), 9)).differences == 20
+
+
+def test_capture_that_was_started_after_the_program(lab: Lab) -> None:
+    late = play(script(*reads(20)), 9)
+    late.writer.events = [event for event in late.writer.events if event.op != "Process Start"]
+    report = lab.compare(runs(script(*reads(20))), late)
+    name = f"app.exe (PID {late.programs[1].pid})"
+    assert f"run9.pml: the start of {name} is not in the log, so its first events may be missing" in report.warnings
+
+
+def test_long_list_of_processes_is_cut(tmp_path: Path) -> None:
+    log = Capture()
+    for number in range(40):
+        log.start(rf"C:\Acme\p{number:02}.exe")
+    with pytest.raises(InputError, match=r"Processes in this log: explorer\.exe, p00\.exe, .*p28\.exe and 11 more$"):
+        load_runs([log.save(tmp_path)], Selection(("app.exe",)))
 
 
 def test_file_that_is_no_log(tmp_path: Path) -> None:

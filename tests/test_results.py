@@ -6,7 +6,7 @@ import pytest
 
 from conftest import Lab
 from rundiff.report.terminal import render_terminal
-from synth import Capture, play, reads, runs, script
+from synth import Capture, Script, play, reads, runs, script
 
 KEY = r"HKLM\Software\Acme\Value"
 FILE = r"C:\Acme\file.dat"
@@ -64,6 +64,9 @@ def test_operation_that_some_good_run_lacks_counts_less(lab: Lab) -> None:
     [
         ("RegQueryValue", KEY, ["SUCCESS"], ["BUFFER OVERFLOW", "SUCCESS"]),
         ("RegOpenKey", KEY, ["SUCCESS"], ["REPARSE", "SUCCESS"]),
+        ("RegEnumKey", KEY, ["SUCCESS"], ["SUCCESS", "NO MORE ENTRIES"]),
+        ("QueryDirectory", r"C:\Acme\plugins", ["SUCCESS"], ["SUCCESS", "NO MORE FILES"]),
+        ("RegQueryKey", KEY, ["SUCCESS"], ["BUFFER TOO SMALL", "SUCCESS"]),
         (
             "CreateFileMapping",
             FILE,
@@ -93,6 +96,19 @@ def test_file_that_disappears_again(lab: Lab) -> None:
         f"CreateFile {FILE} gives NAME NOT FOUND, then SUCCESS, then NAME NOT FOUND; "
         "good runs get NAME NOT FOUND, then SUCCESS."
     )
+    assert main.good and main.bad
+    assert (main.good.result, main.bad.result) == ("SUCCESS", "NAME NOT FOUND")
+
+
+def test_file_that_disappears_again_without_thread_ids(lab: Lab) -> None:
+    """The default CSV export has no thread ID, so the sets have to find the place in the story themselves."""
+
+    def steps(*results: str) -> Script:
+        return script(*BEFORE, *(("CreateFile", FILE, result) for result in results), *AFTER)
+
+    good, bad = steps("NAME NOT FOUND", "SUCCESS", "SUCCESS"), steps("NAME NOT FOUND", "SUCCESS", "NAME NOT FOUND")
+    logs = lab.save([*runs(good), play(bad, 9)], csv=True, without=["TID"])
+    main = lab.compare(logs[:3], logs[3]).items[0]
     assert main.good and main.bad
     assert (main.good.result, main.bad.result) == ("SUCCESS", "NAME NOT FOUND")
 
@@ -239,15 +255,15 @@ def test_result_that_already_varies_is_noise(lab: Lab) -> None:
     assert compare(lab, "CreateFile", FILE, good, ["NAME NOT FOUND", "SUCCESS"]).differences == 0
 
 
-def test_request_without_a_recorded_answer_is_no_difference(lab: Lab) -> None:
-    """Procmon writes the result when a request completes. A log that ends first has an empty one."""
+def test_request_without_a_recorded_answer_is_not_the_main_difference(lab: Lab) -> None:
+    """Procmon writes the result when a request completes. The bad log ends before anything in the folder changes."""
     watch = ("NotifyChangeDirectory", r"C:\Acme")
     settings = ("CreateFile", FILE)
     good = script(watch, *BEFORE, settings, *AFTER)
     bad = script((*watch, ""), *BEFORE, (*settings, "NAME NOT FOUND"), *AFTER)
     report = lab.compare(runs(good), play(bad, 9))
-    assert report.items[0].path == FILE
-    assert all(item.path != r"C:\Acme" or item.score < report.items[0].score for item in report.items[1:])
+    assert [item.path for item in report.items[:2]] == [FILE, r"C:\Acme"]
+    assert report.items[1].summary == r"NotifyChangeDirectory C:\Acme never completes; good runs get SUCCESS."
 
 
 def test_request_that_is_never_answered(lab: Lab) -> None:
@@ -259,6 +275,83 @@ def test_request_that_is_never_answered(lab: Lab) -> None:
     report = lab.compare(runs(good), play(bad, 9))
     assert report.items[0].summary == f"CreateFile {pipe} never completes; good runs get SUCCESS."
     assert report.endings[-1].text.endswith(f"still waiting for CreateFile {pipe}")
+
+
+def test_answer_that_no_good_run_waits_for(lab: Lab) -> None:
+    """The good logs end before the folder changes. That it changes in the bad run is no other answer."""
+    assert compare(lab, "NotifyChangeDirectory", r"C:\Acme", [[""]] * 3, ["SUCCESS"]).differences == 0
+
+
+@pytest.mark.parametrize("without", [[], ["TID"]], ids=["thread IDs", "no thread IDs"])
+@pytest.mark.parametrize(
+    ("good", "bad", "shown"),
+    [
+        (["SUCCESS", "SUCCESS"], ["SUCCESS", ""], ("SUCCESS", "")),
+        (["NAME NOT FOUND", "NAME NOT FOUND", "SUCCESS"], ["NAME NOT FOUND"] * 3, ("SUCCESS", "NAME NOT FOUND")),
+        (["NAME NOT FOUND", "SUCCESS"], ["NAME NOT FOUND", "NAME NOT FOUND"], ("SUCCESS", "NAME NOT FOUND")),
+    ],
+    ids=["waits", "not there", "gone again"],
+)
+def test_request_with_the_other_answer_is_shown_on_both_sides(
+    lab: Lab, good: Outcomes, bad: Outcomes, shown: tuple[str, str], without: list[str]
+) -> None:
+    """The last request makes the difference. The bad run does something else before, so its rows have other numbers."""
+
+    def steps(results: Outcomes, *first: tuple[str, str]) -> Script:
+        return script(*first, *BEFORE, *(("CreateFile", FILE, result) for result in results), *AFTER)
+
+    logs = [*runs(steps(good)), play(steps(bad, *reads(2, "extra")), 9)]
+    *others, last = lab.save(logs, csv=True, without=without)
+    main = next(item for item in lab.compare(others, last).items if item.path == FILE)
+    assert main.good and main.bad
+    assert (main.good.result, main.bad.result) == shown
+    assert main.bad.row == main.good.row + 2
+
+
+@pytest.mark.parametrize(
+    ("good", "bad"),
+    [
+        ([["NAME NOT FOUND", "SUCCESS"], ["NAME NOT FOUND", "SUCCESS"], []], ["SUCCESS", "NAME NOT FOUND"]),
+        ([["NAME NOT FOUND", "SUCCESS"], ["NAME NOT FOUND", "SUCCESS"], []], ["NAME NOT FOUND"]),
+    ],
+    ids=["another order", "not repeated"],
+)
+def test_story_of_a_request_that_one_good_run_does_not_make(lab: Lab, good: list[Outcomes], bad: Outcomes) -> None:
+    """Whether it happens at all is up to chance, so its order and number say nothing."""
+    assert compare(lab, "CreateFile", FILE, good, bad).differences == 0
+
+
+def test_new_error_before_the_answer_that_good_runs_wait_for(lab: Lab) -> None:
+    """The bad run asks less often, but it did not just stop: it got an error that no good run gets."""
+    good, bad = ["NAME NOT FOUND", "NAME NOT FOUND", "SUCCESS"], ["NAME NOT FOUND", "ACCESS DENIED"]
+    main = compare(lab, "CreateFile", FILE, [good] * 3, bad).items[0]
+    assert (main.kind, main.changes[0].bad) == ("RESULT_CHANGED", ["ACCESS DENIED"])
+
+
+@pytest.mark.parametrize(
+    ("attempts", "kind", "text"),
+    [
+        (2, "MISSING", "is not repeated in the bad run; good runs do it again later and get SUCCESS."),
+        (3, "RESULT_CHANGED", "never returns SUCCESS, only NAME NOT FOUND."),
+    ],
+)
+def test_program_that_asks_until_the_file_is_there(lab: Lab, attempts: int, kind: str, text: str) -> None:
+    """The good runs get it at their third, seventh and fifth attempt. Two attempts are no proof that it never comes."""
+    good = [["NAME NOT FOUND"] * count + ["SUCCESS"] for count in (2, 6, 4)]
+    main = compare(lab, "QueryOpen", FILE, good, ["NAME NOT FOUND"] * attempts).items[0]
+    assert (main.kind, main.summary) == (kind, f"QueryOpen {FILE} {text}")
+
+
+def test_results_that_both_runs_get_are_shown_next_to_the_new_one(lab: Lab) -> None:
+    report = compare(lab, "CreateFile", FILE, [["SUCCESS"]] * 3, ["SUCCESS", "ACCESS DENIED"])
+    assert "  Bad          ACCESS DENIED or SUCCESS  [1 of 1 runs" in render_terminal(report)
+
+
+def test_request_that_is_repeated_more_often_in_vain(lab: Lab) -> None:
+    """The bad run asks five times and not three times, so it did not stop asking. The file is just not there again."""
+    good, bad = ["SUCCESS", "NAME NOT FOUND", "SUCCESS"], ["SUCCESS", *["NAME NOT FOUND"] * 4]
+    main = compare(lab, "CreateFile", FILE, [good] * 3, bad).items[0]
+    assert (main.kind, main.points["difference"]) == ("RESULT_CHANGED", 25)
 
 
 @pytest.mark.parametrize("csv", [False, True])

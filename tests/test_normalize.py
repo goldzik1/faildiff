@@ -27,10 +27,12 @@ def rules(
         (r"C:\Users\kim\Documents\x.txt", r"<profile>\documents\x.txt"),
         (r"C:\Users\kimono\x.txt", r"c:\users\kimono\x.txt"),
         (r"\\?\C:\Users\kim\x.txt", r"<profile>\x.txt"),
+        (r"\??\C:\Users\kim\x.txt", r"<profile>\x.txt"),
         (r"C:\Windows\System32\a.dll", r"<windir>\system32\a.dll"),
         (r"C:\WindowsApps\a.dll", r"c:\windowsapps\a.dll"),
         (rf"HKU\{SID}-1001\Software\X", r"hkcu\software\x"),
         (rf"HKU\{SID}-1001_Classes\X", r"hkcu\software\classes\x"),
+        (r"HKU\S-1-12-1-1111-2222-3333-4444\Software\X", r"hkcu\software\x"),  # an account of Entra ID
         (r"HKU\.DEFAULT\Software\X", r"hku\.default\software\x"),
         (rf"C:\$Recycle.Bin\{SID}-1001", r"c:\$recycle.bin\<sid>"),
         (rf"HKLM\SAM\{SID}-500", r"hklm\sam\<machine>-500"),

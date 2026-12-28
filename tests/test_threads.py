@@ -6,6 +6,7 @@ import random
 import re
 from dataclasses import replace
 from time import perf_counter
+from typing import Any
 
 import pytest
 
@@ -56,6 +57,76 @@ def test_thread_that_dies_early_is_still_paired(lab: Lab) -> None:
     assert report.items[0].path == LICENCE
     assert report.items[0].points["agreement"] == 10
     assert report.items[0].nearby == 180
+
+
+@pytest.mark.parametrize("change", [{"result": "ACCESS DENIED"}, {"Data": "off"}], ids=["result", "answer"])
+def test_both_sides_of_a_change_belong_to_the_same_thread(lab: Lab, change: dict[str, str]) -> None:
+    """Two threads read one setting. In the bad run the worker comes first, and only its answer is another one."""
+    setting = r"HKLM\Software\Acme\Mode"
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        process = log.start()
+        worker = process.thread()
+        for thread in (worker, process.main) if fails else (process.main, worker):
+            for operation, path in reads(10, "main" if thread is process.main else "page"):
+                thread.do(operation, path, at=0x2000)
+            answer: dict[str, Any] = {"at": 0x2100, "Type": "REG_SZ", "Data": "on"}
+            if fails and thread is worker:
+                answer |= change
+            thread.do("RegQueryValue", setting, **answer)
+        process.exit()
+
+    good, bad = runs(app), play(app, 9, fails=True)
+    main = lab.compare(good, bad).items[0]
+    rows = {log.label: [row for row, e in enumerate(log.writer.events, 1) if e.path == setting] for log in (*good, bad)}
+    assert main.good and main.bad
+    assert (main.path, main.good.row, main.bad.row) == (setting, rows[main.good.run][1], rows["run9.pml"][0])
+
+
+def test_race_that_one_thread_wins_in_all_good_runs(lab: Lab) -> None:
+    """In the bad run the other one is first. Chance could have done that in a good run as well."""
+
+    def app(log: Capture, *, worker_first: bool = False) -> None:
+        process = log.start()
+        worker = process.thread()
+        lanes = {"main": process.main, "page": worker}
+        for name, thread in lanes.items():
+            for operation, path in reads(10, name):
+                thread.do(operation, path, at=0x2000)
+        first, second = (worker, process.main) if worker_first else (process.main, worker)
+        first.do("CreateFile", LICENCE, at=0x2100)
+        second.do("CreateFile", LICENCE, "SHARING VIOLATION", at=0x2100)
+        for name, thread in lanes.items():
+            for operation, path in reads(10, f"{name}-after"):
+                thread.do(operation, path, at=0x2000)
+        process.exit()
+
+    assert lab.compare(runs(app), play(app, 9, worker_first=True)).differences == 0
+
+
+def test_step_that_fails_only_here_although_the_error_is_a_usual_one(lab: Lab) -> None:
+    """A worker finds the file locked in some good runs and tries again. The main thread always gets it at once."""
+
+    def app(log: Capture, *, tries: int, fails: bool = False) -> None:
+        process = log.start()
+        worker = process.thread()
+        for operation, path in reads(10, "page"):
+            worker.do(operation, path, at=0x2000)
+        for _ in range(tries):
+            worker.do("CreateFile", LICENCE, "SHARING VIOLATION", at=0x2100)
+        worker.do("CreateFile", LICENCE, at=0x2100)
+        for operation, path in reads(10, "main"):
+            process.main.do(operation, path)
+        process.main.do("CreateFile", LICENCE, "SHARING VIOLATION" if fails else "SUCCESS")
+        for operation, path in reads(10, "after"):
+            process.main.do(operation, path)
+        process.exit()
+
+    good = [play(app, tries + 1, tries=tries) for tries in (0, 1, 2)]
+    report = lab.compare(good, play(app, 9, tries=1, fails=True))
+    main = report.items[0]
+    assert (report.differences, main.kind, main.path, main.points["difference"]) == (1, "RESULT_CHANGED", LICENCE, 25)
+    assert "agreement" not in main.points  # the sets of outcomes show nothing
 
 
 @pytest.mark.parametrize("lacks", ["Detail", "start"])

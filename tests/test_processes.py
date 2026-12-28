@@ -70,6 +70,33 @@ def test_child_that_only_the_bad_run_starts_is_one_difference(lab: Lab) -> None:
     assert report.differences == 1
 
 
+def test_child_that_one_good_run_does_not_start_is_no_difference(lab: Lab) -> None:
+    def app(log: Capture) -> None:
+        parent = log.start()
+        if log.label != "run2.pml":
+            log.start(HELPER, by=parent).exit()
+        parent.exit()
+
+    assert lab.compare(runs(app), play(app, 9)).differences == 0
+
+
+def test_each_missing_child_stands_for_its_own_operations(lab: Lab) -> None:
+    def app(log: Capture, *, starts: bool = True) -> None:
+        parent = log.start()
+        for name, count in (("first", 3), ("second", 7)) if starts else ():
+            child = log.start(rf"C:\Acme\{name}.exe", by=parent)
+            for operation, path in reads(count, name):
+                child.main.do(operation, path)
+            child.exit()
+        parent.exit()
+
+    lab.compare(runs(app), play(app, 9, starts=False))
+    assert lab.comparison
+    first, second = lab.comparison.analysis.differences
+    assert (first.key.path, second.key.path) == (r"c:\acme\first.exe", r"c:\acme\second.exe")
+    assert second.folded - first.folded == 7 - 3
+
+
 def test_missing_child_takes_its_own_children_along(lab: Lab) -> None:
     def app(log: Capture, *, starts: bool = True) -> None:
         parent = log.start()
@@ -98,6 +125,41 @@ def test_child_with_other_work_is_another_program(lab: Lab) -> None:
     assert report.differences == 2
     assert "The whole process is missing" in text
     assert "The whole process is new" in text
+
+
+def test_child_with_a_name_of_its_own_in_every_run(lab: Lab) -> None:
+    """An installer unpacks a helper under a new name each time. Only its work tells that it is the same one."""
+    names = {"run1.pml": "oslo", "run2.pml": "rome", "run3.pml": "lima", "run9.pml": "bern"}
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        parent = log.start()
+        child = log.start(rf"C:\Acme\{names[log.label]}.exe", by=parent)
+        for operation, path in reads(10):
+            child.main.do(operation, path)
+        child.main.do("CreateFile", r"C:\Acme\target.db", result)
+        child.exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    assert [(item.path, item.kind, item.confidence) for item in report.items] == [
+        (r"C:\Acme\target.db", "RESULT_CHANGED", "medium"),
+        (r"C:\Acme\bern.exe", "NEW", "low"),  # the image that it loads
+    ]
+
+
+def test_children_without_a_single_event(lab: Lab) -> None:
+    """The capture filter hid them, but every process is in the list of the log."""
+
+    def app(log: Capture) -> None:
+        parent = log.start()
+        children = [log.start(HELPER, arguments, by=parent) for arguments in ("/a", "/b")]
+        for operation, path in reads(10):
+            parent.main.do(operation, path)
+        parent.exit()
+        hidden = {child.index for child in children}
+        log.writer.events = [event for event in log.writer.events if event.process not in hidden]
+
+    assert lab.compare(runs(app), play(app, 9)).differences == 0
 
 
 @pytest.mark.parametrize("has_random_part", [False, True])
@@ -256,6 +318,42 @@ def test_processes_that_the_members_of_a_pool_start(lab: Lab, reads_itself: bool
     assert (main.process, main.confidence) == (
         "app.exe > helper.exe (any of them) > compile.exe #10 > assemble.exe", "high",
     )  # fmt: skip
+
+
+def test_two_processes_that_share_work(lab: Lab) -> None:
+    """The smallest pool. With two members a job often stays with the same one by chance."""
+
+    def app(log: Capture) -> None:
+        parent = log.start()
+        pool = [log.start(HELPER, "--worker", by=parent) for _ in range(2)]
+        for job in range(24):
+            log.random.choice(pool).main.do("CreateFile", rf"C:\Acme\{job}.bin", at=0x2000)
+        for child in pool:
+            child.exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9))
+    assert (report.differences, [fold.differences for fold in report.calibration]) == (0, [0, 0, 0])
+
+
+def test_step_that_every_member_of_a_pool_takes(lab: Lab) -> None:
+    """Each worker reads its settings before it takes jobs. If one of them cannot, the others do not make up for it."""
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        parent = log.start()
+        pool = [log.start(HELPER, "--worker", by=parent) for _ in range(3)]
+        for number, child in enumerate(pool):
+            child.main.do("CreateFile", r"C:\Acme\worker.cfg", "ACCESS DENIED" if fails and number == 1 else "SUCCESS")
+        for job in range(24):
+            log.random.choice(pool).main.do("CreateFile", rf"C:\Acme\{job}.bin", at=0x2000)
+        for child in pool:
+            child.exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9, fails=True))
+    assert report.differences == 1
+    assert report.items[0].summary == r"CreateFile C:\Acme\worker.cfg returns ACCESS DENIED instead of SUCCESS."
+    assert "any of them" not in report.items[0].process
 
 
 def test_worker_that_is_replaced(lab: Lab) -> None:
@@ -483,6 +581,22 @@ def test_ending_says_which_of_two_programs_it_was(lab: Lab) -> None:
     assert "Bad run run9.pml, client.exe: exit code 2\n" in text
 
 
+def test_one_of_two_programs_has_another_name(lab: Lab) -> None:
+    """The bad run uses a newer client, which gives up early and has hardly anything in common with the old one."""
+
+    def both(log: Capture, *, client: str = "client.exe", work: int = 20) -> None:
+        server, other = log.start(r"C:\Acme\server.exe"), log.start(rf"C:\Acme\{client}")
+        for operation, path in reads(20, "server"):
+            server.main.do(operation, path)
+        for operation, path in reads(work, "client"):
+            other.main.do(operation, path)
+        other.exit()
+        server.exit()
+
+    report = lab.compare(runs(both), play(both, 9, client="client2.exe", work=5), process=("server.exe", "client*.exe"))
+    assert (report.items[0].path, report.items[0].nearby) == (r"C:\Acme\client5.bin", 14)
+
+
 def test_program_whose_parent_is_not_in_the_log(lab: Lab) -> None:
     app = script(*reads(10))
     bad = play(app, 9)
@@ -573,6 +687,23 @@ def test_service_that_works_for_the_program(lab: Lab) -> None:
     report = lab.compare(good, bad, include=["svchost.exe"])
     assert report.differences == 1
     assert report.items[0].process == "svchost.exe"
+
+
+def test_other_programs_of_an_included_service_are_left_out(lab: Lab) -> None:
+    """A service starts programs for everybody."""
+
+    def app(log: Capture, *, is_busy: bool = False) -> None:
+        service = log.start(r"C:\Windows\System32\svchost.exe", "-k acme")
+        process = log.start()
+        for operation, path in reads(10):
+            process.main.do(operation, path)
+        service.main.do("RegOpenKey", r"HKLM\Software\Acme")
+        if is_busy:
+            log.start(r"C:\Windows\System32\taskhostw.exe", by=service).exit()
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, is_busy=True), include=["svchost.exe"])
+    assert [(item.process, item.operation) for item in report.items] == [("svchost.exe", "Process Create")]
 
 
 @pytest.mark.parametrize("pattern", ["APP.EXE", "app", r"C:\Acme\app.exe", "*--profile test*", "a?p.exe"])

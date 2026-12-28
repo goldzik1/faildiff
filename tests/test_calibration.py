@@ -6,6 +6,7 @@ import random
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -65,6 +66,42 @@ def test_smaller_change_than_between_good_runs(lab: Lab) -> None:
         f"No significant difference found. The strongest candidate scores {main.score}, "
         f"and good runs alone differ from each other with a score of {strongest}."
     )
+
+
+@pytest.mark.parametrize(("missing", "confidence"), [(26, "low"), (27, "medium")])
+def test_much_more_is_missing_than_good_runs_ever_leave_out(lab: Lab, missing: int, confidence: str) -> None:
+    """Every good run leaves out another three files. Losing more than 2 * (3 + 10) in one go is not that habit."""
+
+    def app(log: Capture, *, skipped: range = range(0)) -> None:
+        first = 3 * int(log.label[3])
+        skipped = skipped or range(first, first + 3)
+        files = [step for number, step in enumerate(reads(60)) if number not in skipped]
+        script(*reads(10, "before"), *files, *reads(10, "after"))(log)
+
+    main = lab.compare(runs(app), play(app, 9, skipped=range(20, 20 + missing))).items[0]
+    assert (main.kind, main.points["unrest"], main.confidence) == ("MISSING", -10, confidence)
+
+
+@pytest.mark.parametrize(("missing", "confidence"), [(6, "low"), (7, "medium")])
+def test_few_missing_steps_are_harmless_variation(lab: Lab, missing: int, confidence: str) -> None:
+    """Also when they are the last ones and good runs do not differ at all."""
+    report = lab.compare(runs(script(*reads(30))), play(script(*reads(30 - missing)), 9))
+    assert [(item.kind, item.confidence) for item in report.items] == [("MISSING", confidence)]
+
+
+def test_high_needs_more_points_than_every_false_difference(lab: Lab) -> None:
+    """One good run fails early and leaves out eight steps, which gives 86 points. The bad run stands apart with 85."""
+
+    def app(log: Capture, *, fails: bool = False, vendor: str = "ALASKA") -> None:
+        cache = ("CreateFile", r"C:\Acme\cache.db", "SHARING VIOLATION" if fails else "SUCCESS")
+        bios = ("RegQueryValue", r"HKLM\HARDWARE\BIOS", "SUCCESS", {"Data": vendor})
+        rest = reads(40) if vendor == "ALASKA" else []
+        script(cache, *([] if fails else reads(8, "cached")), *reads(20, "before"), bios, *rest)(log)
+
+    report = lab.compare([play(app, 1), play(app, 2), play(app, 3, fails=True)], play(app, 9, vendor="VBOX"))
+    main, strongest = report.items[0], max(fold.strongest for fold in report.calibration)
+    assert HIGH <= main.score < strongest
+    assert (main.path, main.confidence) == (r"HKLM\HARDWARE\BIOS", "medium")
 
 
 def test_known_noise_never_comes_first(lab: Lab) -> None:
@@ -173,6 +210,26 @@ def test_habit_is_known_by_its_folder_or_by_its_code(lab: Lab, same: str) -> Non
     assert lab.compare(runs(app), play(app, 9)).items[0].points["unrest"] == -10
 
 
+@pytest.mark.parametrize(
+    ("usual", "unrest"),
+    [(("one", "two", "more"), 0), (("one", "one"), 0), (("one", "more"), -10)],
+    ids=["one value more", "one value less", "another value"],
+)
+def test_only_the_same_kind_of_change_is_a_habit(lab: Lab, usual: tuple[str, ...], unrest: int) -> None:
+    """One good run gets other data for the value A. The bad run gets another second answer for the value B."""
+
+    def app(log: Capture, *, a: tuple[str, ...] = ("one", "two"), b: tuple[str, ...] = ("one", "two")) -> None:
+        queries = [
+            ("RegQueryValue", rf"HKCU\Software\Acme\{name}", {"Type": "REG_SZ", "Data": data})
+            for name, answers in (("A", a), ("B", b))
+            for data in answers
+        ]
+        script(*reads(10), *queries, *reads(10, "after"))(log)
+
+    report = lab.compare([play(app, 1), play(app, 2, a=usual), play(app, 3)], play(app, 9, b=("one", "other")))
+    assert [(item.path[-1], item.points.get("unrest", 0)) for item in report.items] == [("B", unrest)]
+
+
 def test_score_that_noise_reaches_as_well_is_low(lab: Lab) -> None:
     """A good run could not open one file, the bad run could not open another one. Nothing says that this is more."""
 
@@ -187,6 +244,24 @@ def test_score_that_noise_reaches_as_well_is_low(lab: Lab) -> None:
     assert report.items[0].score == max(fold.strongest for fold in report.calibration)
     assert report.items[0].confidence == "low"
     assert "good runs alone differ from each other" in report.headline
+
+
+def test_change_behind_a_large_loss_does_not_profit_from_it(lab: Lab) -> None:
+    """The bad run leaves out so much that it stands out. The locked file after that is still no more than noise."""
+
+    def app(log: Capture, *, locked: str = "", skips: bool = False) -> None:
+        steps: list[tuple[Any, ...]] = [*reads(10, "before"), *([] if skips else reads(30)), *reads(50, "between")]
+        for name, at in (("one", 0x1100), ("two", 0x1200)):
+            result = "SHARING VIOLATION" if name == locked else "SUCCESS"
+            steps += [("CreateFile", rf"C:\{name}\data.db", result, {"at": at}), *reads(10, f"after {name}")]
+        script(*steps)(log)
+
+    good = [play(app, 1), play(app, 2), play(app, 3, locked="one")]
+    report = lab.compare(good, play(app, 9, locked="two", skips=True))
+    assert {item.path: item.confidence for item in report.items} == {
+        r"C:\Acme\part0.bin": "medium",
+        r"C:\two\data.db": "low",
+    }
 
 
 def test_real_failure_stands_out_from_that_noise(lab: Lab) -> None:

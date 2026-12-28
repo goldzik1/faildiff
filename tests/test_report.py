@@ -70,6 +70,36 @@ def test_listing_names_the_run_that_its_lines_come_from(lab: Lab) -> None:
     assert header == f"--- {report.reference}" != "--- run1.pml"
 
 
+def test_every_section_is_printed_once_and_none_is_empty(lab: Lab) -> None:
+    """One difference has eight followers, one comes later and one earlier. There is nothing to warn of."""
+    late = ("CreateFile", r"C:\Acme\late.db")
+    good = script(*reads(10), ("CreateFile", TARGET), *reads(8, "next"), *reads(20, "after"), late, *reads(5, "end"))
+    new = ("RegOpenKey", r"HKCU\Software\Acme\Trace")
+    denied = [("CreateFile", path, "ACCESS DENIED") for path in (TARGET, late[1])]
+    bad = script(*reads(5), new, *reads(10)[5:], denied[0], *reads(20, "after"), denied[1], *reads(5, "end"))
+    report = lab.compare([play(good, 1), play(good, 2), play(good, 12)], play(bad, 9))
+    lines = render_terminal(report).splitlines()
+    start, (main, later, other) = lines.index("Why it ranks first"), report.items
+    assert [item.path for item in report.items] == [TARGET, late[1], new[1]]
+    assert lines[start : lines.index("Noise check")] == [
+        "Why it ranks first",
+        *(f"  {main.points[key]:+}  {reason}" for key, reason in main.reasons.items()),
+        "",
+        "Next to it (8 more differences)",
+        *(rf"  ReadFile C:\Acme\next{number}.bin never happens in the bad run." for number in range(5)),
+        "  ... and 3 more",
+        "",
+        "Later differences, possibly consequences",
+        f"  #2   {later.score}  medium   RESULT_CHANGED  {later.summary}",
+        "",
+        "Other differences; some may come earlier",
+        f"  #3   {other.score}  medium   NEW             {other.summary}",
+        "",
+    ]
+    assert [line for line in lines[start:] if line.startswith(("Warnings", "The runs were", "Each bad"))] == []
+    assert not re.search("^(Later|Other) differences", render_terminal(lab.compare(runs(GOOD), play(BAD, 9))), re.M)
+
+
 def test_both_sides_are_printed_when_they_differ(lab: Lab) -> None:
     """The file has another name in every run, and another place in the code asks for it."""
 
@@ -90,6 +120,14 @@ def test_side_without_the_operation_is_printed_as_such(lab: Lab) -> None:
     assert re.search(r"  Good +SUCCESS .*\n  Bad +does not happen\n", missing)
     new = render_terminal(lab.compare(runs(without), play(GOOD, 9)))
     assert re.search(r"  Good +does not happen\n  Bad +SUCCESS ", new)
+
+
+def test_all_results_are_printed_for_both_sides(lab: Lab) -> None:
+    """The program asks twice. Only the second answer is another one."""
+    asks = [[("CreateFile", TARGET), ("CreateFile", TARGET, result)] for result in ("SUCCESS", "ACCESS DENIED")]
+    good, bad = (script(*reads(8), *both, *reads(8, "after")) for both in asks)
+    text = render_terminal(lab.compare(runs(good), play(bad, 9)))
+    assert re.search(r"  Good +SUCCESS  \[.*\n  Bad +ACCESS DENIED or SUCCESS  \[", text)
 
 
 def test_number_of_good_runs_that_do_the_same(lab: Lab) -> None:
@@ -113,6 +151,24 @@ def test_context_of_an_operation_that_one_side_lacks(lab: Lab, mark: str) -> Non
     good, bad = (GOOD, without) if mark == "-" else (without, GOOD)
     context = lab.compare(runs(good), play(bad, 9)).items[0].context
     assert [line.mark for line in context] == [" "] * 5 + [mark] + [" "] * 5
+
+
+def test_context_is_that_of_the_thread(lab: Lab) -> None:
+    """Between its steps the main thread does other things, and they say nothing about the worker."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        process = log.start()
+        worker = process.thread()
+        for number, (operation, path) in enumerate(reads(20, "worker")):
+            worker.do(operation, path)
+            process.main.do(operation, rf"C:\Acme\main{number}.bin")
+            if number == 10:
+                worker.do("CreateFile", TARGET, result)
+        process.exit()
+
+    context = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED")).items[0].context
+    names = [line.path.rpartition("\\")[2] for line in context]
+    assert names == [*(f"worker{n}.bin" for n in range(6, 11)), "db.sqlite", *(f"worker{n}.bin" for n in range(11, 16))]
 
 
 def test_context_shows_what_each_side_does_before_and_after(lab: Lab) -> None:
@@ -145,6 +201,14 @@ def test_step_that_the_other_run_makes_at_another_moment(lab: Lab) -> None:
     text = render_terminal(lab.compare(runs(good), play(bad, 9)))
     assert "\n  ReadFile    C:\\Acme\\list.txt  SUCCESS  (here only in the good run)\n" in text
     assert text.count("(here only in") == 1
+
+
+def test_step_that_only_the_bad_run_makes_at_this_moment(lab: Lab) -> None:
+    reading = ("ReadFile", r"C:\Acme\list.txt")
+    good = script(reading, *reads(8), ("CreateFile", TARGET), *reads(8, "after"))
+    bad = script(reading, *reads(8), ("CreateFile", TARGET, "ACCESS DENIED"), reading, *reads(8, "after"))
+    text = render_terminal(lab.compare(runs(good), play(bad, 9)))
+    assert "\n  ReadFile    C:\\Acme\\list.txt  SUCCESS  (here only in the bad run)\n" in text
 
 
 def test_context_tells_that_a_step_got_other_data(lab: Lab) -> None:
@@ -203,6 +267,37 @@ def test_where_the_runs_part_when_the_context_does_not_show_it(lab: Lab, status:
     assert "15 of 15 operations of the good runs never happen" in text
     assert "No changed answer" not in text
     assert "Where the runs diverge" not in render_terminal(lab.compare(runs(GOOD), play(BAD, 9)))
+
+
+def test_bad_run_that_does_nothing_more(lab: Lab) -> None:
+    """The log ends without an exit, so there is nothing that it does instead."""
+    report = lab.compare(runs(script(*reads(40))), play(script(*reads(10), status=None), 9))
+    assert "  Bad run does    (nothing)" in section(report, "Where the runs diverge")
+
+
+def test_report_without_thread_ids_and_without_calibration(lab: Lab) -> None:
+    good, bad = lab.save([play(GOOD, 1), play(BAD, 9)], csv=True, without=["TID"])
+    report = lab.compare([good], bad)
+    text = render_terminal(report)
+    assert re.search(r"^--- run1\.csv  PID \d+\n\+\+\+ run9\.csv  PID \d+$", text, re.MULTILINE)
+    assert section(report, "Noise check") == ["  Not possible with one good run."]
+
+
+def test_long_lists_are_cut(lab: Lab) -> None:
+    """Thirteen variables differ, and six files are gone."""
+
+    def app(count: int, value: str) -> Script:
+        names = [f"{letter}.txt" for letter in "abcdefgh"[:count]]
+        variables = {f"ACME_{letter}": value for letter in "ABCDEFGHIJKLM"}
+        listing = ("QueryDirectory", r"C:\Acme\*", {"names": names})
+        return script(*reads(8), listing, *reads(8, "after"), environment=variables)
+
+    report = lab.compare(runs(app(8, "on")), play(app(2, "off"), 9))
+    assert re.search(r"  Entries +c\.txt, d\.txt, e\.txt, f\.txt and 2 more  ->  \(none\)\n", render_terminal(report))
+    assert section(report, "The runs were not made")[-2:] == [
+        "  Environment variable ACME_L: on  ->  off",
+        "  ... and 1 more",
+    ]
 
 
 def test_parting_in_a_thread_that_never_starts(lab: Lab) -> None:
@@ -535,6 +630,31 @@ def test_top_limits_the_list_and_says_so(lab: Lab) -> None:
     report = lab.compare(good, bad, top=4)
     assert (len(report.items), report.not_shown) == (4, 26)
     assert "Not listed: 26 weaker differences. Raise --top to see more." in render_terminal(report)
+
+
+def test_changed_answer_behind_the_missing_part_does_not_explain_it(lab: Lab) -> None:
+    path = r"C:\Acme\late.db"
+    good = script(*reads(10), *reads(30, "skipped"), *reads(40, "between"), ("CreateFile", path), *reads(10, "after"))
+    bad = script(*reads(10), *reads(40, "between"), ("CreateFile", path, "ACCESS DENIED"), *reads(10, "after"))
+    report = lab.compare(runs(good), play(bad, 9))
+    assert next(item.confidence for item in report.items if item.path == path) == "medium"
+    assert report.split and report.split.only_in_good.path == r"C:\Acme\skipped0.bin"
+    assert not report.split.is_explained
+
+
+def test_time_of_an_event_is_the_time_of_the_day(lab: Lab) -> None:
+    good, bad = script(*reads(3), ("CreateFile", r"C:\a")), script(*reads(3), ("CreateFile", r"C:\a", "ACCESS DENIED"))
+    main = lab.compare(runs(good), play(bad, 9)).items[0]
+    assert main.bad and re.fullmatch(r"14:22:20\.\d{7}", main.bad.time)  # nine minutes after MORNING
+
+
+def test_good_side_comes_from_the_most_typical_run(lab: Lab) -> None:
+    """The first good run does a lot that the others do not."""
+    path = r"C:\Acme\main.db"
+    usual, unusual = (script(*reads(10), *extra, ("CreateFile", path)) for extra in ([], reads(40, "extra")))
+    bad = script(*reads(10), ("CreateFile", path, "ACCESS DENIED"))
+    main = lab.compare([play(unusual, 1), play(usual, 2), play(usual, 3)], play(bad, 9)).items[0]
+    assert main.good and main.good.run == "run2.pml"
 
 
 def test_only_later_differences_are_called_possible_consequences(lab: Lab) -> None:

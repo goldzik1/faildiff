@@ -12,7 +12,7 @@ import pytest
 from conftest import Lab
 from rundiff.aliases import find_aliases
 from rundiff.report.content import Report
-from synth import PC, VM, Capture, Machine, play, reads, runs, script
+from synth import MORNING, PC, SECOND, VM, Capture, Machine, play, reads, runs, script
 
 BEFORE, AFTER = reads(20, "before"), reads(20, "after")
 LETTERS = str.maketrans("0123456789", "abcdefghij")
@@ -161,6 +161,29 @@ def test_what_else_makes_early_changes_expected(lab: Lab, name: str) -> None:
     assert "divergence" not in report.items[0].points
 
 
+@pytest.mark.parametrize(
+    ("condition", "on", "options", "expected"),
+    [
+        ("nothing", PC, {}, 17),
+        ("Windows", replace(PC, build=22631), {}, 0),
+        ("User", replace(PC, user="lee"), {}, 0),
+        ("Integrity", replace(PC, integrity="High"), {}, 0),
+        ("Program build", PC, {"version": "2.0.0.0"}, 0),
+        ("Architecture", PC, {"is_64bit": False}, 0),
+    ],
+)
+def test_change_long_before_the_runs_part(
+    lab: Lab, condition: str, on: Machine, options: dict[str, Any], expected: int
+) -> None:
+    """It is a suspect as long as the runs have all of this in common. Otherwise such a change is to be expected."""
+    good = script(("CreateFile", r"C:\Acme\mode.cfg"), *reads(60), *AFTER)
+    bad = script(("CreateFile", r"C:\Acme\mode.cfg", "ACCESS DENIED"), *reads(60), **options)
+    report = lab.compare(runs(good), play(bad, 9, on=on))
+    assert list(conditions(report)) == ([] if condition == "nothing" else [condition])
+    early = next(item for item in report.items if item.path == r"C:\Acme\mode.cfg")
+    assert early.points.get("divergence", 0) == expected
+
+
 def test_program_in_another_folder_under_another_name(lab: Lab) -> None:
     def app(log: Capture, *, image: str) -> None:
         folder = image.rpartition("\\")[0]
@@ -171,6 +194,16 @@ def test_program_in_another_folder_under_another_name(lab: Lab) -> None:
     report = lab.compare(good, bad, process='*.exe"')
     assert report.differences == 0
     assert conditions(report)["Program path"] == ([r"C:\Users\kim\Desktop\3f2a9c.exe"], [r"C:\mal\sample.exe"])
+
+
+@pytest.mark.parametrize("folder", ["C:", r"C:\Windows\System32"])
+def test_program_that_shares_its_folder_with_others(lab: Lab, folder: str) -> None:
+    """The root of a drive and Windows itself are no folder of its own, so nothing but the program itself has moved."""
+    steps = [*BEFORE, ("CreateFile", r"C:\Windows\win.ini"), *AFTER]
+    good, bad = (script(*steps, image=rf"{place}\app.exe") for place in (folder, r"D:\Tools"))
+    report = lab.compare(runs(good), play(bad, 9))
+    assert (report.differences, [item.operation for item in report.items]) == (2, ["Load Image"])  # app.exe itself
+    assert conditions(report)["Program path"] == ([rf"{folder}\app.exe"], [r"D:\Tools\app.exe"])
 
 
 def test_folder_named_after_a_version(lab: Lab) -> None:
@@ -225,19 +258,33 @@ def test_other_name_of_the_same_form_is_shown_as_recorded(lab: Lab) -> None:
     assert conditions(report) == {"Name in 1 path": ([r"C:\Acme\Profile_1001.json"], [r"C:\Acme\Profile_2002.json"])}
 
 
+def test_other_name_in_two_bad_runs_is_listed_once(lab: Lab) -> None:
+    good, bad = (script(*BEFORE, ("CreateFile", rf"C:\Acme\report-{year}.xlsx"), *AFTER) for year in (2024, 2025))
+    report = lab.compare(runs(good), [play(bad, 8), play(bad, 9)])
+    assert (report.differences, len(report.conditions)) == (0, 1)
+
+
+def test_name_that_only_some_good_runs_use_stands_for_itself(lab: Lab) -> None:
+    """The new file is no other name for the one that two of the good runs read."""
+    old, new = (script(*BEFORE, ("CreateFile", rf"C:\Acme\report-v{version}.xlsx"), *AFTER) for version in (2, 3))
+    report = lab.compare([play(old, 1), play(old, 2), play(script(*BEFORE, *AFTER), 3)], play(new, 9))
+    assert [(item.kind, item.path) for item in report.items] == [("NEW", r"C:\Acme\report-v3.xlsx")]
+    assert report.conditions == []
+
+
 def test_file_that_was_edited_before_the_bad_run(lab: Lab) -> None:
     """The size is the same. Only the time of the last change tells."""
     first, second = 133_965_440_000_000_000, 133_999_136_000_000_000
 
     def app(log: Capture, *, changed: int = first, **other: object) -> None:
-        asks = [
-            ("QueryNetworkOpenInformationFile", path, {"LastWriteTime": time, "EndOfFile": 120})
-            for path, time in (
-                (r"C:\Acme\Settings.ini", changed),
-                (r"C:\Acme\app.log", log.clock),
-                (r"C:\Windows\win.ini", first),
-            )
-        ]
+        asks: list[tuple[Any, ...]] = []
+        for path, time in (
+            (r"C:\Acme\Settings.ini", changed),
+            (r"C:\Acme\app.log", log.clock),
+            (r"C:\Windows\win.ini", first),
+        ):
+            details = {"LastWriteTime": time, "EndOfFile": 120}
+            asks += [("CreateFile", path), ("QueryNetworkOpenInformationFile", path, details)]
         script(*BEFORE, *asks, *AFTER)(log)
 
     report = lab.compare(runs(app), play(app, 9, changed=second))
@@ -285,6 +332,30 @@ def test_number_that_all_good_runs_share(lab: Lab, good: str, bad: str) -> None:
 def test_argument_that_only_one_side_has(lab: Lab) -> None:
     report = lab.compare(runs(script(*BEFORE)), play(script(*BEFORE, arguments="--safe-mode"), 9))
     assert conditions(report) == {"Arguments": (["(none)"], ["--safe-mode"])}
+
+
+def test_day_processors_and_current_directory(lab: Lab) -> None:
+    good = script(*BEFORE)
+    bad = play(script(*BEFORE, directory="C:\\Users\\kim\\"), 9, begin=MORNING + 86_400 * SECOND)
+    bad.writer.cpus = 2
+    assert conditions(lab.compare(runs(good), bad)) == {
+        "Processors": (["8"], ["2"]),
+        "Date": (["2025-08-18 UTC"], ["2025-08-19 UTC"]),
+        "Current directory": ([r"C:\Acme"], [r"C:\Users\kim"]),
+    }
+
+
+def test_empty_variable_is_not_a_missing_one(lab: Lab) -> None:
+    good, bad = script(*BEFORE, environment={"MODE": ""}), script(*BEFORE)
+    report = lab.compare(runs(good), play(bad, 9))
+    assert conditions(report) == {"Environment variable MODE": (["(empty)"], ["(not set)"])}
+
+
+def test_column_that_one_log_lacks_is_no_condition(lab: Lab) -> None:
+    app = script(*BEFORE, arguments="--fast", environment={"MODE": "fast"})
+    good = lab.save(runs(app), csv=True)
+    bad = lab.save([play(app, 9)], csv=True, without=["Architecture", "Command Line", "Detail"])
+    assert conditions(lab.compare(good, bad)) == {}
 
 
 def test_identifier_of_the_machine(lab: Lab) -> None:
@@ -394,6 +465,30 @@ def test_names_of_one_form_can_be_different_things(lab: Lab, good: list[str], ba
     assert conditions(report) == {}
 
 
+@pytest.mark.parametrize(
+    ("good", "bad", "files", "differences", "pairs"),
+    [
+        (["v1"], ["v2", "v3"], ("red", "green", "blue", "grey"), 4, 1),
+        (["v1", "v2"], ["v3"], ("red", "green", "blue", "grey"), 4, 1),
+        (["v1"], ["v2"], ("red", "green", "blue", "pink"), 2, 1),
+        (["v1"], ["v2"], ("red", "salt", "sugar", "milk"), 8, 0),
+    ],
+    ids=["two new folders", "two old folders", "one other file", "three other files"],
+)
+def test_folders_with_a_number_need_the_same_content(
+    lab: Lab, good: list[str], bad: list[str], files: tuple[str, ...], differences: int, pairs: int
+) -> None:
+    """The number may be a version, or the folders are different things. What is in them tells."""
+
+    def app(log: Capture, *, folders: list[str], files: tuple[str, ...]) -> None:
+        paths = [rf"C:\Data\{folder}\{name}.txt" for folder in folders for name in files]
+        script(*BEFORE, *(("CreateFile", path) for path in paths), *AFTER)(log)
+
+    logs = runs(app, folders=good, files=("red", "green", "blue", "grey"))
+    report = lab.compare(logs, play(app, 9, folders=bad, files=files))
+    assert (report.differences, len(report.conditions)) == (differences, pairs)
+
+
 def test_common_word_as_account_name(lab: Lab) -> None:
     """An account called "test" must not turn every other "test" into a placeholder."""
 
@@ -416,6 +511,13 @@ def test_other_build_is_named_and_call_sites_are_not_mixed_up(lab: Lab) -> None:
     assert "Program build" in conditions(report)
 
 
+@pytest.mark.parametrize("change", [{"version": "2.0.0.0"}, {"size": 0x41000}, {"timestamp": 0x66000001}])
+def test_what_tells_another_build(lab: Lab, change: dict[str, Any]) -> None:
+    """The program is no DLL, so it is named once."""
+    report = lab.compare(runs(script(*BEFORE)), play(script(*BEFORE, **change), 9))
+    assert list(conditions(report)) == ["Program build"]
+
+
 def test_32_bit_build_does_the_same_in_other_folders(lab: Lab) -> None:
     """Windows redirects it. The report names the architecture instead of three differences."""
 
@@ -433,6 +535,20 @@ def test_32_bit_build_does_the_same_in_other_folders(lab: Lab) -> None:
     report = lab.compare(runs(app), play(app, 9, is_64bit=False))
     assert report.differences == 0
     assert conditions(report) == {"Architecture": (["64-bit"], ["32-bit"])}
+
+
+@pytest.mark.parametrize(
+    ("good", "bad"),
+    [
+        (r"C:\Windows\System32\acme.dll", r"C:\Windows\SysWOW64\acme.dll"),
+        (r"C:\Program Files\Acme\acme.ini", r"C:\Program Files (x86)\Acme\acme.ini"),
+    ],
+)
+def test_other_folder_counts_when_the_build_is_the_same(lab: Lab, good: str, bad: str) -> None:
+    logs = runs(script(*BEFORE, ("CreateFile", good), *AFTER))
+    report = lab.compare(logs, play(script(*BEFORE, ("CreateFile", bad), *AFTER), 9))
+    assert (report.differences, report.items[0].path) == (2, good)
+    assert report.conditions == []
 
 
 def test_dll_of_another_build_is_named(lab: Lab) -> None:
@@ -474,3 +590,16 @@ def test_other_version_folder_in_an_answer(lab: Lab, place: str) -> None:
 
     report = lab.compare(runs(app), play(app, 9, version="1.3.0"))
     assert (report.differences, list(conditions(report))) == (0, ["Name in 4 paths"])
+
+
+def test_only_five_dlls_of_another_build_are_named(lab: Lab) -> None:
+    def app(log: Capture, *, version: str = "2.0") -> None:
+        process = log.start()
+        for number in range(7):
+            module = process.load(rf"C:\Acme\plugin{number}.dll", version=version)
+            process.main.do("Load Image", module.path, Image_Base=module.base, Image_Size=module.size)
+        process.exit()
+
+    found = conditions(lab.compare(runs(app), play(app, 9, version="3.0")))
+    assert list(found) == [*(rf"Build of C:\Acme\plugin{number}.dll" for number in range(5)), "Builds of other DLLs"]
+    assert found["Builds of other DLLs"] == (["2 more files"], ["in another build"])

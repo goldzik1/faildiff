@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+
 from conftest import Lab
 from synth import Capture, play, reads, runs, script
 
@@ -41,6 +45,23 @@ def test_first_start_that_works(lab: Lab) -> None:
     assert report.items == []
     assert report.headline == "No difference found."
     assert report.noise.bookkeeping
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        ("CreateFile", r"C:\Windows\appcompat\Programs\Amcache.hve", {"at": None}),
+        ("RegOpenKey", r"HKLM\System\CurrentControlSet\Services\bam\State\UserSettings", {"at": None}),
+        ("CreateFile", r"C:\Acme\app.ini", {"at": None, "via": ["apphelp.dll"]}),
+    ],
+    ids=["programs", "activity", "requests of apphelp.dll"],
+)
+def test_other_records_of_windows(lab: Lab, record: tuple[Any, ...]) -> None:
+    """They are counted and not ranked, whichever of the runs has them."""
+    without, with_record = script(*reads(20)), script(record, *reads(20))
+    for good, bad in (without, with_record), (with_record, without):
+        report = lab.compare(runs(good), play(bad, 9))
+        assert (report.items, len(report.noise.bookkeeping)) == ([], 1)
 
 
 def test_missing_dll_with_only_windows_on_the_stack_stays(lab: Lab) -> None:

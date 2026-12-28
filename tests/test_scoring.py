@@ -29,6 +29,29 @@ def test_points_for_what_gets_lost(lab: Lab, lost: int, expected: int) -> None:
     assert points(report, FILE, "divergence") == expected
 
 
+def test_common_steps_between_lost_ones_count_against_them(lab: Lab) -> None:
+    """10 - 5 + 10 = 15, and 25 * 15 / (15 + 10) = 15."""
+    between = reads(5, "between")
+    good = script(*BEFORE, ("CreateFile", FILE), *reads(10, "first"), *between, *reads(10, "second"))
+    report = lab.compare(runs(good), play(script(*BEFORE, ("CreateFile", FILE, "ACCESS DENIED"), *between), 9))
+    assert points(report, FILE, "divergence") == 15
+
+
+def test_early_points_follow_the_time_and_not_the_threads(lab: Lab) -> None:
+    """The worker meets its error between those of the main thread."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        process = log.start()
+        for number, thread in enumerate((process.main, process.thread(), process.main)):
+            for operation, path in reads(10, f"before{number}-"):
+                thread.do(operation, path)
+            thread.do("CreateFile", rf"C:\Acme\{number}.db", result)
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    assert [points(report, rf"C:\Acme\{number}.db", "early") for number in range(3)] == [5, 3, 2]
+
+
 def test_new_work_counts_like_lost_work(lab: Lab) -> None:
     """Nothing is lost here. The program tries to repair something and goes on."""
     good = script(*BEFORE, ("CreateFile", FILE), *AFTER)
@@ -58,6 +81,13 @@ def test_missing_step_counts_among_what_never_happens(lab: Lab) -> None:
     assert report.items[0].reasons["divergence"] == "from here on, 10 of 10 operations of the good runs never happen"
 
 
+def test_new_steps_before_a_missing_one_do_not_follow_from_it(lab: Lab) -> None:
+    good = script(*BEFORE, ("CreateFile", FILE), *AFTER)
+    report = lab.compare(runs(good), play(script(*BEFORE[:5], *REPAIR[:2], *BEFORE[5:], *AFTER), 9))
+    reason = next(item.reasons["divergence"] for item in report.items if item.path == FILE)
+    assert "never happens" in reason and "new" not in reason
+
+
 def test_one_thread_that_stops_is_enough(lab: Lab) -> None:
     """In the whole process every lost step stands next to a common one. Only the thread shows that its work ended."""
 
@@ -76,6 +106,22 @@ def test_one_thread_that_stops_is_enough(lab: Lab) -> None:
     report = lab.compare(runs(app), play(app, 9, fails=True))
     assert points(report, FILE, "divergence") == 15
     assert report.split and report.split.only_in_good.path == r"C:\Acme\worker0.bin"
+
+
+def test_small_loss_of_one_thread_is_not_where_the_runs_part(lab: Lab) -> None:
+    """The worker leaves out three steps long before the main thread stops for good."""
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        process = log.start()
+        worker = process.thread()
+        for operation, path in [*BEFORE, *(() if fails else reads(3, "worker")), *AFTER]:
+            worker.do(operation, path)
+        for operation, path in [*reads(20, "main"), *(() if fails else reads(40, "last"))]:
+            process.main.do(operation, path)
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, fails=True))
+    assert report.split and report.split.only_in_good.path == r"C:\Acme\last0.bin"
 
 
 def test_change_behind_the_lost_part_gets_nothing_for_it(lab: Lab) -> None:
@@ -137,7 +183,9 @@ def test_new_file_among_names_that_come_and_go_loses_points(lab: Lab) -> None:
         script(*BEFORE, *(("ReadFile", rf"C:\Acme\{name}") for name in names), *new, *AFTER)(log)
 
     cache, data = (rf"C:\Acme\{folder}\melon" for folder in ("cache", "data"))
-    assert -10 < points(lab.compare(runs(app), play(app, 9, writes=cache)), cache, "unrest") < 0
+    report = lab.compare(runs(app), play(app, 9, writes=cache))
+    assert -10 < points(report, cache, "unrest") < 0
+    assert report.items[0].reasons["unrest"] == "names here vary between good runs"
     assert points(lab.compare(runs(app), play(app, 9, writes=data)), data, "unrest") == 0
 
 
@@ -149,21 +197,52 @@ def test_missing_steps_are_one_group_up_to_three_common_ones(lab: Lab, between: 
     assert (report.differences, len(report.items)) == (2, groups)
 
 
-def test_work_of_other_threads_does_not_separate_a_group(lab: Lab) -> None:
-    """Between the two missing steps of the worker the main thread does ten other things."""
+def test_new_step_joins_the_change_before_it_without_thread_ids(lab: Lab) -> None:
+    """Its place among the steps of the good runs is only an estimate there."""
+    good = script(*BEFORE, ("CreateFile", FILE), *AFTER)
+    bad = script(*BEFORE, ("CreateFile", FILE, "ACCESS DENIED"), *AFTER[:3], ("WriteFile", OTHER), *AFTER[3:])
+    *logs, last = lab.save([*runs(good), play(bad, 9)], csv=True, without=["TID"])
+    assert [(item.path, item.nearby) for item in lab.compare(logs, last).items] == [(FILE, 1)]
+
+
+@pytest.mark.parametrize("skipping", [0, 1])
+def test_work_of_other_threads_does_not_separate_a_group(lab: Lab, skipping: int) -> None:
+    """Between the two missing steps of one thread the other thread does ten other things."""
 
     def app(log: Capture, *, skips: bool = False) -> None:
         process = log.start()
-        worker = process.thread()
+        threads = [process.main, process.thread()]
+        thread, other = threads[skipping], threads[1 - skipping]
         for operation, path in BEFORE:
-            worker.do(operation, path)
+            thread.do(operation, path)
         for number in range(2):
             if not skips:
-                worker.do("CreateFile", rf"C:\Acme\{number}.db")
-            worker.do("ReadFile", rf"C:\Acme\{number}.txt")
-            for operation, path in reads(10, f"main{number}-"):
-                process.main.do(operation, path)
+                thread.do("CreateFile", rf"C:\Acme\{number}.db")
+            thread.do("ReadFile", rf"C:\Acme\{number}.txt")
+            for operation, path in reads(10, f"other{number}-"):
+                other.do(operation, path)
         process.exit()
 
     report = lab.compare(runs(app), play(app, 9, skips=True))
     assert (report.differences, len(report.items)) == (2, 1)
+
+
+def test_steps_of_an_additional_thread_are_a_group_of_their_own(lab: Lab) -> None:
+    """Only the bad run has a third thread. Its first step after a missing one is not the work of the main thread."""
+
+    def app(log: Capture, *, watched: bool = False) -> None:
+        process = log.start()
+        worker = process.thread()
+        for thread, name in ((worker, "worker"), (process.main, "main")):
+            for operation, path in reads(10, name):
+                thread.do(operation, path)
+        if not watched:
+            process.main.do("CreateFile", FILE)
+        else:
+            process.thread().do("CreateFile", OTHER)
+        for operation, path in AFTER:
+            process.main.do(operation, path)
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, watched=True))
+    assert {item.path: item.nearby for item in report.items if item.path in (FILE, OTHER)} == {FILE: 0, OTHER: 0}

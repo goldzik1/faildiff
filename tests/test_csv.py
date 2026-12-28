@@ -67,6 +67,16 @@ def test_default_columns_are_enough(lab: Lab) -> None:
     assert lab.comparison and lab.comparison.analysis.sequences is None
 
 
+def test_start_of_the_program_tells_what_the_default_columns_lack(lab: Lab) -> None:
+    """They have neither the command line nor the path of the program. Its first events have both."""
+    good = script(*reads(8), arguments="--fast")
+    bad = script(*reads(8), arguments="--safe", image=r"D:\Tools\app.exe")
+    logs = [rewrite(path, only(BASIC)) for path in lab.save([*runs(good), play(bad, 9)], csv=True)]
+    conditions = {found.name: (found.good, found.bad) for found in lab.compare(logs[:3], logs[3]).conditions}
+    assert conditions["Arguments"] == (["--fast"], ["--safe"])
+    assert conditions["Program path"] == ([r"C:\Acme\app.exe"], [r"D:\Tools\app.exe"])
+
+
 def test_remark_names_the_logs_it_is_about(lab: Lab) -> None:
     """One exporter left out a column, another one left out two."""
     good = lab.save(runs(acme, 2), csv=True) + lab.save([play(acme, 3)], csv=True, without=["Parent PID"])
@@ -393,6 +403,57 @@ def test_environment_full_of_blanks_takes_no_time() -> None:
     start = perf_counter()
     parse_detail(f"PID: 12, Environment: A={' ' * 100_000}B")
     assert perf_counter() - start < 1
+
+
+def test_detail_of_any_length_is_read(lab: Lab) -> None:
+    """The csv module refuses fields of more than 131,072 characters unless it is told otherwise."""
+
+    def grow(rows: list[Row]) -> list[Row]:
+        start = next(row for row in rows if (row["Process Name"], row["Operation"]) == ("app.exe", "Process Start"))
+        start["Detail"] += "".join(f"\n;\tNAME{number}={'x' * 1000}" for number in range(200))
+        return rows
+
+    run = load(rewrite(lab.save([play(acme, 1)], csv=True)[0], grow))
+    assert run.processes[run.targets[0]].environment["NAME199"] == "x" * 1000
+
+
+@pytest.mark.parametrize("attributes", ["A", "RA"])
+def test_fields_that_differ_by_nature_are_not_compared(lab: Lab, attributes: str) -> None:
+    """With one good run there is nothing to learn from. Only the attributes say something."""
+    details = [
+        ("QueryBasicInformationFile", "CreationTime: T, LastAccessTime: T, LastWriteTime: T, ChangeTime: T, "
+                                      "FileAttributes: X"),
+        ("QueryStandardInformationFile", "AllocationSize: N, EndOfFile: 812, NumberOfLinks: N, DeletePending: False"),
+        ("QueryFileInternalInformationFile", "IndexNumber: N"),
+        ("QueryFullSizeInformationVolume", "TotalAllocationUnits: N, CallerAvailableAllocationUnits: N, "
+                                           "ActualAvailableAllocationUnits: N, SectorsPerAllocationUnit: 8"),
+        ("QuerySizeInformationVolume", "TotalAllocationUnits: N, AvailableAllocationUnits: N, BytesPerSector: 512"),
+        ("QueryInformationVolume", "VolumeCreationTime: T, VolumeSerialNumber: A85A-5794, VolumeLabel: "),
+        ("QueryObjectIdInformationVolume", "ObjectId: N"),
+        ("ReadFile", "Offset: N, Length: 812, I/O Flags: N, Priority: N"),
+        ("LockFile", "Exclusive: True, Offset: N, Length: 20, Fail Immediately: True"),
+        ("RegEnumKey", "Index: N, Name: Acme"),
+        ("RegQueryKey", "Query: HandleTags, HandleTags: N"),
+        ("RegQueryKey", "Query: Flags, UserFlags: N, Wow64Flags: N"),
+        ("TCP Connect", "Length: 0, mss: N, sackopt: N, tsopt: N, wsopt: N, rcvwin: N, rcvwinscale: N, sndwinscale: N, "
+                        "seqnum: N, connid: N"),
+        ("TCP Send", "Length: N, startime: N, endtime: N, seqnum: N, connid: N"),
+        ("Load Image", "Image Base: N, Image Size: N"),
+    ]  # fmt: skip
+
+    def fill(rows: list[Row], values: dict[str, str]) -> list[Row]:
+        steps = [row for row in rows if row["Path"].startswith(r"C:\Acme\part")]
+        for row, (operation, detail) in zip(steps, details, strict=True):
+            row |= {"Operation": operation, "Detail": re.sub(r"\b[TNX]\b", lambda m: values[m.group()], detail)}
+        return rows
+
+    good, bad = lab.save([play(script(*reads(len(details))), seed) for seed in (1, 9)], csv=True)
+    rewrite(good, lambda rows: fill(rows, {"T": "7/12/2020 1:55:05 AM", "N": "3", "X": "A"}))
+    rewrite(bad, lambda rows: fill(rows, {"T": "7/14/2020 8:01:30 PM", "N": "17", "X": attributes}))
+    summaries = [item.summary for item in lab.compare([good], bad).items]
+    assert summaries == ([] if attributes == "A" else [
+        r"QueryBasicInformationFile C:\Acme\part0.bin: FileAttributes is RA instead of A."
+    ])  # fmt: skip
 
 
 @pytest.mark.parametrize(

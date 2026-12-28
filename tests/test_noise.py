@@ -70,9 +70,13 @@ def test_random_name_that_looks_like_a_number(lab: Lab, names: tuple[str, ...]) 
         ("1638,847", "1302,720", "1304,639", "612,1037"),
         ("9dac758d-21715", "1b7c9d0e-4711", "8a3e5f71-30202", "aa3dbe87-192"),
         ("20261226-5120", "20261226-7344", "20261227-21716", "20261228-1432"),
+        ("997", "998", "999", "1000"),
     ],
-    ids=["shorter", "small", "longer", "negative", "hex", "size", "position", "two parts", "date and process ID"],
-)
+    ids=[
+        "shorter", "small", "longer", "negative", "hex", "size", "position", "two parts", "date and process ID",
+        "one digit more",
+    ],
+)  # fmt: skip
 @pytest.mark.parametrize("csv", [False, True])
 def test_number_with_another_count_of_digits(lab: Lab, numbers: tuple[str, ...], csv: bool) -> None:
     """Process IDs, counters and times since the start of Windows are other numbers in every run."""
@@ -461,6 +465,45 @@ def test_one_more_program_with_a_number_in_its_name(lab: Lab, name: str) -> None
     assert [(item.kind, [len(change.bad) for change in item.changes]) for item in report.items] == [("NEW", [2])]
 
 
+def test_as_many_random_programs_as_in_the_busiest_good_run(lab: Lab) -> None:
+    def dropper(log: Capture) -> None:
+        count = {"run1.pml": 1, "run2.pml": 3, "run3.pml": 2}.get(log.label, 3)
+        names = [f"{letters(log.random, 6)}.exe" for _ in range(count)]
+        script(*BEFORE, *(("CreateFile", rf"{TEMP}\{name}") for name in names), *AFTER)(log)
+
+    assert lab.compare(runs(dropper), play(dropper, 9)).differences == 0
+
+
+def test_new_name_with_an_invented_extension(lab: Lab) -> None:
+    """Neither part of the name is like the ones of the good runs. Only the place in the code is the same."""
+
+    def app(log: Capture) -> None:
+        name = f"{letters(log.random, 9)} {letters(log.random, 7)}.{letters(log.random, 4)}"
+        script(*BEFORE, ("CreateFile", rf"C:\Acme\{name}", {"at": 0x2000}), *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9))
+    assert (report.differences, len(report.noise.hidden_new_names)) == (0, 1)
+
+
+def test_more_temporary_files_than_in_any_good_run(lab: Lab) -> None:
+    """Only programs are counted. How many temporary files there are depends on the work."""
+
+    def app(log: Capture, *, count: int = 2) -> None:
+        names = [rf"{TEMP}\acm{log.random.getrandbits(16):04X}.tmp" for _ in range(count)]
+        script(*BEFORE, *(("CreateFile", name) for name in names), *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 9, count=6)).differences == 0
+
+
+def test_one_more_program_in_only_one_bad_run(lab: Lab) -> None:
+    def dropper(log: Capture, *, extra: tuple[str, ...] = ()) -> None:
+        names = [f"{letters(log.random, 6)}.exe", *extra]
+        script(*BEFORE, *(("CreateFile", rf"{TEMP}\{name}") for name in names), *AFTER)(log)
+
+    report = lab.compare(runs(dropper), [play(dropper, 8, extra=("update.exe",)), play(dropper, 9)])
+    assert report.items == []
+
+
 def test_guid_that_all_good_runs_share_is_a_name(lab: Lab) -> None:
     """Masking every GUID would merge all COM lookups and hide the one missing registration."""
     ids = [uuid.UUID(int=random.Random(number).getrandbits(128)) for number in range(3)]
@@ -477,15 +520,14 @@ def test_guid_that_all_good_runs_share_is_a_name(lab: Lab) -> None:
 
 
 def test_number_equal_to_a_process_id_stays_a_name(lab: Lab) -> None:
-    """Replacing every number that happens to be a PID would change constant names in one run only."""
+    """In one good run the program happens to have this PID. Replacing it would make the name differ in that run."""
+    path = rf"C:\Acme\Xaml_9.{Capture(2).start().pid}.3002.0\resources.pri"
 
-    def app(log: Capture) -> None:
-        library = f"Microsoft.UI.Xaml.CBS_9.{log.programs[0].pid if log.label == 'run2.pml' else 2504}.3002.0"
-        constant = r"C:\Windows\SystemApps\Microsoft.UI.Xaml.CBS_9.2504.3002.0\resources.pri"
-        script(*BEFORE, ("ReadFile", constant), ("ReadFile", rf"C:\Cache\{library}\x.pri"), *AFTER)(log)
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        script(*BEFORE, ("ReadFile", path, result), *AFTER)(log)
 
-    report = lab.compare(runs(app), play(app, 9))
-    assert all("resources.pri" not in item.path for item in report.items)
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    assert (report.items[0].path, report.items[0].points["difference"]) == (path, 45)
 
 
 def test_operation_that_only_some_good_runs_do_is_noise(lab: Lab) -> None:

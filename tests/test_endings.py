@@ -158,6 +158,17 @@ def test_program_that_starts_itself_again(lab: Lab) -> None:
     assert (main.kind, main.summary) == (Kind.DETAIL_CHANGED, text)
 
 
+def test_start_that_lacks_its_usual_exit_code(lab: Lab) -> None:
+    """The second start finds the first one running and gives up with code 5. In the bad run it does not notice it."""
+
+    def app(log: Capture, *, second: int = 5) -> None:
+        for status in (0, second):
+            script(*STEPS, status=status)(log)
+
+    report = lab.compare(runs(app), play(app, 9, second=0))
+    assert report.other_ending == "exit code 0 instead of exit code 5"
+
+
 @pytest.mark.parametrize(
     ("status", "without", "expected"),
     [

@@ -116,6 +116,11 @@ def test_all_names_of_one_person_have_one_number() -> None:
     assert known.text(r"C:\Users\CAROL~1.KIN;D:\Carol.King") == r"C:\Users\<user2>;D:\<user2>"
 
 
+def test_two_people_whose_names_begin_alike() -> None:
+    known = redactor(r"C:\Users\kim\x", processes=[process(r"PC-1\kimberly")])
+    assert known.text(r"C:\Users\kimberly;C:\Users\kim") == r"C:\Users\<user1>;C:\Users\<user2>"
+
+
 def test_computer_of_somebody_from_a_domain() -> None:
     """The account names only the domain. The computer is in the header of the log."""
     log = Run("a", Path("a"), "PML", [process(r"CORP\kim")], [], [0], host=Host("PC-1"))
@@ -148,6 +153,12 @@ def test_names_without_a_column_for_the_user() -> None:
     assert known.text(r"\\corp.example\kim on Console") == r"\\<host>\<user> on Console"
 
 
+@pytest.mark.parametrize("variable", ["COMPUTERNAME", "USERDOMAIN", "USERDNSDOMAIN", "CLIENTNAME"])
+def test_computers_in_the_environment(variable: str) -> None:
+    known = redactor(processes=[process(r"CORP\kim", **{variable: "ANNAS-TABLET"})])
+    assert known.text(r"D:\Logs\annas-tablet.txt") == r"D:\Logs\<host1>.txt"
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -155,6 +166,7 @@ def test_names_without_a_column_for_the_user() -> None:
         (r"C:\ProgramData\PC-1_settings.ini", r"C:\ProgramData\<host>_settings.ini"),
         (r"D:\Backup\KIM.zip", r"D:\Backup\<user>.zip"),
         (r"HKU\S-1-5-21-1111-2222-3333-1001_Classes", r"HKU\<sid>_Classes"),
+        (r"HKU\S-1-12-1-1111-2222-3333-4444", r"HKU\<sid>"),  # an account of Entra ID
         (r"HKU\S-1-5-18\Software", r"HKU\S-1-5-18\Software"),
         ("https://example.com/?hint=kim.lee%40example.com", "https://example.com/?hint=<mail>"),
         (r"C:\Outlook\kim.lee@example.com_2024\x.ost", r"C:\Outlook\<mail>\x.ost"),
@@ -199,6 +211,24 @@ def test_people_are_known_by_their_profiles(path: str) -> None:
     known = redactor(path)
     assert "bob" not in known.text(path)
     assert known.text(r"D:\Backup\bob.smith.zip") == r"D:\Backup\<user2>.zip"
+
+
+@pytest.mark.parametrize(
+    "seen",
+    [
+        Process(8, "app.exe", image_path=r"C:\Users\bob.smith\app.exe"),
+        Process(8, "app.exe", current_directory="C:\\Users\\bob.smith\\"),
+        Process(8, "app.exe", environment={"Path": r"C:\Windows;C:\Users\bob.smith\bin"}),
+        Process(8, "app.exe", command_line=r"app.exe --out C:\Users\bob.smith\x"),
+        Event(1, 0, 1, "RegQueryValue", r"HKCU\Acme", "SUCCESS", {"Data": r"C:\Users\bob.smith\x"}),
+        Event(1, 0, 1, "Process Create", r"C:\Acme\b.exe", "SUCCESS", {"Command line": r"b.exe C:\Users\bob.smith\x"}),
+    ],
+    ids=["program", "current directory", "environment", "command line", "data", "command line of a child"],
+)
+def test_people_are_known_from_all_recorded_text(seen: Process | Event) -> None:
+    processes, events = ([seen], []) if isinstance(seen, Process) else ([process()], [seen])
+    known = Redactor([Run("a", Path("a"), "PML", processes, events, [0])])
+    assert re.fullmatch(r"D:\\Backup\\<user\d?>\.zip", known.text(r"D:\Backup\bob.smith.zip"))
 
 
 def test_people_in_a_listing_of_all_profiles(lab: Lab) -> None:
@@ -358,6 +388,33 @@ def test_secret_that_is_not_read_again(lab: Lab) -> None:
     report = lab.compare(runs(good), play(bad, 9), redact=True)
     assert report.items[0].summary.endswith(f"good runs do it again later and get Data {HIDDEN}.")
     assert not re.search("hunter2|Tr0ub4dor", output(report))
+
+
+def test_secrets_of_bad_runs_that_fail_in_different_ways(lab: Lab) -> None:
+    """What only one of them does is in no common difference, but the report shows it for this run."""
+
+    def app(first: str, second: str) -> Script:
+        values = {"a": first, "b": second}
+        steps = [("RegQueryValue", rf"HKCU\Acme\{name}\Token", {"Data": data}) for name, data in values.items()]
+        return script(*reads(8), *steps, *reads(8, "after"))
+
+    bad = [play(app("Tr0ub4dor", "hunter2"), 8), play(app("hunter2", "Tr0ub4dor"), 9)]
+    report = lab.compare(runs(app("hunter2", "hunter2")), bad, redact=True)
+    assert [run.item and run.item.summary for run in report.bad_runs] == [
+        rf"RegQueryValue HKCU\Acme\{name}\Token: Data is {HIDDEN} instead of {HIDDEN}." for name in "ab"
+    ]
+    assert not re.search("hunter2|Tr0ub4dor", output(report))
+
+
+def test_secret_in_the_records_of_windows(lab: Lab) -> None:
+    """These records are counted and not ranked, but the JSON report lists them."""
+    layers = r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers"
+
+    def app(data: str) -> Script:
+        return script(*reads(8), ("RegQueryValue", rf"{layers}\Token", {"Data": data}), *reads(8, "after"))
+
+    report = lab.compare(runs(app("hunter2")), play(app("Tr0ub4dor"), 9), redact=True)
+    assert report.noise.bookkeeping == [rf"RegQueryValue {layers}\Token: Data is {HIDDEN} instead of {HIDDEN}."]
 
 
 def test_secret_that_is_still_the_same_in_some_requests(lab: Lab) -> None:
@@ -567,6 +624,58 @@ def test_secret_in_a_command_line(marked: str) -> None:
     """What stands in «» is hidden. The rest keeps its spelling, quotes and blanks included."""
     line = re.sub("[«»]", "", marked)
     assert Redactor([]).command_line(line) == re.sub("«.*?»", HIDDEN, marked)
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        f"gho_{'x1' * 10}", f"github_pat_{'x1' * 10}", f"sk-{'x1' * 10}", f"rk_live_{'x1' * 10}", f"xoxb-{'x1' * 5}",
+        f"AKIA{'X1' * 8}", f"ASIA{'X1' * 8}", f"AIza{'x1' * 15}", f"eyJ{'x1' * 5}.{'x1' * 5}.{'x1' * 5}",
+        "ABCDE-FGHIJ-KLMNO-PQRST-UVWXY",
+    ],
+)  # fmt: skip
+def test_token_of_a_known_form(token: str) -> None:
+    """Nothing announces it, for example in a path."""
+    assert Redactor([]).text(rf"C:\Acme\{token}\x") == rf"C:\Acme\{HIDDEN}\x"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "PassPhrase", "passcode", "PASSWD", "DB_PWD", "SessionCookie", "sessionid", "X-Signature", "sig", "proxyAuth",
+        "SerialNumber", "privatekey", "licensekey", "productkey", "pidkey", "ApiKey2",
+    ],
+)  # fmt: skip
+def test_names_of_secrets(name: str) -> None:
+    assert Redactor([]).text(f"{name}=hunter2") == f"{name}={HIDDEN}"
+
+
+@pytest.mark.parametrize(
+    "marked",
+    [
+        "7za.exe x -p«hunter2» a.7z",
+        "7zg.exe x -p«hunter2» a.7z",
+        "7zr.exe x -p«hunter2» a.7z",
+        "unrar.exe x -p«hunter2» a.rar",
+        "rar.exe a -p«hunter2» a.rar",
+        "winrar.exe a -hp«hunter2» a.rar",
+        "mysqladmin.exe -p«hunter2» status",
+        "mysqldump.exe -p«hunter2» shop",
+        "osql.exe -U sa -P«hunter2»",
+        "bcp.exe shop out a.txt -U sa -P«hunter2»",
+        "curl.exe -U «kim:hunter2» https://api.example.com/v1",
+        "curl.exe --proxy-user «kim:hunter2» https://api.example.com/v1",
+        "curl.exe -su «kim:hunter2» https://api.example.com/v1",
+        "app.exe --authorization «Digest» «hunter2»",
+        "app.exe --authorization «Negotiate» «hunter2»",
+        "Authorization: «Digest hunter2»",
+        "net1.exe user kim «hunter2» /add",
+        "net user kim «hunter2» /add",
+        r"net.exe use \\srv\share «hunter2»",
+    ],
+)
+def test_password_that_the_program_takes_without_a_name(marked: str) -> None:
+    test_secret_in_a_command_line(marked)
 
 
 @pytest.mark.parametrize(

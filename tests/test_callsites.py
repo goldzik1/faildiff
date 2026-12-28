@@ -38,6 +38,13 @@ def test_another_build_has_another_key() -> None:
     assert resolve((APP, 0x1C40), size=0x40000).key != resolve((APP, 0x1C40), size=0x41000).key
 
 
+def test_build_of_the_program_is_not_that_of_a_dll() -> None:
+    """An old DLL without ASLR lies at a lower address."""
+    modules = [Module(r"C:\Acme\old.dll", 0x1000_0000, 0x5000), Module(APP, 0x7FF6_0000_0000, 0x40000)]
+    build = ModuleMap(modules, image_path=APP, system_root=r"C:\Windows").image_build
+    assert build and (build.name, build.size) == ("app.exe", 0x40000)
+
+
 def test_runtime_library_next_to_the_program_is_not_the_caller() -> None:
     path = resolve((rf"{SYSTEM}\ntdll.dll", 0x10), (r"C:\Acme\ucrtbase.dll", 0x99), (APP, 0x1C40))
     assert str(path.frames[0]) == "app.exe+0x1c40"
@@ -48,6 +55,12 @@ def test_request_that_a_windows_component_makes_for_the_program() -> None:
     path = resolve((rf"{SYSTEM}\ntdll.dll", 1), (rf"{SYSTEM}\wbemcomn.dll", 2), (APP, 0x1C40))
     assert not is_direct(path)
     assert "wbemcomn.dll" in path.via
+
+
+def test_who_calls_the_program_does_not_ask() -> None:
+    """Windows runs a callback of the program. What the callback opens is its own request."""
+    path = resolve((rf"{SYSTEM}\ntdll.dll", 1), (APP, 0x1C40), (rf"{SYSTEM}\combase.dll", 2), (APP, 0x20))
+    assert (path.via, is_direct(path)) == (("ntdll.dll",), True)
 
 
 def test_program_that_belongs_to_windows() -> None:

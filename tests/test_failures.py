@@ -118,6 +118,49 @@ def test_file_that_is_looked_for_in_vain(lab: Lab, extra: bool) -> None:
     assert (main.confidence, main.points.get("unrest", 0)) == ("high", 0)
 
 
+def test_search_in_several_folders_is_one_difference(lab: Lab) -> None:
+    """The bad run wants a plug-in that no good run asks for, and goes on without it."""
+    folders = [r"C:\Acme", r"C:\Acme\plugins", r"C:\Windows\System32"]
+
+    def app(log: Capture, *, looks_in: int = 0) -> None:
+        search = [("CreateFile", rf"{folder}\extra.dll", "NAME NOT FOUND") for folder in folders[:looks_in]]
+        script(*reads(10), *search, *reads(10, "after"))(log)
+
+    report = lab.compare(runs(app), play(app, 9, looks_in=3))
+    assert (report.differences, report.items[0].searched) == (1, folders)
+    assert report.items[0].path == r"C:\Acme\extra.dll"
+    report = lab.compare(runs(app), play(app, 9, looks_in=1))
+    assert (report.items[0].searched, report.items[0].points["difference"]) == ([], 30)
+
+
+def test_long_search_is_cut(lab: Lab) -> None:
+    folders = [rf"C:\path{number}" for number in range(13)]
+    good = script(*reads(8), ("CreateFile", rf"{folders[0]}\need.dll"), *reads(30, "after"))
+    search = [("CreateFile", rf"{folder}\need.dll", "NAME NOT FOUND") for folder in folders]
+    text = render_terminal(lab.compare(runs(good), play(script(*reads(8), *search), 9)))
+    assert text.partition("\n")[0].endswith(", and it is not in 12 other folders either.")
+    assert "\n               C:\\path10\n               ... and 2 more\n" in text
+
+
+@pytest.mark.parametrize(
+    ("operation", "path", "result"),
+    [
+        ("RegOpenKey", r"HKCU\Software\Acme\Trace", "NAME NOT FOUND"),
+        ("CreateFile", r"C:\Acme\de-DE\app.exe.mui", "PATH NOT FOUND"),
+        ("CreateFile", r"C:\Acme\app.exe.local", "NAME NOT FOUND"),
+        ("ReadFile", r"C:\Acme\app.log", "END OF FILE"),
+        ("CreateFile", r"C:\Acme\cache", "NAME COLLISION"),
+        ("QueryStandardInformationFile", r"C:\Acme\app.log", "ACCESS DENIED"),
+        ("DeviceIoControl", r"C:\Acme\app.log", "ACCESS DENIED"),
+    ],
+)
+def test_new_request_that_ends_with_an_ordinary_error(lab: Lab, operation: str, path: str, result: str) -> None:
+    """Programs meet it all the time, so it is no failure. The sentence says how the request ended."""
+    report = lab.compare(runs(script(*reads(20))), play(script(*reads(20), (operation, path, result)), 9))
+    assert [item.points["difference"] for item in report.items] == [15]
+    assert report.items[0].summary.endswith(f" {path} happens only in the bad run and ends with {result}.")
+
+
 @pytest.mark.parametrize(
     "results",
     [["NAME NOT FOUND", "NAME NOT FOUND", "SUCCESS"], ["ACCESS DENIED"] * 3],

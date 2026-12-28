@@ -33,6 +33,19 @@ def test_same_server_from_another_port_and_computer(lab: Lab) -> None:
     assert [fold.differences for fold in report.calibration] == [0, 0, 0]
 
 
+def test_packets_from_another_port_and_address(lab: Lab) -> None:
+    """Every question to the name server leaves from another port, and the bad run was recorded in another network."""
+
+    def app(log: Capture, *, address: str = "192.0.2.10", gets_answer: bool = True) -> None:
+        link = f"{address}:{log.random.randrange(49152, 65535)} -> 203.0.113.53:53"
+        answer = [("UDP Receive", link, {"Length": 120})] if gets_answer else []
+        script(*reads(10), ("UDP Send", link, {"Length": 40}), *answer, *reads(10, "after"))(log)
+
+    assert lab.compare(runs(app), play(app, 9, address="198.51.100.4")).differences == 0
+    report = lab.compare(runs(app), play(app, 9, address="198.51.100.4", gets_answer=False))
+    assert [(item.kind, item.operation) for item in report.items] == [("MISSING", "UDP Receive")]
+
+
 def test_connection_that_is_never_made(lab: Lab) -> None:
     report = lab.compare(runs(client), play(client, 9, reaches="nothing"))
     main = report.items[0]

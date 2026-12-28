@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import io
 import json
 import os
 import subprocess
@@ -78,7 +79,7 @@ def test_several_programs_are_compared_together(tmp_path: Path, culprit: str) ->
 
 
 @pytest.mark.parametrize(
-    ("option", "listed"), [([], 20), (["--top", "3"], 3), (["--top", "30"], 30)], ids=["default", "fewer", "all"]
+    ("option", "listed"), [([], 20), (["--top", "1"], 1), (["--top", "30"], 30)], ids=["default", "one", "all"]
 )
 def test_number_of_listed_differences(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], option: list[str], listed: int
@@ -196,6 +197,20 @@ def test_crash_does_not_look_like_a_difference(
         main(arguments)
 
 
+def test_ctrl_c_ends_in_one_line(
+    good: list[str], bad: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def compare(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("rundiff.cli.compare", compare)
+    try:
+        assert main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe"]) == 2
+    except KeyboardInterrupt:  # would end the whole test run
+        pytest.fail("the user sees a traceback")
+    assert capsys.readouterr().err == "rundiff: interrupted\n"
+
+
 def test_json_file(good: list[str], bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     target = tmp_path / "report.json"
     arguments = ["compare", "--good", *good, "--bad", bad, "--process", "app.exe", "--json"]
@@ -219,6 +234,20 @@ def test_report_is_shown_even_when_the_json_file_cannot_be_written(
     assert output.err == f"rundiff: {target}: No space left on device\n"
 
 
+def test_report_that_does_not_fit_on_the_disk(
+    good: list[str], bad: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As in `rundiff ... > report.txt`. Exit code 1 would mean that the report is there."""
+
+    class FullDisk(io.StringIO):
+        def flush(self) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("sys.stdout", FullDisk())
+    assert main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe"]) == 2
+    assert capsys.readouterr().err == "rundiff: cannot write the report: No space left on device\n"
+
+
 def test_reader_that_stops_early(good: list[str], bad: str) -> None:
     """As in `rundiff ... | head -1`."""
     command = [sys.executable, "-m", "rundiff", "compare", "--good", *good, "--bad", bad, "--process", "app.exe"]
@@ -228,6 +257,31 @@ def test_reader_that_stops_early(good: list[str], bad: str) -> None:
         process.stdout.close()
         assert process.stderr.read() == b""
     assert process.returncode == 1
+
+
+@pytest.mark.parametrize(
+    ("variable", "is_terminal", "has_colours"),
+    [("", True, True), ("", False, False), ("NO_COLOR", True, False), ("TERM", True, False)],
+)
+def test_colours_and_short_lines_are_for_terminals(
+    good: list[str], bad: str, variable: str, is_terminal: bool, has_colours: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a file every path is complete."""
+
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return is_terminal
+
+    monkeypatch.setenv("COLUMNS", "65")
+    for name in ("NO_COLOR", "TERM"):
+        monkeypatch.delenv(name, raising=False)
+    if variable:
+        monkeypatch.setenv(variable, "dumb")
+    monkeypatch.setattr("rundiff.cli._enable_windows_colours", lambda: True)
+    monkeypatch.setattr("sys.stdout", screen := Terminal())
+    main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe"])
+    assert ("\x1b[" in screen.getvalue()) is has_colours
+    assert (f"{SETTINGS}  SUCCESS -> ACCESS DENIED" in screen.getvalue()) is not is_terminal
 
 
 def test_redacted_report(good: list[str], bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -261,14 +315,17 @@ def test_equal_folder_names_are_told_apart_as_well(tmp_path: Path, capsys: pytes
     assert "\n+++ bad/1/log.pml  PID " in text
 
 
-@pytest.mark.parametrize(
-    "arguments", [[], ["compare"], ["compare", "--good", "a", "--bad", "b"], ["compare", "--top", "0"]]
-)
-def test_wrong_usage(arguments: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("lacks", ["", "--good", "--bad", "--process"])
+def test_wrong_usage(lacks: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYTHON_COLORS", "0")  # Python 3.14 colours the usage when FORCE_COLOR is set
+    options = {"--good": "a.pml", "--bad": "b.pml", "--process": "app.exe"}
+    given = [part for option, value in options.items() if option != lacks for part in (option, value)]
     with pytest.raises(SystemExit) as stop:
-        main(arguments)
+        main(["compare", *given] if lacks else [])
     assert stop.value.code == 2
-    assert "usage: rundiff" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "usage: rundiff" in error
+    assert f"the following arguments are required: {lacks or 'command'}\n" in error
 
 
 @pytest.mark.parametrize("number", ["0", "-1", "1.5", "all"])

@@ -233,10 +233,11 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
         return PROCESS, 4, struct.pack("<IQQ", 0, 1, 1), b""
     if op == "Process Profiling":
         return PROFILING, 1, struct.pack("<4Q", 1, 1, 1, 1), b""
-    if op.startswith("TCP "):
-        number = {"Send": 2, "Receive": 3, "Connect": 5, "Disconnect": 6, "Reconnect": 7}[op.removeprefix("TCP ")]
+    if op.startswith(("TCP ", "UDP ")):
+        protocol, _, action = op.partition(" ")
+        number = {"Send": 2, "Receive": 3, "Connect": 5, "Disconnect": 6, "Reconnect": 7}[action]
         ends = [end.rsplit(":", 1) for end in path.split(" -> ")]
-        flags = 0b100 | sum(1 << side for side, (ip, _) in enumerate(ends) if "." in ip)
+        flags = 0b100 * (protocol == "TCP") | sum(1 << side for side, (ip, _) in enumerate(ends) if "." in ip)
         body = struct.pack("<H2xI", flags, detail.get("Length", 0)) + b"".join(_ip(ip) for ip, _ in ends)
         body += struct.pack("<HH", *(int(port) for _, port in ends))
         more = [text for name, value in detail.items() if name != "Length" for text in (name, value)]

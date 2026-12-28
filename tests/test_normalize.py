@@ -50,7 +50,11 @@ def test_names_of_the_environment(text: str, expected: str) -> None:
     [
         ("{0D2E1F11-1111-2222-3333-444455556666}", "{<guid>}"),
         ("app-20261210.log", "app-<date>.log"),
-        ("app_2026-12-10_143015.log", "app_<date>.log"),
+        ("app_2026-12-10_143015.log", "app_<date>_<n>.log"),
+        ("app-20261210-5120.log", "app-<date>-<n>.log"),
+        ("app-20261210143015.log", "app-<date>.log"),
+        ("app-20261210T1430.log", "app-<date>.log"),
+        ("2026-12-10 14:30:15", "<date>"),
         ("acm1F3A.tmp", "<tmp>.tmp"),
         ("~DF0123456789ABCDEF.TMP", "<tmp>.tmp"),
         ("cache-deadbeef01", "cache-<id>"),
@@ -92,11 +96,12 @@ def test_literal_stays_when_every_good_run_has_it() -> None:
         ("2-key-1a2b3c4", "2-key-<id>"),
         ("2-key-facade", None),
         ("job--812.log", "job-<n>.log"),
+        ("<guid>-812", "<guid>-<n>"),
         ("other", None),
     ],
 )
 def test_form_that_a_number_is_an_example_of(text: str, expected: str | None) -> None:
-    assert NumberedForms(["job-<n>.log", "2-key-<id>", "other"]).find(text) == expected
+    assert NumberedForms(["job-<n>.log", "2-key-<id>", "<guid>-<n>", "other"]).find(text) == expected
 
 
 def test_temp_folder_from_the_environment_wins() -> None:

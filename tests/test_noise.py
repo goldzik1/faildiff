@@ -68,8 +68,10 @@ def test_random_name_that_looks_like_a_number(lab: Lab, names: tuple[str, ...]) 
         ("fa206ece", "1b7c9d0e", "8a3e5f71", "c221893"),
         ("1371x607", "1091x1244", "1228x1124", "380x264"),
         ("1638,847", "1302,720", "1304,639", "612,1037"),
+        ("9dac758d-21715", "1b7c9d0e-4711", "8a3e5f71-30202", "aa3dbe87-192"),
+        ("20261226-5120", "20261226-7344", "20261227-21716", "20261228-1432"),
     ],
-    ids=["shorter", "small", "longer", "negative", "hex", "size", "position"],
+    ids=["shorter", "small", "longer", "negative", "hex", "size", "position", "two parts", "date and process ID"],
 )
 def test_number_with_another_count_of_digits(lab: Lab, numbers: tuple[str, ...]) -> None:
     """Process IDs, counters and times since the start of Windows are other numbers in every run."""

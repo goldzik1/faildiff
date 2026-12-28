@@ -1,0 +1,99 @@
+<#
+.SYNOPSIS
+    Record all runs of the validation in Windows Sandbox. This computer stays as it is.
+
+.DESCRIPTION
+    Windows Sandbox starts a fresh Windows in a window and forgets everything when it ends, also the driver
+    of Process Monitor. This script builds the test program if necessary, runs run.ps1 in the sandbox and
+    keeps the logs. It needs no administrator rights. The sandbox has no network and can only read this
+    repository and the folder of Process Monitor.
+
+    Windows 11 Pro, Enterprise and Education have the sandbox. It has to be switched on once:
+    https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/
+
+.PARAMETER Procmon
+    The folder with the unpacked Process Monitor, or one of the two programs in it.
+
+.PARAMETER Logs
+    A new folder for the recordings. The default is logs in the folder of this script.
+
+.EXAMPLE
+    .\validation\sandbox.ps1 -Procmon C:\Tools\ProcessMonitor
+#>
+[CmdletBinding(DefaultParameterSetName = 'Here')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'Here')] [string] $Procmon,
+    [Parameter(ParameterSetName = 'Here')] [string] $Logs,
+    [Parameter(Mandatory, ParameterSetName = 'InTheSandbox', DontShow)] [string] $Tool
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$MinutesToWait = 30
+
+function Invoke-InTheSandbox {
+    $null = Start-Transcript C:\logs\transcript.txt
+    try {
+        # Everything runs from normal folders, because a shared one is not like the disk of a computer.
+        $null = New-Item -ItemType Directory C:\faildiff\scripts, C:\faildiff\validation
+        Copy-Item C:\repository\scripts\record.ps1 C:\faildiff\scripts
+        Copy-Item C:\repository\validation\run.ps1, C:\repository\validation\program C:\faildiff\validation -Recurse
+        Copy-Item C:\procmon C:\faildiff\procmon -Recurse
+        & C:\faildiff\validation\run.ps1 -Procmon (Join-Path C:\faildiff\procmon $Tool) -Logs C:\faildiff\logs -Verbose
+        $result = 'finished'
+    } catch {
+        $result = "failed: $_"
+    }
+    if (Test-Path C:\faildiff\logs) { Copy-Item C:\faildiff\logs\* C:\logs -Recurse }
+    $null = Stop-Transcript
+    Set-Content C:\logs\result.txt $result
+    Stop-Computer -Force
+}
+
+function New-Share([string] $Folder, [string] $Name, [bool] $ReadOnly) {
+    $path = [Security.SecurityElement]::Escape((Convert-Path -LiteralPath $Folder))
+    "<MappedFolder><HostFolder>$path</HostFolder><SandboxFolder>C:\$Name</SandboxFolder><ReadOnly>$ReadOnly</ReadOnly></MappedFolder>"
+}
+
+if ($Tool) {
+    Invoke-InTheSandbox
+    return
+}
+
+$sandbox = Join-Path $env:SystemRoot 'System32\WindowsSandbox.exe'
+if (-not (Test-Path $sandbox)) { throw 'Windows Sandbox is not switched on. The help of this script says more: Get-Help .\validation\sandbox.ps1' }
+if (-not $Logs) { $Logs = Join-Path $PSScriptRoot 'logs' }
+if (Test-Path $Logs) { throw "$Logs exists already. Rename or delete it first." }
+$package = Get-Item -LiteralPath $Procmon
+$name = '.'
+if (-not $package.PSIsContainer) { $name = $package.Name; $package = $package.Directory }
+if (-not (Test-Path (Join-Path $PSScriptRoot 'program\build\testapp.exe'))) { & (Join-Path $PSScriptRoot 'program\build.ps1') }
+$Logs = (New-Item -ItemType Directory $Logs).FullName
+
+$command = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\repository\validation\sandbox.ps1 -Tool `"$name`""
+$settings = @(
+    '<Configuration>'
+    '<VGpu>Disable</VGpu><Networking>Disable</Networking><AudioInput>Disable</AudioInput>'
+    '<ClipboardRedirection>Disable</ClipboardRedirection><MemoryInMB>4096</MemoryInMB>'
+    '<MappedFolders>'
+    New-Share (Split-Path $PSScriptRoot) 'repository' $true
+    New-Share $package.FullName 'procmon' $true
+    New-Share $Logs 'logs' $false
+    '</MappedFolders>'
+    "<LogonCommand><Command>$command</Command></LogonCommand>"
+    '</Configuration>'
+)
+$file = Join-Path $Logs 'validation.wsb'
+Set-Content -LiteralPath $file $settings -Encoding UTF8
+Start-Process $sandbox "`"$file`""
+'Recording in Windows Sandbox. Its window closes when everything is done.'
+
+$result = Join-Path $Logs 'result.txt'
+$deadline = (Get-Date).AddMinutes($MinutesToWait)
+while (-not (Test-Path $result)) {
+    if ((Get-Date) -gt $deadline) { throw "There is no result after $MinutesToWait minutes. Close the sandbox and look into $Logs\transcript.txt." }
+    Start-Sleep -Seconds 1
+}
+$text = Get-Content -Raw $result
+if ($text -notlike 'finished*') { throw "The recording $text See $Logs\transcript.txt for more." }
+"The logs are in $Logs. Now run: python validation\evaluate.py"

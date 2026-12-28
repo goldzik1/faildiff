@@ -1,0 +1,20 @@
+# The known cause of each failure, as Process Monitor should show it in the bad run. It was written down before
+# the first recording. "path" is the end of the path.
+
+[registry]
+process = "testapp.exe"
+operations = ["RegQueryValue"]
+path = '\Software\FaildiffTestApp\Report\RowFormat'
+result = "NAME NOT FOUND"
+
+[config]
+process = "testapp.exe"
+operations = ["CreateFile"]
+path = '\FaildiffTestApp\settings.ini'
+result = "ACCESS DENIED"
+
+[dll]
+process = "testapp.exe"
+operations = ["CreateFile", "QueryOpen"] # it depends on the version of Windows
+path = '\program\build\testcodec.dll'
+result = "NAME NOT FOUND"

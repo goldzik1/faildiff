@@ -3,6 +3,7 @@
 *.PML
 *.csv
 *.CSV
+/validation/logs/
 # Synthetic test data is the only exception.
 !tests/data/synthetic/*.pml
 !tests/data/synthetic/*.csv
@@ -23,4 +24,5 @@ __pycache__/
 .ruff_cache/
 /build/
 /dist/
+/validation/program/build/
 *.egg-info/

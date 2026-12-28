@@ -74,8 +74,9 @@ a noise check follow.
 ## State of the project
 
 This is an early version. The engine runs and has tests, but only on synthetic logs. It has not yet
-been measured on real programs with known failures, so there are no success rates to quote here. If
-it points at the wrong place in your logs, please
+been measured on real programs with known failures, so there are no success rates to quote here. That
+comes next: [validation](validation/README.md) has a test program, scripts and criteria that are fixed
+in advance. If faildiff points at the wrong place in your logs, please
 [open an issue](https://github.com/goldzik1/faildiff/issues) and describe what it should have found. An
 HTML report is planned.
 
@@ -90,7 +91,8 @@ pipx install .
 faildiff compare --good tests/data/synthetic/good*.pml --bad tests/data/synthetic/bad1.pml --process app.exe
 ```
 
-faildiff is developed on Windows. Other systems are not tested.
+Process Monitor itself cannot open these synthetic logs, because they have only the parts that faildiff
+reads. faildiff is developed on Windows. Other systems are not tested.
 
 ## Record your own runs
 

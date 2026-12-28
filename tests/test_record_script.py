@@ -10,6 +10,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import pytest
 
@@ -21,12 +22,12 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Process Monitor
 
 ROOT = Path(__file__).parents[1]
 CATEGORIES = "process,file-system,registry,network"
+FOR_ANYBODY = ("#Requires -RunAsAdministrator\n", "")
 
 
-def without_waiting(script: Path, *changes: tuple[str, str]) -> str:
-    """The text of a script that needs no administrator rights here and has the given changes."""
+def changed(script: Path, *changes: tuple[str, str]) -> str:
     text = script.read_text("ascii")
-    for old, new in (("#Requires -RunAsAdministrator\n", ""), *changes):
+    for old, new in changes:
         assert text.count(old) == 1
         text = text.replace(old, new)
     return text
@@ -69,7 +70,7 @@ class Desk:
             ("$Settle = 2", "$Settle = 0"),
             ("Start-Sleep -Seconds 1", "Start-Sleep -Seconds 0"),
         )
-        self.script.write_text(without_waiting(ROOT / "scripts" / "record.ps1", *shorter), "ascii")
+        self.script.write_text(changed(ROOT / "scripts" / "record.ps1", FOR_ANYBODY, *shorter), "ascii")
 
     def record(self, *runs: Mapping[str, str | int | Sequence[str]]) -> list[Any]:
         """The result or the error message of each run, all of them in one PowerShell because its start is slow."""
@@ -223,7 +224,74 @@ def test_folder_of_process_monitor(desk: Desk) -> None:
 
 def test_help_of_the_scripts() -> None:
     """Get-Help misses it without an error when the lines above it are not right."""
-    done = powershell("(Get-Help (Convert-Path 'scripts\\record.ps1')).Synopsis", ROOT)
+    done = powershell(
+        "'scripts\\record.ps1', 'validation\\run.ps1', 'validation\\sandbox.ps1' | "
+        "ForEach-Object { (Get-Help (Convert-Path $_)).Synopsis }",
+        ROOT,
+    )
     assert done.stdout.splitlines() == [
         "Record one run of a program with Process Monitor and close the log properly.",
+        "Record all runs of the validation. It takes a few minutes.",
+        "Record all runs of the validation in Windows Sandbox. This computer stays as it is.",
     ]
+
+
+def test_recordings_of_the_validation(desk: Desk) -> None:
+    """The runs are in the right order, and in the end the surroundings are healthy and removed.
+
+    A recording that fails is repeated before the next one.
+    """
+    desk.cause_trouble(bad1={"session start": 1})
+    folder = desk.folder / "validation"
+    program = folder / "program"
+    (program / "build").mkdir(parents=True)
+    one_case = ("$cases = 'registry', 'config', 'dll'", "$cases = , 'registry'")
+    (folder / "run.ps1").write_text(changed(ROOT / "validation" / "run.ps1", FOR_ANYBODY, one_case), "ascii")
+    (program / "world.ps1").write_text(
+        f"param($Do)\nAdd-Content '{desk.calls}' \"world $Do\"\nSet-Content '{program}\\state' $Do\n", "ascii"
+    )
+    code = (
+        'class P { static int Main() { string s = "state"; if (!System.IO.File.Exists(s)) return 9;'
+        ' return System.IO.File.ReadAllText(s).StartsWith("break") ? 3 : 0; } }'
+    )
+    make = f"Add-Type -OutputType ConsoleApplication -OutputAssembly '{program}\\build\\testapp.exe' '{code}'"
+    run = f"powershell.exe -NoProfile -ExecutionPolicy Bypass -File '{folder}\\run.ps1' -Procmon '{desk.console}'"
+    done = powershell(f"{make}; {run}", desk.folder)
+    assert not done.stderr
+    steps = [line.partition(" --duration")[0] for line in desk.calls.read_text("utf-8").splitlines()]
+    start = f"session start --output {folder}\\logs\\registry\\"
+    assert [step.removeprefix(start) for step in steps if step.startswith(("world", start))] == [
+        "world create", "good1.pml", "good2.pml", "world break-registry", "bad1.pml", "bad1.pml", "world repair",
+        "good3.pml", "control.pml", "world remove",
+    ]  # fmt: skip
+    assert "registry bad1 is recorded once more" in " ".join(done.stdout.split())
+    assert len(list((folder / "logs" / "registry").glob("*.pml"))) == 5
+
+
+def test_sandbox_of_the_validation(desk: Desk) -> None:
+    """It has no network and can write to nothing but the new folder for the logs. Here it does not really start."""
+    folder = desk.folder / "validation"
+    (folder / "program" / "build").mkdir(parents=True)
+    (folder / "program" / "build" / "testapp.exe").touch()
+    logs = folder / "logs"
+    sandbox = desk.folder / "sandbox.cmd"
+    sandbox.write_text(f'@echo finished> "{logs}\\result.txt"\n', "ascii")
+    stand_in = ("Join-Path $env:SystemRoot 'System32\\WindowsSandbox.exe'", f"'{sandbox}'")
+    unseen = ("Start-Process $sandbox", "Start-Process -WindowStyle Hidden $sandbox")
+    (folder / "sandbox.ps1").write_text(changed(ROOT / "validation" / "sandbox.ps1", stand_in, unseen), "ascii")
+    done = powershell(f"& '{folder}\\sandbox.ps1' -Procmon '{desk.console}'", desk.folder)
+    assert not done.stderr
+    assert "Now run: python validation\\evaluate.py" in " ".join(done.stdout.split())
+    settings = ElementTree.parse(logs / "validation.wsb").getroot()
+    assert settings.findtext("Networking") == "Disable"
+    shares = [
+        [share.findtext(tag) for tag in ("SandboxFolder", "HostFolder", "ReadOnly")]
+        for share in settings.iter("MappedFolder")
+    ]
+    assert shares == [
+        [r"C:\repository", str(desk.folder), "True"],
+        [r"C:\procmon", str(desk.folder), "True"],
+        [r"C:\logs", str(logs), "False"],
+    ]
+    command = settings.findtext("LogonCommand/Command") or ""
+    assert command.endswith(r'-File C:\repository\validation\sandbox.ps1 -Tool "procmonc64.cmd"')

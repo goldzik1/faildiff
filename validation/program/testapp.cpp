@@ -267,7 +267,10 @@ std::string askHelper(const std::wstring& arguments) {
     answer.erase(answer.find_last_not_of("\r\n") + 1);
     DWORD exitCode = exitUnexpected;
     GetExitCodeProcess(process.get(), &exitCode);
-    if (exitCode != exitSuccess) throw Failure("the helper failed: " + answer, exitPacking);
+    // Ended from outside, a helper may leave exit code 0, but then there is no answer.
+    if (exitCode != exitSuccess || answer.empty()) {
+        throw Failure(std::format("the helper failed with exit code {}: {}", exitCode, answer), exitPacking);
+    }
     return answer;
 }
 

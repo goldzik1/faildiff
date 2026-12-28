@@ -20,7 +20,7 @@ $commands = @(
     "cl $options testapp.cpp /Febuild\testapp.exe /link advapi32.lib rpcrt4.lib"
 )
 
-Push-Location $PSScriptRoot
+Push-Location -LiteralPath $PSScriptRoot
 try {
     New-Item -ItemType Directory -Force 'build' | Out-Null
     # One command line for cmd.exe, so that the compiler's variables do not stay in this session.

@@ -58,6 +58,8 @@ def test_names_of_the_environment(text: str, expected: str) -> None:
         (r"\Device\HarddiskVolume3\x", r"\device\harddiskvolume<volume>\x"),
         ("pid-5120.log", "pid-<n>.log"),
         ("ticks-123456789", "ticks-<n>"),
+        ("balance -1234", "balance <n>"),
+        ("img-1920x1080.png", "img-1920x1080.png"),
         ("page-812", "page-812"),
         ("version 1.2.3", "version 1.2.3"),
         ("api-ms-win-core-file-l1-2-0.dll", "api-ms-win-core-file-l1-2-0.dll"),
@@ -87,6 +89,9 @@ def test_literal_stays_when_every_good_run_has_it() -> None:
         ("2-key-<n>", "2-key-<id>"),
         ("3-key-<n>", None),
         ("2-key-812", None),
+        ("2-key-1a2b3c4", "2-key-<id>"),
+        ("2-key-facade", None),
+        ("job--812.log", "job-<n>.log"),
         ("other", None),
     ],
 )

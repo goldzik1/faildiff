@@ -60,14 +60,22 @@ def test_random_name_that_looks_like_a_number(lab: Lab, names: tuple[str, ...]) 
 
 @pytest.mark.parametrize(
     "numbers",
-    [(12345678, 23456789, 34567891, 9876543), (1234, 2345, 3456, 812), (812, 1234, 2345, 34567891)],
-    ids=["shorter", "small", "longer"],
+    [
+        ("12345678", "23456789", "34567891", "9876543"),
+        ("1234", "2345", "3456", "812"),
+        ("812", "1234", "2345", "34567891"),
+        ("309714052", "1200450777", "5551212", "-1769276481"),
+        ("fa206ece", "1b7c9d0e", "8a3e5f71", "c221893"),
+        ("1371x607", "1091x1244", "1228x1124", "380x264"),
+        ("1638,847", "1302,720", "1304,639", "612,1037"),
+    ],
+    ids=["shorter", "small", "longer", "negative", "hex", "size", "position"],
 )
-def test_number_with_another_count_of_digits(lab: Lab, numbers: tuple[int, ...]) -> None:
+def test_number_with_another_count_of_digits(lab: Lab, numbers: tuple[str, ...]) -> None:
     """Process IDs, counters and times since the start of Windows are other numbers in every run."""
 
-    def app(log: Capture, *, number: int) -> None:
-        counter = ("RegQueryValue", r"HKCU\Software\Acme\Counter", {"Type": "REG_DWORD", "Data": number})
+    def app(log: Capture, *, number: str) -> None:
+        counter = ("RegQueryValue", r"HKCU\Software\Acme\Counter", {"Type": "REG_SZ", "Data": number})
         script(*BEFORE, ("CreateFile", rf"C:\Acme\job-{number}.lock"), counter)(log)
         helper = log.start(r"C:\Acme\helper.exe", f"--port {number}", by=log.programs[0])
         helper.main.do("ReadFile", r"C:\Acme\helper.ini")

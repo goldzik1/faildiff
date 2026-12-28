@@ -18,7 +18,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
-from .normalize import NumberedForms
+from .normalize import NumberedForms, with_examples
 
 _SEPARATORS = re.compile(r"([^0-9a-z<>]+)")
 # Path.GetRandomFileName of .NET. The extension is random too, so one that means something is no example.
@@ -28,7 +28,7 @@ _RANDOM_8_3 = re.compile(
     r"[a-z0-5]{3}"
 )
 _PYTHON = re.compile(r"tmp[a-z0-9_]{8}(?P<suffix>(?:[^a-z0-9_].*)?)")  # tempfile, "_" is not a separator here
-_WILDCARD = re.compile(r"[*?]")
+_WILDCARD = re.compile(r"[*?]|<n>|<id>")
 _NUMBER = "<n>"  # normalize.py writes this for four or more digits that stand alone
 _MAX_DEPTH = 48
 _CERTAIN = 12  # with fewer sample characters, hex digits can look like a decimal number by accident
@@ -201,7 +201,7 @@ def _pattern(key: Sequence[str | None], runs: list[dict[str, list[str]]], *, is_
         text += f"{prefix}*"
         expression += re.escape(prefix) + wild
         fixed += len(prefix)
-    return NamePattern(text, re.compile(expression), fixed)
+    return NamePattern(text, re.compile(with_examples(expression)), fixed)
 
 
 def _split_prefix(samples: list[str]) -> tuple[str, list[str]]:

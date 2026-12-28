@@ -42,14 +42,18 @@ _TOKENS = re.compile(
   | (?P<date>(?<![0-9])(?:19|20)[0-9]{2}(?P<sep>[-_.]?)(?:0[1-9]|1[0-2])(?P=sep)(?:0[1-9]|[12][0-9]|3[01])
         (?:[-_ t.]?[0-2][0-9][-_.:]?[0-5][0-9](?:[-_.:]?[0-5][0-9])?)?(?![0-9]))
   | (?P<tmp>(?<![^\\])(?:~df|[a-z]{1,3})(?=[0-9a-f]*[0-9])[0-9a-f]{1,16}(?=\.tmp(?![^\\])))
-  | (?P<hex>0x[0-9a-f]+(?![0-9a-z]))
-  | (?P<n>(?<![0-9a-z])[0-9]{4,}(?![0-9a-z]))
+  | (?P<hex>(?<![0-9a-z])0x[0-9a-f]+(?![0-9a-z]))
+  | (?P<n>(?<![0-9a-z])-?[0-9]{4,}(?![0-9a-z]))
   | (?P<id>(?<![0-9a-z])(?=[a-f]*[0-9])[0-9a-f]{8,}(?![0-9a-z]))
   | (?P<volume>(?<=\\harddiskvolume)[0-9]+)
     """,
     re.VERBOSE,
 )
-_NUMBERS = re.compile(r"(<n>|<id>|(?<![0-9a-z])[0-9]+(?![0-9a-z]))")
+_NUMBERS = re.compile(r"(<n>|<id>|(?<![0-9a-z])(?:-?[0-9]+|(?=[a-f]*[0-9])[0-9a-f]{4,7})(?![0-9a-z]))")
+_EXAMPLES = {
+    "<n>": re.compile("<n>|-?0*[1-9][0-9]*"),
+    "<id>": re.compile("<id>|<n>|[0-9a-f]{4,7}"),  # by accident it has no letter, or zeros at the start are left out
+}
 _ACCOUNT_SID = re.compile(r"s-1-(?:5-21|5-5|12-1)(?:-[0-9]+)+")
 _FIRST_USER_RID = 1000  # smaller numbers are built-in accounts and groups with a fixed meaning
 _CONTROL_SET = re.compile(r"^(hklm\\system\\)controlset\d{3}(?=\\|$)")
@@ -98,7 +102,7 @@ class NumberedForms:
     """Finds the form that a name or value is one more example of: `job-<n>` for `job-812`.
 
     `<n>` in a form says that the good runs have ever other numbers there. Then the count of digits
-    means nothing. Only 0 is left out, because it often says that there is nothing.
+    means nothing. Only 0 is no example, because it often says that there is nothing.
     """
 
     def __init__(self, forms: Iterable[str]):
@@ -106,7 +110,7 @@ class NumberedForms:
         self._varying: dict[Texts, list[Texts]] = {}  # text around the numbers -> marks, "" for one that stays
         for form in sorted(self._forms):
             parts = _NUMBERS.split(form)
-            marks = tuple(number if number in ("<n>", "<id>") else "" for number in parts[1::2])
+            marks = tuple(number if number in _EXAMPLES else "" for number in parts[1::2])
             known = self._varying.setdefault(tuple(parts[::2]), [])
             if marks not in known:
                 known.append(marks)
@@ -117,7 +121,7 @@ class NumberedForms:
     def find(self, text: str) -> str | None:
         parts = _NUMBERS.split(text)
         for marks in self._varying.get(tuple(parts[::2]), ()):
-            if all(map(_is_example, parts[1::2], marks)):
+            if all(not mark or _EXAMPLES[mark].fullmatch(number) for number, mark in zip(parts[1::2], marks)):
                 general = list(parts)
                 general[1::2] = [mark or number for number, mark in zip(parts[1::2], marks)]
                 if (form := "".join(general)) in self._forms:
@@ -125,11 +129,11 @@ class NumberedForms:
         return None
 
 
-def _is_example(number: str, mark: str) -> bool:
-    if mark == "<n>" and number.isdigit():
-        return number.strip("0") != ""
-    # A hex string can have no letter by accident.
-    return not mark or number == mark or (mark == "<id>" and number == "<n>")
+def with_examples(expression: str) -> str:
+    """A regular expression for a form with `<n>` or `<id>`, changed to fit the examples as well."""
+    for mark, examples in _EXAMPLES.items():
+        expression = expression.replace(mark, f"(?:{examples.pattern})")
+    return expression
 
 
 def in_known_form(values: AbstractSet[str], known: AbstractSet[str]) -> set[str]:

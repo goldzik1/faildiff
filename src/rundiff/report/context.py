@@ -6,6 +6,7 @@ from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
 from heapq import merge
+from itertools import islice
 
 from ..align import align
 from ..compare import Analysis
@@ -14,6 +15,7 @@ from ..views import View
 
 _WINDOW = 200  # steps in which the place is looked for where both runs go on alike
 _SEARCH_LIMIT = 5000
+_RECENT = 5
 _CLOSING = frozenset({"RegCloseKey", "CloseFile"})  # they only repeat an earlier path
 
 
@@ -34,6 +36,7 @@ class _Place:
     events: Sequence[int]
     index: int
     skip: int
+    in_thread: bool  # False when these are the events of the whole process
 
 
 class Surroundings:
@@ -112,7 +115,7 @@ class Surroundings:
 
 
 class _Stream:
-    """Events of one run as seen from one event: its thread, or its process when there are no TIDs."""
+    """Events of one run as seen from one event: its thread, or its process when it has no TID."""
 
     def __init__(self, analysis: Analysis, view: View):
         self.view = view
@@ -126,13 +129,21 @@ class _Stream:
     def event(self, position: int | None) -> Event | None:
         return None if position is None else self.run.events[position]
 
-    def place(self, position: int) -> _Place:
-        events: Sequence[int] = ()
-        if self.sequences:
+    def place(self, position: int, *, in_thread: bool = True) -> _Place:
+        if self.sequences and in_thread:
             thread = self.view.prepared.threads[self.view.prepared.thread_of[position]]
-            events = thread.events if thread.tid else ()  # network events have no thread
-        events = events or self._siblings(self.run.events[position].process)
-        return _Place(events, bisect_left(events, position), 1)
+            if thread.tid:  # network events have none
+                return _Place(thread.events, bisect_left(thread.events, position), 1, in_thread=True)
+        events = self._siblings(self.run.events[position].process)
+        return _Place(events, bisect_left(events, position), 1, in_thread=False)
+
+    def same_request(self, position: int, other: View) -> int | None:
+        """The same step of another run, found without the help of threads."""
+        key = self.view.key_at(position)
+        mine, theirs = self.view.facts[key], other.facts.get(key)
+        if not theirs:
+            return None
+        return mine.spot.twin_of(position, theirs.spot) if mine.spot and theirs.spot else theirs.first
 
     def before(self, place: _Place | None, size: int) -> list[int]:
         """The nearest one comes first, here as well."""
@@ -166,19 +177,22 @@ class _Stream:
 
 
 def _counterpart(known: _Stream, place: _Place, other: _Stream) -> _Place | None:
-    """Where the other run was when this event happened: just after the last step they share."""
-    earlier = place.events[max(0, place.index - _SEARCH_LIMIT) : place.index]
+    """Where the other run was when this event happened: just after the last step they share.
+
+    Threads do not keep their order. So in a whole process several steps have to be over.
+    """
+    earlier = reversed(place.events[max(0, place.index - _SEARCH_LIMIT) : place.index])
     if known.sequences:
         track = known.sequences.bad[0]
         matched = track.twin if known.is_reference else track.twin_back
-        partner = next((matched[event] for event in reversed(earlier) if event in matched), None)
+        partners = (matched.get(event) for event in earlier)
     else:
-        keys = (known.view.key_at(event) for event in reversed(earlier))
-        partner = next((other.view.facts[key].first for key in keys if key in other.view.facts), None)
-    if partner is None:
+        partners = (known.same_request(event, other.view) for event in earlier)
+    recent = islice((event for event in partners if event is not None), 1 if place.in_thread else _RECENT)
+    if (last := max(recent, default=None)) is None:
         return None
-    found = other.place(partner)
-    return _Place(found.events, found.index + 1, 0)
+    found = other.place(last, in_thread=place.in_thread)
+    return _Place(found.events, found.index + 1, 0, found.in_thread)
 
 
 def _line(mark: str, good: Event | None, bad: Event | None) -> Line:

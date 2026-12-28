@@ -160,8 +160,8 @@ every difference gives 1, because there is nothing to rate it by.
 - When good and bad runs come from different computers, accounts or builds, everything that depends on
   these differs too, and no number of good runs can filter it. rundiff lists such conditions and trusts
   early differences less, but it cannot tell them from the one you are looking for.
-- A name that has only another number, date or GUID in the bad run, such as another port or version
-  folder, counts as the same place. It is listed as a condition and not ranked.
+- A file, folder or registry key whose name has only another number, date or GUID in the bad run, such
+  as another version folder, counts as the same place. It is listed as a condition and not ranked.
 - With fewer than three good runs nothing is rated. With only one, changed GUIDs, dates, hex strings
   and numbers with four or more digits are not seen at all.
 - Work that a service or a scheduled task does for the program is invisible without

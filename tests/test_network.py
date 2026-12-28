@@ -101,6 +101,26 @@ def test_other_server_is_not_another_name_for_the_same_one(lab: Lab, server: str
     }
 
 
+def test_other_port_is_what_the_bad_run_does_instead(lab: Lab) -> None:
+    """A connection has no thread. Its place in the other run is one among the steps of the whole process."""
+
+    def app(log: Capture, *, port: int = 8443) -> None:
+        process = log.start()
+        worker = process.thread()
+        with log.parallel():
+            for thread, name in ((process.main, "main"), (worker, "worker")):
+                for operation, path in reads(20, name):
+                    thread.do(operation, path)
+        process.main.do("TCP Connect", f"192.0.2.10:50123 -> 203.0.113.7:{port}")
+        for operation, path in reads(15, "after") if port == 8443 else ():
+            process.main.do(operation, path)
+        process.exit()
+
+    split = lab.compare(runs(app), play(app, 9, port=9090)).split
+    assert split and split.instead
+    assert (split.only_in_good.path[-5:], split.instead.path[-5:]) == (":8443", ":9090")
+
+
 def test_server_on_the_same_computer(lab: Lab) -> None:
     """It has the address of the program, whether Procmon found the name of the computer or not."""
 

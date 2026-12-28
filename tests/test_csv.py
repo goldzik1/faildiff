@@ -67,6 +67,17 @@ def test_default_columns_are_enough(lab: Lab) -> None:
     assert lab.comparison and lab.comparison.analysis.sequences is None
 
 
+def test_what_the_bad_run_does_after_a_step_that_comes_twice(lab: Lab) -> None:
+    """Without threads the same step is the one with the same number. Good runs go on after the first one too."""
+    twice = ("RegOpenKey", r"HKCU\Software\Acme")
+    good = script(twice, *reads(8), twice, *reads(15, "after"))
+    bad = script(twice, *reads(8), twice, ("CreateFile", r"C:\Acme\error.log"))
+    logs = lab.save([*runs(good), play(bad, 9)], csv=True, without=["TID"])
+    split = lab.compare(logs[:3], logs[3]).split
+    assert split and split.instead
+    assert split.instead.path == r"C:\Acme\error.log"
+
+
 @pytest.mark.parametrize("source", ["Process Create", "Process Start", "Parent PID"])
 def test_children_are_found_by_any_trace_of_their_parent(lab: Lab, source: str) -> None:
     """Its request to start them, their own first event, or the column. A filter can hide the first two."""

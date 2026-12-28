@@ -122,10 +122,10 @@ def reasons_of(analysis: Analysis, entry: Entry) -> list[str]:
     )
     found = [(score.difference, kind)]
     lost, total, gained = analysis.timeline.aftermath(lead)
-    after = f"{lost} of {total} later operations of the good runs never happen"
+    after = [f"{lost} of {total} later operations of the good runs never {_verb('happen', lost)}"] if lost else []
     if gained:
-        after += f", {gained} new ones do"
-    found.append((score.divergence, f"the runs diverge from here on: {after}"))
+        after.append(f"{counted(gained, 'new one' if lost else 'new operation')} {_verb('happen', gained)}")
+    found.append((score.divergence, f"the runs diverge from here on: {' and '.join(after)}"))
     found.append((score.agreement, "both comparisons agree, sets and thread order"))
     is_request = score.origin == OWN_REQUEST
     origin = "the program's own code asked for it" if is_request else "reached from the program's own code"
@@ -135,6 +135,10 @@ def reasons_of(analysis: Analysis, entry: Entry) -> list[str]:
     unrest = "good runs differ from each other in the same way" if is_habit else "names here vary between good runs"
     found.append((score.unrest, unrest))
     return [f"{points:+}  {text}" for points, text in found if points]
+
+
+def _verb(verb: str, count: int) -> str:
+    return f"{verb}s" if count == 1 else verb
 
 
 def _file_name(path: str) -> str:

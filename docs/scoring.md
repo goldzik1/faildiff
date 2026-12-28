@@ -140,10 +140,11 @@ current directory, environment variables, date and the builds of the loaded DLLs
 learned about these from good runs that share them, so they are named and not ranked. Two more things
 belong to this list:
 
-- **Names of the same form.** A name can be the same in all good runs and have another number, date,
-  GUID or hex string in the bad run: port 8443 and port 9443, `report-2024.xlsx` and
+- **Names of the same form.** The name of a file, folder or registry key can be the same in all good
+  runs and have another number, date, GUID or hex string in the bad run: `report-2024.xlsx` and
   `report-2025.xlsx`, or the folders `1.2.0` and `1.3.0` with much the same content. If there is
-  exactly one such pair in a folder, both names count as the same place.
+  exactly one such pair in a folder, both names count as the same place. Servers are not paired in this
+  way: another address or port is a difference.
 - **Files changed before the bad run.** The size of a file can stay the same when somebody edits it.
   If it had one time of last change in all good runs and has another in the bad run, it is listed.
   This needs two good runs, and the same computer, account and build in all runs.

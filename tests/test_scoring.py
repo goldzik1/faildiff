@@ -35,7 +35,21 @@ def test_new_work_counts_like_lost_work(lab: Lab) -> None:
     bad = script(*BEFORE, ("CreateFile", FILE, "ACCESS DENIED"), *REPAIR, *AFTER)
     report = lab.compare(runs(good), play(bad, 9))
     assert points(report, FILE, "divergence") == 15
-    assert any("15 new ones" in reason for reason in report.items[0].reasons)
+
+
+@pytest.mark.parametrize(
+    ("lost", "new", "text"),
+    [
+        (0, 2, "2 new operations happen"),
+        (1, 0, "1 of 12 later operations of the good runs never happens"),
+        (3, 1, "3 of 14 later operations of the good runs never happen and 1 new one happens"),
+    ],
+)
+def test_reason_says_what_follows(lab: Lab, lost: int, new: int, text: str) -> None:
+    good = script(*BEFORE, ("CreateFile", FILE), *reads(lost), *AFTER)
+    bad = script(*BEFORE, ("CreateFile", FILE, "ACCESS DENIED"), *REPAIR[:new], *AFTER)
+    reasons = lab.compare(runs(good), play(bad, 9)).items[0].reasons
+    assert [reason.partition(": ")[2] for reason in reasons if "diverge from here on" in reason] == [text]
 
 
 def test_one_thread_that_stops_is_enough(lab: Lab) -> None:

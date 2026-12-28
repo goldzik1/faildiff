@@ -46,6 +46,7 @@ addopts = "-q --strict-markers"
 strict = true
 files = ["src", "tests", "validation"]
 mypy_path = ["src", "tests", "validation"]
+exclude = ["/build/"]
 
 [[tool.mypy.overrides]]
 module = "procmon_parser.*"

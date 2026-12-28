@@ -34,6 +34,7 @@ def changed(script: Path, *changes: tuple[str, str]) -> str:
 
 
 def powershell(command: str, folder: Path) -> subprocess.CompletedProcess[str]:
+    command = f"Set-Location -LiteralPath '{folder}'; {command}"  # it does not start in a folder with brackets
     return subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
         stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120,
@@ -77,7 +78,7 @@ class Desk:
         given = self.folder / "runs.json"
         given.write_text(json.dumps([{"Procmon": str(self.console), **run} for run in runs]), "utf-8")
         command = (
-            f"$results = foreach ($run in (Get-Content -Raw '{given}' | ConvertFrom-Json)) {{ "
+            f"$results = foreach ($run in (Get-Content -Raw -LiteralPath '{given}' | ConvertFrom-Json)) {{ "
             "$options = @{}; $run.PSObject.Properties | ForEach-Object { $options[$_.Name] = $_.Value }; "
             f"try {{ & '{self.script}' @options }} catch {{ \"$_\" }} }}; ConvertTo-Json @($results) -Compress"
         )
@@ -106,7 +107,7 @@ class Desk:
 
 @pytest.fixture
 def desk(tmp_path: Path) -> Desk:
-    folder = tmp_path / "my logs"  # the blank is there on purpose
+    folder = tmp_path / "my logs [1]"  # the blank and the brackets are there on purpose
     folder.mkdir()
     return Desk(folder)
 
@@ -236,6 +237,14 @@ def test_help_of_the_scripts() -> None:
     ]
 
 
+def build_programs(folder: Path) -> None:
+    """The scripts build what is missing, but these files are enough for them."""
+    for path in "program/build/testapp.exe", "apps/build/git/cmd/git.exe":
+        file = folder / path
+        file.parent.mkdir(parents=True)
+        file.touch()
+
+
 def test_recordings_of_the_validation(desk: Desk) -> None:
     """The runs are in the right order, and in the end the surroundings are healthy and removed.
 
@@ -244,17 +253,23 @@ def test_recordings_of_the_validation(desk: Desk) -> None:
     desk.cause_trouble(bad1={"session start": 1})
     folder = desk.folder / "validation"
     program = folder / "program"
-    (program / "build").mkdir(parents=True)
-    one_case = ("$cases = 'registry', 'config', 'dll'", "$cases = , 'registry'")
-    (folder / "run.ps1").write_text(changed(ROOT / "validation" / "run.ps1", FOR_ANYBODY, one_case), "ascii")
+    build_programs(folder)
+    others = "    config = $testapp\n    dll = $testapp\n    python = $python\n    git = $git\n"
+    (folder / "run.ps1").write_text(changed(ROOT / "validation" / "run.ps1", FOR_ANYBODY, (others, "")), "ascii")
     (program / "world.ps1").write_text(
-        f"param($Do)\nAdd-Content '{desk.calls}' \"world $Do\"\nSet-Content '{program}\\state' $Do\n", "ascii"
+        f"param($Do)\nAdd-Content -LiteralPath '{desk.calls}' \"world $Do\"\n"
+        f"Set-Content -LiteralPath '{program}\\state' $Do\n",
+        "ascii",
     )
     code = (
         'class P { static int Main() { string s = "state"; if (!System.IO.File.Exists(s)) return 9;'
         ' return System.IO.File.ReadAllText(s).StartsWith("break") ? 3 : 0; } }'
     )
-    make = f"Add-Type -OutputType ConsoleApplication -OutputAssembly '{program}\\build\\testapp.exe' '{code}'"
+    compiled = desk.folder.parent / "testapp.exe"  # Add-Type cannot write to a folder with brackets
+    make = (
+        f"Add-Type -OutputType ConsoleApplication -OutputAssembly '{compiled}' '{code}'; "
+        f"Move-Item -Force '{compiled}' '{program}\\build\\testapp.exe'"
+    )
     run = f"powershell.exe -NoProfile -ExecutionPolicy Bypass -File '{folder}\\run.ps1' -Procmon '{desk.console}'"
     done = powershell(f"{make}; {run}", desk.folder)
     assert not done.stderr
@@ -271,14 +286,14 @@ def test_recordings_of_the_validation(desk: Desk) -> None:
 def test_sandbox_of_the_validation(desk: Desk) -> None:
     """It has no network and can write to nothing but the new folder for the logs. Here it does not really start."""
     folder = desk.folder / "validation"
-    (folder / "program" / "build").mkdir(parents=True)
-    (folder / "program" / "build" / "testapp.exe").touch()
+    build_programs(folder)
     logs = folder / "logs"
     sandbox = desk.folder / "sandbox.cmd"
     sandbox.write_text(f'@echo finished> "{logs}\\result.txt"\n', "ascii")
     stand_in = ("Join-Path $env:SystemRoot 'System32\\WindowsSandbox.exe'", f"'{sandbox}'")
-    unseen = ("Start-Process $sandbox", "Start-Process -WindowStyle Hidden $sandbox")
-    (folder / "sandbox.ps1").write_text(changed(ROOT / "validation" / "sandbox.ps1", stand_in, unseen), "ascii")
+    without_window = ('$null = [Diagnostics.Process]::Start($sandbox, "`"$file`"")', "& $sandbox $file")
+    script = changed(ROOT / "validation" / "sandbox.ps1", stand_in, without_window)
+    (folder / "sandbox.ps1").write_text(script, "ascii")
     done = powershell(f"& '{folder}\\sandbox.ps1' -Procmon '{desk.console}'", desk.folder)
     assert not done.stderr
     assert "Now run: python validation\\evaluate.py" in " ".join(done.stdout.split())

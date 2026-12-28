@@ -2,12 +2,13 @@
 
 The automated tests of faildiff use invented logs. They show that the code does what the documentation
 says, not that the method works. This folder has everything for the real question: does faildiff find
-a known cause in logs that Process Monitor has recorded? You can repeat it on your own computer.
+a known cause in logs that Process Monitor has recorded? It asks that for five failures, three of a test
+program and one each of Python and Git. You can repeat it on your own computer.
 
 ## Status
 
-**Nothing has been recorded yet, so there is no result.** This page, the test program and the expected
-causes in [cases.toml](cases.toml) were written first. The results will be added here, whatever they are.
+**Nothing has been recorded yet, so there is no result.** This page, all scripts and the expected causes
+in [cases.toml](cases.toml) were written first. The results will be added here, whatever they are.
 
 ## What is recorded
 
@@ -27,10 +28,16 @@ an optional value in the same registry key, a second settings file, tags for 45 
 program was written without a look at how faildiff rates differences, because a test that is made to fit
 proves nothing.
 
-For each case [run.ps1](run.ps1) records five runs in this order: good, good, bad, good, good. The last
-one is the control run. The command line is always the same, and the program does not know what is broken.
+Then there are two real programs. [apps/build.ps1](apps/build.ps1) copies the installed Python and Git,
+and only the copies get broken:
 
-The same is then done with one real application.
+| Case | What is broken | What Process Monitor should show in the bad run |
+| --- | --- | --- |
+| `python` | A DLL of OpenSSL is missing. `python -c "import ssl"` fails and does not say which one. | `CreateFile` or `QueryOpen` of `libcrypto-3*.dll` in the folder `DLLs` of Python with NAME NOT FOUND |
+| `git` | A Git that was killed has left its lock behind, so `git commit` fails. | `CreateFile` of `.git\index.lock` in the repository with NAME COLLISION |
+
+For each case [run.ps1](run.ps1) records five runs in this order: good, good, bad, good, good. The last
+one is the control run. All five have the same command line, and the program does not know what is broken.
 
 ## Criteria
 
@@ -51,8 +58,8 @@ recordings counts. It will not be recorded again because of what it shows.
 ## Repeat it
 
 You need Windows 11, [Process Monitor](https://learn.microsoft.com/sysinternals/downloads/procmon),
-Python with faildiff, and the C++ compiler of Visual Studio or of its free Build Tools. The scripts accept
-the licence of Process Monitor for you, so read it first.
+Python with faildiff, Git, and the C++ compiler of Visual Studio or of its free Build Tools. The scripts
+accept the licence of Process Monitor for you, so read it first.
 
 The runs are recorded in
 [Windows Sandbox](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/),
@@ -72,7 +79,8 @@ PowerShell window with administrator rights:
 .\validation\run.ps1 -Procmon C:\Tools\ProcessMonitor
 ```
 
-Then the logs in `validation\logs` contain names, paths and command lines of everything that was running
-on your computer. Git ignores them. Do not publish them. The test program is removed again, but Process
-Monitor leaves its driver in memory, and some games refuse to start until it is gone. *Restart* Windows
-for that: after shutting down, Fast Startup can bring the driver back.
+Close everything else that uses Python or Git first, because its events would count as well. Then the logs
+in `validation\logs` contain names, paths and command lines of everything that was running on your computer.
+Git ignores them. Do not publish them. What the programs need is removed again, but Process Monitor leaves
+its driver in memory, and some games refuse to start until it is gone. *Restart* Windows for that: after
+shutting down, Fast Startup can bring the driver back.

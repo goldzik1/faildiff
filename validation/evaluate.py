@@ -12,6 +12,7 @@ import tomllib
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from faildiff.compare import compare
@@ -33,7 +34,7 @@ class Case:
     name: str
     process: str
     operations: list[str]
-    path: str  # its end
+    path: str  # its end, "*" stands for anything
     result: str  # in the bad run
 
     def is_shown_by(self, item: Item) -> bool:
@@ -41,7 +42,7 @@ class Case:
         return (
             event is not None
             and event.operation in self.operations
-            and event.path.lower().endswith(self.path.lower())
+            and fnmatchcase(event.path.lower(), f"*{self.path.lower()}")
             and event.result == self.result
         )
 

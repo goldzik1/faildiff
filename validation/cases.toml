@@ -1,5 +1,5 @@
 # The known cause of each failure, as Process Monitor should show it in the bad run. It was written down before
-# the first recording. "path" is the end of the path.
+# the first recording. "path" is the end of the path, and "*" in it stands for anything.
 
 [registry]
 process = "testapp.exe"
@@ -18,3 +18,15 @@ process = "testapp.exe"
 operations = ["CreateFile", "QueryOpen"] # it depends on the version of Windows
 path = '\program\build\testcodec.dll'
 result = "NAME NOT FOUND"
+
+[python]
+process = "python.exe"
+operations = ["CreateFile", "QueryOpen"]
+path = '\python\DLLs\libcrypto-3*.dll' # libcrypto-3.dll or libcrypto-3-x64.dll, it depends on who has built Python
+result = "NAME NOT FOUND"
+
+[git]
+process = "git.exe"
+operations = ["CreateFile"]
+path = '\FaildiffTestRepository\.git\index.lock'
+result = "NAME COLLISION" # Git may only create this file when there is none

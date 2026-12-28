@@ -29,7 +29,7 @@ def record(folder: Path, *, failure: str = "registry", control: str = "", jobs: 
         play(acme, seed, label=f"{name}.pml", failure=state, jobs=jobs).save(target)
 
 
-def evaluate(folder: Path, path: str = LICENSE.partition("HKCU")[2]) -> int:
+def evaluate(folder: Path, path: str = r"\Software\A*\LicenseServer") -> int:
     cases = folder / "cases.toml"
     cases.write_text(CASE.format(path=path), "utf-8")
     return main([str(folder)], cases)
@@ -71,17 +71,19 @@ def test_criteria_are_the_ones_in_the_text() -> None:
     assert "at most a tenth of the lines that a diff" in text
 
 
-def test_expected_causes_fit_the_test_program() -> None:
+def test_expected_causes_fit_the_scripts() -> None:
     cases = read_cases(HERE / "cases.toml")
-    [recorded] = re.findall(r"^\$cases = (.+)$", (HERE / "run.ps1").read_text("ascii"), re.MULTILINE)
-    assert re.findall(r"'(\w+)'", recorded) == [case.name for case in cases]
-    program = (HERE / "program" / "testapp.cpp").read_text("ascii")
+    recorded = re.findall(r"^    (\w+) = \$(testapp|python|git)$", (HERE / "run.ps1").read_text("ascii"), re.MULTILINE)
+    assert [name for name, _ in recorded] == [case.name for case in cases]
+    scripts = {program: (HERE / "apps" / "world.ps1").read_text("ascii") for program in ("python", "git")}
+    scripts["testapp"] = (HERE / "program" / "testapp.cpp").read_text("ascii")
     rows = {
         line.split("`")[1]: line for line in (HERE / "README.md").read_text("utf-8").splitlines() if line[:3] == "| `"
     }
-    for case in cases:
+    for case, (_, program) in zip(cases, recorded, strict=True):
         name = case.path.rpartition("\\")[2]
-        assert f'L"{name}"' in program
+        assert case.process == f"{program}.exe"
+        assert re.search(rf"""["'\\]{re.escape(name)}["']""", scripts[program])
         assert name in rows[case.name]
         assert case.result in rows[case.name]
         assert all(f"`{operation}`" in rows[case.name] for operation in case.operations)

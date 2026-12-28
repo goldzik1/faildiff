@@ -5,9 +5,10 @@
     Record all runs of the validation. It takes a few minutes.
 
 .DESCRIPTION
-    Builds the test program if necessary, sets up what it needs, and then records for each of its three
-    failures: two good runs, a bad one and two more good ones. The last of them is the control run. In
-    the end only the logs and the test program are left. README.md in this folder explains the purpose.
+    Records for each case in cases.toml two good runs, a bad one and two more good ones. The last of them is
+    the control run. If necessary, it builds the test program and copies the installed Python and Git first,
+    so that it can break the copies. In the end only the logs and the three programs in the build folders
+    are left. README.md in this folder explains the purpose.
 
 .PARAMETER Procmon
     The folder with the unpacked Process Monitor, or one of the two programs in it.
@@ -28,26 +29,35 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$folder = Join-Path $PSScriptRoot 'program'
-$program = Join-Path $folder 'build\testapp.exe'
 $record = Join-Path $PSScriptRoot '..\scripts\record.ps1'
-$cases = 'registry', 'config', 'dll'
-if (-not $Logs) { $Logs = Join-Path $PSScriptRoot 'logs' } # as a default value it would be empty after powershell -File
+$program = Join-Path $PSScriptRoot 'program'
+$apps = Join-Path $PSScriptRoot 'apps'
 
-function Set-World([string] $State) {
-    & (Join-Path $folder 'world.ps1') -Do $State
+# Each of them runs in the folder with the script world.ps1 that prepares, breaks and repairs its surroundings.
+$testapp = @{ Program = "$program\build\testapp.exe"; Arguments = @(); WorkingDirectory = $program }
+$python = @{ Program = "$apps\build\python\python.exe"; Arguments = '-c', '"import ssl"'; WorkingDirectory = $apps }
+$git = @{
+    Program = "$apps\build\git\cmd\git.exe"
+    Arguments = '-C', "`"$env:LOCALAPPDATA\FaildiffTestRepository`"", 'commit', '--allow-empty', '-m', '"Nightly build"'
+    WorkingDirectory = $apps
+}
+$cases = [ordered]@{
+    registry = $testapp
+    config = $testapp
+    dll = $testapp
+    python = $python
+    git = $git
 }
 
-function Save-Run([string] $Case, [string] $Name) {
-    $log = Join-Path $Logs "$Case\$Name.pml"
-    $options = @{ Procmon = $Procmon; Log = $log; Program = $program; WorkingDirectory = $folder }
+function Save-Run([string] $Case, [string] $Name, [hashtable] $Command) {
+    $log = "$Logs\$Case\$Name.pml"
     try {
-        $run = & $record @options
+        $run = & $record -Procmon $Procmon -Log $log @Command
     } catch {
         # One hitch of Process Monitor should not cost all the other recordings.
         Write-Warning "$Case $Name is recorded once more: $_"
         Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
-        $run = & $record @options
+        $run = & $record -Procmon $Procmon -Log $log @Command
     }
     $run.Log = "$Case\$Name.pml"
     $run
@@ -56,23 +66,30 @@ function Save-Run([string] $Case, [string] $Name) {
     }
 }
 
-if (Test-Path $Logs) { throw "$Logs exists already. Rename or delete it first." }
-if (-not (Test-Path $program)) { & (Join-Path $folder 'build.ps1') }
-$null = $cases | ForEach-Object { New-Item -ItemType Directory (Join-Path $Logs $_) }
+if (-not $Logs) { $Logs = Join-Path $PSScriptRoot 'logs' } # as a default value it would be empty after powershell -File
+if (Test-Path -LiteralPath $Logs) { throw "$Logs exists already. Rename or delete it first." }
+$Procmon = Convert-Path -LiteralPath $Procmon
+if (-not (Test-Path -LiteralPath $testapp.Program)) { & "$program\build.ps1" }
+if (-not (Test-Path -LiteralPath $git.Program)) { & "$apps\build.ps1" }
+$Logs = (New-Item -ItemType Directory $Logs).FullName
 
-try {
-    Set-World create
-    # Windows examines a new program at its first start, and only then.
-    Start-Process $program -WorkingDirectory $folder -NoNewWindow -Wait
-    foreach ($case in $cases) {
-        Save-Run $case good1
-        Save-Run $case good2
-        Set-World "break-$case"
-        Save-Run $case bad1
-        Set-World repair
-        Save-Run $case good3
-        Save-Run $case control
+foreach ($case in $cases.Keys) {
+    $command = $cases[$case]
+    $null = New-Item -ItemType Directory "$Logs\$case"
+    Push-Location -LiteralPath $command.WorkingDirectory
+    try {
+        .\world.ps1 -Do create
+        # Windows examines a new program at its first start, and Python and Git create some files only then.
+        & $command.Program $command.Arguments | Out-Null
+        Save-Run $case good1 $command
+        Save-Run $case good2 $command
+        .\world.ps1 -Do "break-$case"
+        Save-Run $case bad1 $command
+        .\world.ps1 -Do repair
+        Save-Run $case good3 $command
+        Save-Run $case control $command
+    } finally {
+        try { .\world.ps1 -Do remove } catch { Write-Warning "Something of $case is left behind: $_" }
+        Pop-Location
     }
-} finally {
-    try { Set-World remove } catch { Write-Warning "The test program has left something behind: $_" }
 }

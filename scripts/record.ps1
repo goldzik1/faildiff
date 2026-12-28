@@ -125,8 +125,8 @@ function Invoke-Procmonc {
 }
 
 function Invoke-Procmon([string] $Option, [int] $Seconds) {
-    # Start-Process -Wait would wait for ever when it shows a message.
-    (Start-Process $tool '/AcceptEula', $Option -PassThru).WaitForExit($Seconds * 1000)
+    # It needs a limit, because it waits for ever when it shows a message.
+    [Diagnostics.Process]::Start($tool, "/AcceptEula $Option").WaitForExit($Seconds * 1000)
 }
 
 function Start-Recording([int] $Seconds) {
@@ -134,7 +134,8 @@ function Start-Recording([int] $Seconds) {
         $answer = Invoke-Procmonc session start --output $logPath --duration $Seconds --categories $Categories --accept-eula
         return (ConvertFrom-Json $answer).meta.session_id
     }
-    Start-Process $tool '/AcceptEula', '/Quiet', '/Minimized', '/BackingFile', "`"$logPath`""
+    # Start-Process would fail in a folder with brackets in its name.
+    $null = [Diagnostics.Process]::Start($tool, "/AcceptEula /Quiet /Minimized /BackingFile `"$logPath`"")
 }
 
 function Wait-ForRecording([string] $Session) {

@@ -87,7 +87,7 @@ class SetComparison:
         always, ever = self._noise.results(key)
         got = [set(facts.results) for facts in bad]
         if self._is_left_open(key, always, ever, got):
-            return self._changed(key, Weight.PENDING, bad, lost=always, gained={""})
+            return self._never_answered(key, bad, _completed(always))
         # Otherwise an empty result only means that the log ended first. It fits every other result.
         always, ever = _completed(always), _completed(ever)
         got = [_completed(results) or ever for results in got]
@@ -121,6 +121,19 @@ class SetComparison:
         if not self._noise.is_stable(key) or not any(map(outcome, always)) or not all("" in results for results in got):
             return False
         return "" not in ever or not any(map(_completed, got))
+
+    def _never_answered(self, key: Key, bad: list[Facts], answers: set[str]) -> Difference | None:
+        firsts = [_first(facts.results, answers) for facts in self._noise.facts(key)]
+        if self._stops_asking(key, bad, firsts):
+            return self._not_repeated(key, firsts, "Result", answers)
+        difference = self._changed(key, Weight.PENDING, bad, lost=answers, gained={""})
+        good_events, bad_events = self._lens.reference.run.events, self._lens.bad[0].run.events
+        for event in bad[0].spot.requests if bad[0].spot else ():  # good runs can have open requests too
+            twin = self._same_request(key, event, of_good=False)
+            if twin is not None and good_events[twin].result and not bad_events[event].result:
+                difference.good_event, difference.bad_event = twin, event
+                break
+        return difference
 
     def _changed(self, key: Key, weight: Weight, bad: list[Facts], *, lost: set[str], gained: set[str]) -> Difference:
         difference = self._difference(Kind.RESULT_CHANGED, weight, key)

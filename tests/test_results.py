@@ -194,6 +194,27 @@ def test_request_that_is_never_answered(lab: Lab) -> None:
     assert report.endings[-1].text.endswith(f"still waiting for CreateFile {pipe}")
 
 
+@pytest.mark.parametrize("csv", [False, True])
+def test_request_that_waits_in_good_runs_too(lab: Lab, csv: bool) -> None:
+    """Nothing answers the first request in any run. So only the second one can tell the runs apart."""
+    watch, inbox = "NotifyChangeDirectory", r"C:\Acme\inbox"
+    start = [*BEFORE, (watch, inbox, ""), *reads(5, "between")]
+    logs = [
+        *runs(script(*start, (watch, inbox), *AFTER)),
+        play(script(*start, (watch, inbox, ""), *AFTER), 8),
+        play(script(*start), 9),
+    ]
+    *good, waits, stops = lab.save(logs, csv=csv, without=["TID"] if csv else [])
+    main = lab.compare(good, waits).items[0]
+    assert main.summary == f"{watch} {inbox} never completes; good runs get SUCCESS."
+    assert main.good and main.bad
+    assert (main.good.result, main.bad.result) == ("SUCCESS", "")
+    assert main.good.row == main.bad.row
+    main = lab.compare(good, stops).items[0]
+    assert main.summary.startswith(f"{watch} {inbox} is not repeated in the bad run")
+    assert (main.kind, main.points["difference"]) == ("MISSING", 25)
+
+
 def test_open_request_that_a_good_run_does_not_even_make(lab: Lab) -> None:
     """Whether it happens at all is up to chance, so an answer that is missing says nothing."""
     assert compare(lab, "CreateFile", FILE, [[], ["SUCCESS"], ["SUCCESS"]], [""]).differences == 0

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from conftest import Lab
 from rundiff.report.content import Report
 from synth import Capture, play, reads, runs, script
 
 BIOS = r"HKLM\HARDWARE\Description\System\SystemBiosVersion"
 BLOB = r"HKCU\Software\Acme\Blob"
+SETTINGS = r"C:\Acme\settings.json"
 BEFORE, AFTER = reads(10, "before"), reads(30, "after")
 
 
@@ -79,6 +82,45 @@ def test_directory_listing_is_compared_by_names(lab: Lab) -> None:
     report = lab.compare(runs(app, names=("a.dll", "b.dll")), play(app, 9, names=("a.dll",)))
     assert report.differences == 1
     assert (report.items[0].changes[0].good, report.items[0].changes[0].bad) == (["b.dll"], [])
+
+
+def listing(names: str, pattern: str = "*.dll") -> list[tuple[Any, ...]]:
+    """FindFirstFile gets one name, FindNextFile the others. Procmon shows the pattern only for the first request."""
+    folder, files = r"C:\Acme\plugins", [f"{name}.dll" for name in names]
+    if not files:
+        return [("QueryDirectory", folder, "NO SUCH FILE", {"Filter": pattern}), ("CloseFile", folder)]
+    first = ("QueryDirectory", folder, {"Filter": pattern, "names": files[:1]})
+    rest = [("QueryDirectory", folder, {"names": files[1:]})] if files[1:] else []
+    return [first, *rest, ("QueryDirectory", folder, "NO MORE FILES"), ("CloseFile", folder)]
+
+
+@pytest.mark.parametrize(
+    ("names", "summary"),
+    [
+        ("bc", ": Entries lacks a.dll."),
+        ("ac", ": Entries lacks b.dll."),
+        ("xabc", ": Entries has x.dll in addition."),
+        ("b", ": Entries lacks a.dll, c.dll."),
+        ("", " returns NO SUCH FILE instead of NO MORE FILES or SUCCESS."),
+    ],
+)
+def test_requests_of_one_listing_are_compared_as_one(lab: Lab, names: str, summary: str) -> None:
+    """With one file less, every request gets other names than in the good runs."""
+    good, bad = (script(*BEFORE, *listing(files), *AFTER) for files in ("abc", names))
+    report = lab.compare(runs(good), play(bad, 9))
+    assert [item.summary.partition("plugins")[2].removeprefix(r"\*.dll") for item in report.items] == [summary]
+    assert report.differences == 1
+
+
+def test_listings_of_one_folder_stay_apart(lab: Lab) -> None:
+    """The second one has no pattern. It must not count as the rest of the first."""
+
+    def app(log: Capture, *, names: str = "xy") -> None:
+        whole = ("QueryDirectory", r"C:\Acme\plugins", {"names": [f"{name}.txt" for name in names]})
+        script(*BEFORE, *listing("ab"), whole, *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9, names="x"))
+    assert [item.summary for item in report.items] == [r"QueryDirectory C:\Acme\plugins: Entries lacks y.txt."]
 
 
 def test_other_file_size_is_an_answer(lab: Lab) -> None:
@@ -164,13 +206,18 @@ def test_operation_whose_detail_the_parser_does_not_know(lab: Lab) -> None:
 
 
 def test_missing_detail_is_not_a_changed_detail(lab: Lab) -> None:
-    """The bad log was exported without the Detail column."""
-    app = script(*BEFORE, query(BIOS, "same"), *AFTER)
+    """The bad log was exported without the Detail column, which also says what some of the operations ask for."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        unclear = [("RegQueryKey", r"HKCU\Software\Acme"), ("QueryDirectory", r"C:\Acme", {"names": ("a", "b")})]
+        script(*BEFORE, query(BIOS, "same"), *unclear, *listing("ab"), ("CreateFile", SETTINGS, result), *AFTER)(log)
+
     good = lab.save(runs(app), csv=True)
-    bad = lab.save([play(app, 9)], csv=True, without=["Detail"])
-    report = lab.compare(good, bad)
+    same, denied = lab.save([play(app, 8), play(app, 9, result="ACCESS DENIED")], csv=True, without=["Detail"])
+    report = lab.compare(good, same)
     assert report.differences == 0
-    assert "run9.csv: no Detail column, so details are not compared for this log" in report.warnings
+    assert "run8.csv: no Detail column, so details are not compared for this log" in report.warnings
+    assert [(item.path, item.kind) for item in lab.compare(good, denied).items] == [(SETTINGS, "RESULT_CHANGED")]
 
 
 def conditions_of(report: Report) -> dict[str, tuple[list[str], list[str]]]:

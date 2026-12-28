@@ -37,6 +37,29 @@ def test_thread_that_dies_early_is_still_paired(lab: Lab) -> None:
     assert report.items[0].followers == 180
 
 
+@pytest.mark.parametrize("lacks", ["Detail", "start"])
+def test_main_thread_of_an_incomplete_log(lab: Lab, lacks: str) -> None:
+    """The first `Thread Create` of a process is written with a thread of its parent, all others with one of its own."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        process = log.start()
+        if lacks == "start" and result != "SUCCESS":
+            log.writer.events = log.writer.events[:4]  # the capture began too late
+        worker = process.thread()
+        for operation, path in reads(5):
+            worker.do(operation, path, at=0x2000)
+            process.main.do(operation, path.replace("part", "main"))
+        process.main.do("CreateFile", LICENCE, result)
+        for operation, path in reads(20, "later") if result == "SUCCESS" else ():
+            process.main.do(operation, path)
+        process.exit()
+
+    without = ["Detail"] if lacks == "Detail" else []
+    bad = lab.save([play(app, 9, result="ACCESS DENIED")], csv=True, without=without)[0]
+    main = lab.compare(lab.save(runs(app), csv=True), bad).items[0]
+    assert (main.path, main.points["agreement"]) == (LICENCE, 10)
+
+
 @pytest.mark.parametrize("step", [0, 1, 2])
 def test_thread_that_dies_at_once_is_still_paired(lab: Lab, step: int) -> None:
     """There is hardly any work to recognise it by. The denied keys in the main thread do no harm."""

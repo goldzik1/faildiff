@@ -113,6 +113,14 @@ def test_arguments_without_the_program(line: str, expected: str) -> None:
     assert arguments(line) == expected
 
 
-def test_network_endpoints() -> None:
-    masked = rules().mask("SYNTH-PC.local:50123 -> server.example:443", network=True)
-    assert shape(masked) == "<host>:<port> -> server.example:443"
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("SYNTH-PC.local:50123 -> server.example:443", "<host>:<port> -> server.example:443"),
+        ("127.0.0.1:50123 -> 127.0.0.1:443", "<host>:<port> -> <host>:443"),
+        ("0:0:0:0:0:0:0:1:50123 -> 0:0:0:0:0:0:0:1:443", "<host>:<port> -> <host>:443"),
+        ("192.0.2.10:50123 -> 192.0.2.10:50124", "<host>:<port> -> <host>:<port>"),
+    ],
+)
+def test_network_endpoints(text: str, expected: str) -> None:
+    assert shape(rules().mask(text, network=True)) == expected

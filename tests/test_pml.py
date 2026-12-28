@@ -10,6 +10,7 @@ from time import perf_counter
 import pytest
 
 from conftest import Lab
+from rundiff.details import REMOTE_THREAD
 from rundiff.loading import load_run
 from rundiff.model import InputError, Run
 from rundiff.scope import Selection
@@ -74,8 +75,38 @@ def test_unknown_information_class_costs_one_event(lab: Lab, tmp_path: Path) -> 
     path = tmp_path / "odd.pml"
     path.write_bytes(data)
     report = lab.compare(runs(app), path)
-    assert "odd.pml: skipped 1 event that could not be decoded" in report.warnings
-    assert [item.operation for item in report.items] in ([], ["QueryDirectory"])
+    assert report.differences == 0
+    assert [warning for warning in report.warnings if "decoded" in warning] == [
+        "some QueryDirectory events in odd.pml could not be decoded, so QueryDirectory is not compared",
+        "odd.pml: skipped 1 event that could not be decoded",
+    ]
+
+
+def test_event_that_is_unclear_without_its_detail_is_left_out(tmp_path: Path) -> None:
+    """RegQueryKey asks for one of many things. RegQueryValue is the same operation whatever Detail says."""
+    unknown = {"information_class": 99}
+    app = script(("RegQueryKey", r"HKCU\Acme", unknown), ("RegQueryValue", r"HKCU\Acme\Key", unknown))
+    run = load(play(app, 1).to_bytes(), tmp_path)
+    assert run.undecoded == {"RegQueryKey"}
+    assert [(event.operation, event.detail) for event in run.events if event.operation.startswith("Reg")] == [
+        ("RegQueryValue", None)
+    ]
+    assert "log.pml: skipped 1 event that could not be decoded" in run.warnings
+    assert "log.pml: Detail could not be decoded for 1 event" in run.warnings
+
+
+def test_service_that_starts_a_child_for_the_program(tmp_path: Path) -> None:
+    """After a UAC prompt, Process Create stands under the program, with a thread of the service that did the work."""
+    log = Capture(1)
+    service = log.start(r"C:\Windows\System32\svchost.exe")
+    service.main.do("RegOpenKey", r"HKLM\Software\Acme", at=None)
+    app = log.start()
+    log.start(r"C:\Acme\helper.exe", by=app)
+    next(event for event in log.writer.events if event.op == "Process Create").tid = service.main.tid
+    service.thread()
+    run = load(log.to_bytes(), tmp_path)
+    assert not [event for event in run.events if event.operation == REMOTE_THREAD]
+    assert [event.caller.frames for event in run.events if event.operation == "Process Create"] == [()]
 
 
 def test_log_that_was_never_closed(tmp_path: Path) -> None:
@@ -122,6 +153,79 @@ def test_random_damage_never_raises_anything_else(tmp_path: Path) -> None:
             load(bytes(data), tmp_path)
         except InputError as error:
             assert str(error)
+
+
+def test_long_name_of_a_computer(tmp_path: Path) -> None:
+    """procmon-parser would need minutes to read it."""
+    log = play(APP, 1)
+    log.writer.hosts = {"203.0.113.7": "a" * 1_000_000}
+    with pytest.raises(InputError, match="impossible text length"):
+        load(log.to_bytes(), tmp_path)
+
+
+def test_long_environment_of_a_process(tmp_path: Path) -> None:
+    """The same, but this costs only one event."""
+    log = play(script(*reads(3), environment={"A": "a" * 150_000}), 1)
+    assert "log.pml: skipped 1 event that could not be decoded" in load(log.to_bytes(), tmp_path).warnings
+
+
+def test_name_of_a_computer_with_half_a_character(tmp_path: Path) -> None:
+    """procmon-parser reads whole characters, so it would not find the lengths that were checked."""
+    log = play(APP, 1)
+    log.writer.hosts = {"203.0.113.7": "server"}
+    data = bytearray(log.to_bytes())
+    data[data.index("server".encode("utf-16-le")) - 4] -= 1
+    with pytest.raises(InputError, match="impossible text length"):
+        load(bytes(data), tmp_path)
+
+
+def test_entries_that_share_one_long_text(tmp_path: Path) -> None:
+    """It is in the file only once, but procmon-parser reads it for every entry."""
+    data = bytearray(play(script(arguments="a" * 30_000), 1).to_bytes())
+    table = struct.unpack_from("<Q", data, STRINGS_AT)[0]
+    count = struct.unpack_from("<I", data, table)[0]
+    offsets = struct.unpack_from(f"<{count}I", data, table + 4)
+    longest = max(offsets, key=lambda offset: int(struct.unpack_from("<I", data, table + offset)[0]))
+    struct.pack_into(f"<{count}I", data, table + 4, *[longest] * count)
+    with pytest.raises(InputError, match="impossible text length"):
+        load(bytes(data), tmp_path)
+
+
+def test_processes_that_share_one_list_of_modules(tmp_path: Path) -> None:
+    log = Capture(1)
+    app = log.start()
+    for number in range(100):
+        app.load(rf"C:\Acme\{number}.dll")
+        log.start(r"C:\Acme\helper.exe")
+    data = bytearray(log.to_bytes())
+    table = struct.unpack_from("<Q", data, PROCESSES_AT)[0]
+    count = struct.unpack_from("<I", data, table)[0]
+    offsets_at = table + 4 + 4 * count
+    struct.pack_into(f"<{count}I", data, offsets_at, *[struct.unpack_from("<I", data, offsets_at + 4)[0]] * count)
+    with pytest.raises(InputError, match="more modules than it can hold"):
+        load(bytes(data), tmp_path)
+
+
+def test_events_that_share_one_long_value(tmp_path: Path) -> None:
+    """An event says where its value is. In a crafted file thousands of them could name the same place."""
+    value = {"Type": "REG_BINARY", "Data": bytes(60_000)}
+    log = play(script(*reads(20), ("RegQueryValue", r"HKCU\Acme\Key", value)), 1)
+    data = bytearray(log.to_bytes())
+    row = next(row for row, event in enumerate(log.writer.events, 1) if event.op == "RegQueryValue")
+    place = event_offset(data, row) + struct.unpack_from("<I", data, event_offset(data, row) + 48)[0]
+    for start in (event_offset(data, other) for other in range(row - 10, row)):
+        struct.pack_into("<I", data, start + 48, place - start)
+    assert "log.pml: skipped 10 events that could not be decoded" in load(bytes(data), tmp_path).warnings
+
+
+def test_event_that_reaches_into_the_next_ones(tmp_path: Path) -> None:
+    """In a crafted file thousands of events could share the same bytes."""
+    data = bytearray(play(APP, 1).to_bytes())
+    struct.pack_into("<I", data, event_offset(data, 10) + 44, 1000)
+    assert {event.row for event in load(bytes(data), tmp_path).events} & {10, 11, 12} == {11, 12}
+    # With a far offset for event 11, event 10 seems to end in time. Event 12 still starts inside it.
+    struct.pack_into("<I", data, struct.unpack_from("<Q", data, OFFSETS_AT)[0] + 5 * 10, len(data) - 100)
+    assert {event.row for event in load(bytes(data), tmp_path).events} & {10, 11, 12} == {10}
 
 
 def test_time_beyond_every_calendar(lab: Lab) -> None:

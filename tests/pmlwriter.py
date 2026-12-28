@@ -11,6 +11,7 @@ from __future__ import annotations
 import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +98,14 @@ def _fixed(value: str, size: int) -> bytes:
     return raw + b"\0" * (size - len(raw))
 
 
+def _sized(value: str) -> bytes:
+    return struct.pack("<I", len(_text(value))) + _text(value)
+
+
+def _ip(address: str) -> bytes:
+    return ip_address(address).packed.ljust(16, b"\0")
+
+
 def _reg_data(kind: str, data: Any) -> bytes:
     if kind in ("REG_SZ", "REG_EXPAND_SZ"):
         return _text(str(data)) + b"\0\0"
@@ -120,6 +129,9 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
         return REGISTRY, 1, _info(path) + b"\0\0" + struct.pack("<I", 0xF003F) + _text(path), extra
     if op == "RegCloseKey":
         return REGISTRY, 2, _info(path) + _text(path), b""
+    if op == "RegQueryKey":
+        head = _info(path) + b"\0\0" + struct.pack("<II", 144, detail.get("information class", 3))
+        return REGISTRY, 3, head + _text(path), b""
     if op == "RegSetValue":
         kind = detail.get("Type", "REG_SZ")
         data = _reg_data(kind, detail.get("Data", ""))
@@ -131,7 +143,8 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
             kind = detail.get("Type", "REG_SZ")
             data = _reg_data(kind, detail.get("Data", ""))
             extra = struct.pack("<III", 0, REG_TYPES[kind], len(data)) + data
-        head = _info(path) + b"\0\0" + struct.pack("<II", detail.get("Length", 144), 2)
+        information_class = detail.get("information class", 2)
+        head = _info(path) + b"\0\0" + struct.pack("<II", detail.get("Length", 144), information_class)
         return REGISTRY, 5, head + _text(path), extra
     if op == "RegEnumKey":
         extra = b""
@@ -166,7 +179,7 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
         extra = struct.pack("<6QI", *times, (size + 4095) // 4096 * 4096, size, 0x20) if ok else b""
         return FILE, 25, _file_detail(0x22, path), extra
     if op == "QueryDirectory":
-        names = [_text(n) for n in detail.get("names", ())]
+        names, pattern = [_text(n) for n in detail.get("names", ())], detail.get("Filter", "")
         entries = bytearray()
         for i, name in enumerate(names):
             body = struct.pack("<II", 0, len(name)) + name
@@ -174,7 +187,7 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
             entries += struct.pack("<I", 0 if i == len(names) - 1 else len(body) + 4) + body
         io = bytearray(60)
         struct.pack_into("<I", io, 28, 12)
-        return FILE, 32, _file_detail(1, path, bytes(io), struct.pack("<H", 0)), bytes(entries)
+        return FILE, 32, _file_detail(1, path, bytes(io), _info(pattern) + _text(pattern)), bytes(entries)
     if op == "NotifyChangeDirectory":
         return FILE, 32, _file_detail(2, path), b""
     if op == "QueryOpen":
@@ -217,8 +230,8 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
     if op.startswith("TCP "):
         number = {"Send": 2, "Receive": 3, "Connect": 5, "Disconnect": 6, "Reconnect": 7}[op.removeprefix("TCP ")]
         ends = [end.rsplit(":", 1) for end in path.split(" -> ")]
-        ips = b"".join(bytes(int(part) for part in ip.split(".")).ljust(16, b"\0") for ip, _ in ends)
-        body = struct.pack("<H2xI", 0b111, detail.get("Length", 0)) + ips
+        flags = 0b100 | sum(1 << side for side, (ip, _) in enumerate(ends) if "." in ip)
+        body = struct.pack("<H2xI", flags, detail.get("Length", 0)) + b"".join(_ip(ip) for ip, _ in ends)
         return NETWORK, number, body + struct.pack("<HH", *(int(port) for _, port in ends)), b""
     raise ValueError(f"the synthetic writer cannot encode {op!r}")
 
@@ -231,6 +244,8 @@ class PmlWriter:
         self.cpus = cpus
         self.processes: list[SynthProcess] = []
         self.events: list[SynthEvent] = []
+        self.hosts: dict[str, str] = {}  # IP address -> name, where Procmon found one
+        self.ports: dict[int, str] = {}  # the same for TCP ports
         self._strings: dict[str, int] = {}
 
     def _string(self, value: str) -> int:
@@ -290,7 +305,9 @@ class PmlWriter:
         icons_at = len(body)
         body += struct.pack("<I", 0)
         hosts_at = len(body)
-        body += struct.pack("<II", 0, 0)
+        body += struct.pack("<I", len(self.hosts)) + b"".join(_ip(ip) + _sized(name) for ip, name in self.hosts.items())
+        body += struct.pack("<I", len(self.ports))
+        body += b"".join(struct.pack("<HH", port, 1) + _sized(name) for port, name in self.ports.items())
 
         header = b"PML_" + struct.pack("<II", 9, 1) + _fixed(self.computer, 0x20) + _fixed(self.system_root, 0x208)
         header += struct.pack("<IQ", len(self.events), 0)

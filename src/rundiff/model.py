@@ -108,6 +108,7 @@ class Event:
     detail: Mapping[str, str] | None = None  # None: not available, which is not the same as empty
     caller: CallPath = NO_CALL_PATH
     time: int = 0  # ticks of 100 ns; only differences and the time of day are meaningful
+    address: str = ""  # path of a network event with numbers, set only when Procmon shows names instead
 
 
 @dataclass(frozen=True, slots=True)

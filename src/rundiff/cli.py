@@ -9,13 +9,14 @@ import os
 import shutil
 import sys
 import traceback
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
 from . import __version__
 from .compare import compare
-from .loading import load_run
-from .model import InputError, Run
+from .loading import load_runs
+from .model import InputError, Run, whole_number
 from .redact import Redactor
 from .report.content import build_report
 from .report.jsonfile import render_json
@@ -105,9 +106,9 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _positive(text: str) -> int:
-    value = int(text)
-    if value < 1:
-        raise argparse.ArgumentTypeError("must be at least 1")
+    value = whole_number(text)
+    if value is None or value < 1:
+        raise argparse.ArgumentTypeError("must be a whole number, at least 1")
     return value
 
 
@@ -115,9 +116,8 @@ def _compare(options: argparse.Namespace) -> int:
     selection = Selection(tuple(options.process), tuple(options.include_process))
     good_paths, bad_paths = _expand(options.good), _expand(options.bad)
     paths = [*good_paths, *bad_paths]
-    if len({path.resolve() for path in paths}) < len(paths):
-        raise InputError("the same log is given twice")
-    runs = [load_run(path, selection) for path in paths]
+    _check_names(paths, options.json)
+    runs = load_runs(paths, selection)
     _label(runs)
     good, bad = runs[: len(good_paths)], runs[len(good_paths) :]
     report = build_report(compare(good, bad), top=options.top, redactor=Redactor(runs) if options.redact else None)
@@ -132,6 +132,21 @@ def _compare(options: argparse.Namespace) -> int:
     if problem:
         raise problem
     return EXIT_DIFFERENT if report.is_significant else EXIT_SAME
+
+
+def _check_names(logs: Sequence[Path], report: Path | None) -> None:
+    """Find mistakes before the logs are read. That can take minutes, and in the end the report would replace a log."""
+    times = Counter(path.resolve() for path in logs)
+    if repeated := [str(path) for path in times if times[path] > 1]:
+        raise InputError(f"the same log is given twice: {', '.join(repeated)}")
+    if not report:
+        return
+    if report.resolve() in times:
+        raise InputError(f"--json would overwrite the log {report}")
+    if report.is_dir():
+        raise InputError(f"--json needs the name of a file, but {report} is a folder")
+    if not report.absolute().parent.is_dir():
+        raise InputError(f"--json: the folder {report.parent} does not exist")
 
 
 def _show(text: str) -> None:

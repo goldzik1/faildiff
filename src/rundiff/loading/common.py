@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from ..details import ENTRIES, ENTRY_SEPARATOR, EXIT_STATUS
 from ..model import InputError, Process, Run, whole_number
@@ -78,7 +78,7 @@ def finish(run: Run, selection: Selection) -> Run:
             f"{run.label}: the start of {describe(late[0])} is not in the log, so its first events may be missing"
         )
     if not run.events:
-        raise InputError(f"{run.source.name}: the log has no usable events of {', '.join(selection.targets)}")
+        raise InputError(f"{run.source}: the log has no usable events of {', '.join(selection.targets)}")
     return run
 
 
@@ -102,18 +102,19 @@ def _drop_elevation_requests(run: Run) -> None:
     run.warnings.append(f"{run.label}: the program asked for administrator rights (UAC) before this start")
 
 
-def require_target(run: Run, selection: Selection, names: list[str]) -> None:
-    if run.targets:
-        return
-    wanted = ", ".join(selection.targets)
-    seen = sorted(set(names), key=str.lower)
-    listed = ", ".join(seen[:_LISTED_PROCESSES]) or "none"
-    if len(seen) > _LISTED_PROCESSES:
-        listed += f" and {len(seen) - _LISTED_PROCESSES} more"
-    raise InputError(
-        f"{run.source.name}: no process matches {wanted}. The program may not have started, or the capture was "
-        f"filtered. Processes in this log: {listed}"
-    )
+def require_target(run: Run, selection: Selection) -> None:
+    if not run.targets:
+        raise InputError(
+            f"{run.source}: no process matches {', '.join(selection.targets)}. The program may not have started, "
+            f"or the capture was filtered. Processes in this log: {listed(run.processes)}"
+        )
+
+
+def listed(processes: Iterable[Process]) -> str:
+    """Names of processes for a message."""
+    names = sorted({process.name for process in processes}, key=lambda name: (name.lower(), name))
+    more = f" and {len(names) - _LISTED_PROCESSES} more" if len(names) > _LISTED_PROCESSES else ""
+    return (", ".join(names[:_LISTED_PROCESSES]) or "none") + more
 
 
 def describe(process: Process) -> str:

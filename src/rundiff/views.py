@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence, Set
 from dataclasses import dataclass, field, replace
 
 from .aliases import Alias, Renamer, find_aliases
-from .details import ENTRIES, ENTRY_SEPARATOR, NAME_LISTS, is_compared
+from .details import ENTRIES, ENTRY_SEPARATOR, NAME_LISTS, is_compared, is_network
 from .identity import Key, Role, RoleTable
 from .names import NamePatterns
 from .normalize import Masked, constants, render
@@ -49,8 +49,9 @@ class View:
         return self.run.label
 
     @property
-    def paths(self) -> set[str]:
-        return {key.path for key in self.keys}
+    def names(self) -> set[str]:
+        """Paths of files and registry keys. Another server is never just another name for the same one."""
+        return {key.path for key in self.keys if not is_network(key.operation)}
 
     def key_at(self, position: int) -> Key:
         return self.keys[self.prepared.spot_of[position]]
@@ -177,10 +178,10 @@ class Lens:
         return sum(self.seen[key] for key in view.facts) / max(1, len(view.facts))
 
     def _apply_aliases(self) -> None:
-        always = set.intersection(*(view.paths for view in self.good))
-        ever = set.union(*(view.paths for view in self.good))
+        always = set.intersection(*(view.names for view in self.good))
+        ever = set.union(*(view.names for view in self.good))
         for view in self.bad:
-            aliases = find_aliases(always, ever, view.paths)
+            aliases = find_aliases(always, ever, view.names)
             if aliases:
                 good = self.good[0].recorded_paths({alias.good for alias in aliases})
                 bad = view.recorded_paths({alias.bad for alias in aliases})

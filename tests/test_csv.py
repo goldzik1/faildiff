@@ -6,17 +6,19 @@ import csv
 import re
 from collections.abc import Callable
 from pathlib import Path
+from time import perf_counter
 
 import pytest
 
 from conftest import Lab
 from programs import SETTINGS, acme
 from rundiff.details import compared_fields
+from rundiff.endings import endings_of
 from rundiff.loading import load_run
 from rundiff.loading.csvlog import parse_detail
 from rundiff.model import InputError, Run
 from rundiff.scope import Selection
-from synth import Capture, play, reads, runs, script
+from synth import VM, Capture, play, reads, runs, script
 
 BASIC = ("Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail")
 Row = dict[str, str]
@@ -79,6 +81,109 @@ def test_children_are_found_without_the_parent_column(lab: Lab) -> None:
     assert [(item.process, item.path) for item in report.items] == [("app.exe > helper.exe", r"C:\Acme\data.db")]
 
 
+@pytest.mark.parametrize(
+    ("rows", "parent"),
+    [
+        (["helper 8 4 ReadFile", "app 4 2 ReadFile"], "app"),
+        (["helper 8 4 Process Start", "app 4 2 ReadFile"], "app"),
+        (["helper 8 4 ReadFile", "app 4 2 Process Start"], None),
+        (["app 4 2 ReadFile", "helper 8 4 Process Start", "other 4 2 Process Start"], "app"),
+        (["app 4 2 ReadFile", "other 4 2 Process Start", "helper 8 4 ReadFile"], "app"),
+        (["other 4 2 ReadFile", "app 4 2 Process Start", "helper 8 4 Process Start"], "app"),
+        (["helper 8 8 ReadFile"], None),
+    ],
+)
+def test_parent_is_the_owner_of_the_pid_at_that_time(tmp_path: Path, rows: list[str], parent: str | None) -> None:
+    """A child can act before its parent does. A PID can have other owners before and after the parent."""
+    lines = ["Process Name,PID,Parent PID,Operation,Path,Result"]
+    for row in rows:
+        name, pid, parent_pid, operation = row.split(" ", 3)
+        lines.append(f"{name},{pid},{parent_pid},{operation},C:\\a,SUCCESS")
+    path = tmp_path / "log.csv"
+    path.write_text("\n".join(lines))
+    processes = load_run(path, Selection(("*",))).processes
+    helper = next(process for process in processes if process.name == "helper")
+    assert (None if helper.parent is None else processes[helper.parent].name) == parent
+
+
+def test_parent_is_named_in_the_start_of_the_child(tmp_path: Path) -> None:
+    """Without the column, and when the row in which the parent creates the child is not in the export."""
+    path = tmp_path / "log.csv"
+    start = 'helper.exe,8,Process Start,,SUCCESS,"Parent PID: 4, Command line: helper.exe"'
+    path.write_text(f"Process Name,PID,Operation,Path,Result,Detail\napp.exe,4,ReadFile,C:\\a,SUCCESS,\n{start}")
+    assert [process.parent for process in load(path).processes] == [None, 0]
+
+
+def test_child_with_the_pid_of_its_grandparent(lab: Lab, tmp_path: Path) -> None:
+    """The parent of app.exe ended before the capture, so by their PIDs the two seem to have started each other."""
+    paths = [tmp_path / name for name in ("good.csv", "bad.csv")]
+    for path, result in zip(paths, ("SUCCESS", "ACCESS DENIED")):
+        rows = ("app.exe,4,8,ReadFile,C:\\a,SUCCESS", f"helper.exe,8,4,ReadFile,C:\\b,{result}")
+        path.write_text("\n".join(("Process Name,PID,Parent PID,Operation,Path,Result", *rows)))
+    report = lab.compare(paths[:1], paths[1])
+    assert [(item.process, item.path) for item in report.items] == [("app.exe > helper.exe", "C:\\b")]
+
+
+def test_child_that_acts_before_its_parent(lab: Lab) -> None:
+    """Both were running when the capture began."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        parent = log.start()
+        child = log.start(r"C:\Acme\helper.exe", by=parent)
+        log.writer.events.clear()
+        child.main.do("CreateFile", r"C:\Acme\data.db", result)
+        parent.main.do("ReadFile", r"C:\Acme\part1.bin")
+
+    bad = lab.save([play(app, 9, result="ACCESS DENIED")], csv=True)[0]
+    report = lab.compare(lab.save(runs(app), csv=True), bad)
+    assert [(item.process, item.path) for item in report.items] == [("app.exe > helper.exe", r"C:\Acme\data.db")]
+
+
+def test_other_computer(lab: Lab) -> None:
+    """No column names it, but the environment of the program does."""
+
+    def app(log: Capture) -> None:
+        script(*reads(5), ("CreateFile", rf"\\{log.machine.computer}\share\data.db"))(log)
+
+    report = lab.compare(lab.save(runs(app), csv=True), lab.save([play(app, 9, on=VM)], csv=True)[0])
+    assert report.differences == 0
+    assert [(condition.name, condition.good, condition.bad) for condition in report.conditions] == [
+        ("Computer", ["SYNTH-PC"], ["SYNTH-VM"]),
+        ("User", [r"SYNTH-PC\kim"], [r"SYNTH-VM\lee"]),
+    ]
+
+
+def test_listing_that_procmon_cut_is_not_compared(lab: Lab) -> None:
+    """An export has the first names of a request. A listing takes several, and the first one has the pattern."""
+
+    names = tuple(f"{number}.dll" for number in range(12))
+
+    def app(log: Capture, *, many: tuple[str, ...] = names[1:], few: tuple[str, ...] = ("a.txt", "b.txt")) -> None:
+        process = log.start()
+        process.main.do("QueryDirectory", r"C:\Acme\many", Filter="*.dll", names=many[:1])
+        process.main.do("QueryDirectory", r"C:\Acme\many", names=many[1:9])
+        process.main.do("QueryDirectory", r"C:\Acme\many", names=many[9:])
+        process.main.do("QueryDirectory", r"C:\Acme\few", names=few)
+        process.exit()
+
+    def cut(rows: list[Row]) -> list[Row]:
+        return [row | {"Detail": re.sub(r", 7: .*", "", row["Detail"])} for row in rows]
+
+    good = [rewrite(path, cut) for path in lab.save(runs(app), csv=True)]
+    bad = rewrite(lab.save([play(app, 9, many=names, few=("a.txt",))], csv=True)[0], cut)
+    report = lab.compare(good, bad)
+    assert [(item.path, item.changes[0].good, item.changes[0].bad) for item in report.items] == [
+        (r"C:\Acme\few", ["b.txt"], [])
+    ]
+    assert any(warning.startswith("run9.csv: Procmon exports only the first names") for warning in report.warnings)
+
+
+def test_missing_detail_column_is_noted(lab: Lab) -> None:
+    run = load(rewrite(lab.save([play(acme, 1)], csv=True)[0], only(BASIC[:-1])))
+    assert not run.has_details
+    assert "run1.csv: no Detail column, so details are not compared for this log" in run.warnings
+
+
 def test_numbers_and_times_of_another_country(lab: Lab) -> None:
     """The exporting PC decides how 4096 and the time of day are written."""
 
@@ -118,25 +223,38 @@ def test_time_of_day(tmp_path: Path, clock: str, ticks: int) -> None:
     assert load(path).events[0].time == ticks
 
 
-def test_rows_in_another_order_are_sorted_by_time(lab: Lab) -> None:
-    path = lab.save([play(acme, 1)], csv=True)[0]
-    expected = [event.path for event in load(path).events]
-    shuffled = load(rewrite(path, lambda rows: sorted(rows, key=lambda row: row["Path"])))
-    assert [event.path for event in shuffled.events] == expected
-    assert "run1.csv: rows were not in time order and have been sorted by time" in shuffled.warnings
+def test_file_that_was_sorted_by_another_column_is_refused(lab: Lab) -> None:
+    """Parents and threads could no longer be told, and that would look like differences of the program."""
+    path = rewrite(lab.save([play(acme, 1)], csv=True)[0], lambda rows: sorted(rows, key=lambda row: row["Path"]))
+    with pytest.raises(InputError, match="the rows are not in time order"):
+        load(path)
+
+
+def clocks(path: Path, times: list[str], *, last: str = "") -> Run:
+    """A log of app.exe with one row for each time. `last` is a row of another process at the end."""
+    lines = ['"Time of Day","Process Name","PID","Operation","Path","Result"']
+    lines += [f'"{time}","app.exe","4","ReadFile","C:\\{number}","SUCCESS"' for number, time in enumerate(times)]
+    lines += [f'"{last}","other.exe","8","ReadFile","C:\\a","SUCCESS"'] if last else []
+    path.write_text("\n".join(lines))
+    return load(path)
 
 
 def test_capture_that_runs_past_midnight(tmp_path: Path) -> None:
-    lines = ['"Time of Day","Process Name","PID","Operation","Path","Result"']
-    for clock in ("11:59:58.0 PM", "11:59:59.0 PM", "12:00:01.0 AM", "12:00:02.0 AM"):
-        lines.append(f'"{clock}","app.exe","4","ReadFile","C:\\{clock[:8]}","SUCCESS"')
-    path = tmp_path / "night.csv"
-    path.write_text("\n".join(lines))
-    run = load(path)
-    times = [event.time for event in run.events]
-    assert times == sorted(times)
-    assert times[-1] - times[0] == 4 * 10**7
-    assert not any("time order" in warning for warning in run.warnings)
+    run = clocks(tmp_path / "a.csv", ["11:59:58.0 PM", "11:59:59.0 PM", "12:00:01.0 AM", "12:00:02.0 AM"])
+    assert [event.time - run.events[0].time for event in run.events] == [0, 10**7, 3 * 10**7, 4 * 10**7]
+    assert run.end_time == run.events[-1].time
+
+
+def test_silence_that_lasts_past_midnight(tmp_path: Path) -> None:
+    run = clocks(tmp_path / "a.csv", ["11:59:52.0 PM"], last="12:00:02.0 AM")
+    assert [end.text for end in endings_of(run)] == ["no exit in the log, silent for the last 10 s of the capture"]
+
+
+def test_clock_that_is_set_back_keeps_the_order_of_the_rows(tmp_path: Path) -> None:
+    """A virtual machine does that. It is not midnight either."""
+    run = clocks(tmp_path / "a.csv", ["11:00:01.0 AM", "11:00:09.0 AM", "11:00:04.0 AM", "11:00:05.0 AM"])
+    assert [event.row for event in run.events] == [1, 2, 3, 4]
+    assert run.events[2].time < run.events[1].time
 
 
 def test_advanced_output_is_refused_with_a_hint(tmp_path: Path) -> None:
@@ -189,6 +307,7 @@ def test_broken_rows_are_skipped_and_counted(tmp_path: Path) -> None:
             {"Offset": "1048576", "Length": "4096", "Priority": "Normal"},
         ),
         ("Offset: 1\u00a0048\u00a0576, Length: 512", {"Offset": "1048576", "Length": "512"}),
+        ("AllocationSize: 1/1/1601 12:00:00 AM, EndOfFile: 01.01.1601 01:00:00, Attributes: A", {"Attributes": "A"}),
         (
             "PID: 12, Command line: app.exe -Name: x, Flags: y",
             {"PID": "12", "Command line": "app.exe -Name: x, Flags: y"},
@@ -198,6 +317,13 @@ def test_broken_rows_are_skipped_and_counted(tmp_path: Path) -> None:
 )
 def test_detail_is_split_at_known_field_names(text: str, fields: dict[str, str]) -> None:
     assert parse_detail(text) == fields
+
+
+def test_environment_full_of_blanks_takes_no_time() -> None:
+    """A program chooses the environment of its children."""
+    start = perf_counter()
+    parse_detail(f"PID: 12, Environment: A={' ' * 100_000}B")
+    assert perf_counter() - start < 1
 
 
 @pytest.mark.parametrize(
@@ -225,3 +351,13 @@ def test_mixing_formats_works_without_details(lab: Lab) -> None:
     report = lab.compare(good, play(acme, 9, failure="config"))
     assert report.items[0].path == SETTINGS
     assert "PML and CSV logs are mixed, so details are not compared" in report.warnings
+
+
+def test_mixing_formats_works_with_names_of_servers(lab: Lab) -> None:
+    """A PML file knows the address behind the name, a CSV file does not."""
+
+    def app(log: Capture) -> None:
+        log.writer.hosts = {"203.0.113.7": "server.example"}
+        log.start().main.do("TCP Connect", "192.0.2.10:50123 -> 203.0.113.7:443")
+
+    assert lab.compare(runs(app), lab.save([play(app, 9)], csv=True)[0]).differences == 0

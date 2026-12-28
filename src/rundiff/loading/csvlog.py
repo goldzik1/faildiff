@@ -9,11 +9,12 @@ from __future__ import annotations
 import csv
 import re
 from array import array
+from bisect import bisect_left
 from collections.abc import Iterator
 from pathlib import Path
 
-from ..details import event_class
-from ..model import TICKS_PER_SECOND, Event, InputError, Process, Run, counted, whole_number
+from ..details import ENTRIES, event_class, listed_folder
+from ..model import TICKS_PER_SECOND, Event, Host, InputError, Process, Run, counted, whole_number
 from ..scope import Selection, select
 from .common import background_reason, environment, finish, require_target, tidy_detail
 
@@ -38,8 +39,9 @@ _FIELDS = (
 )
 _FIELD = re.compile(rf"(?:^|, )({_FIELDS}): ?")
 _LAST_FIELD = ("Data", "Environment")
-_ENVIRONMENT_BREAK = re.compile(r"\s*;\t")
+_LAST_ENTRY = "6"  # number of the last name of a directory listing that Procmon writes, however many there are
 _CLOCK = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})(?:[.,](\d{1,7}))?\s*([AaPp])?")
+_DAY = 24 * 3600 * TICKS_PER_SECOND
 
 # Procmon groups digits the way the exporting PC writes numbers: 4,096 or 4.096 or 4 096.
 _NUMBERS = frozenset(
@@ -71,9 +73,11 @@ def parse_detail(text: str) -> dict[str, str]:
         return {}
     fields[name] = text[start:]
     if name == "Environment":
-        fields[name] = "\n".join(_ENVIRONMENT_BREAK.split(fields[name]))
+        fields[name] = fields[name].replace(";\t", "\n")
     for number in _NUMBERS & fields.keys():
-        if _GROUPED.fullmatch(fields[number]):
+        if ":" in fields[number]:  # QueryNetworkOpenInformationFile: Procmon writes the sizes as dates
+            del fields[number]
+        elif _GROUPED.fullmatch(fields[number]):
             fields[number] = _GROUP_MARK.sub("", fields[number])
     return fields
 
@@ -106,8 +110,7 @@ class _Rows:
                 missing = [name for name in _REQUIRED if name not in self.columns]
                 if missing:
                     raise InputError(
-                        f"{self.path.name}: not a Procmon PML file, "
-                        f"and as CSV it lacks the columns {', '.join(missing)}"
+                        f"{self.path}: not a Procmon PML file, and as CSV it lacks the columns {', '.join(missing)}"
                     )
                 for number, values in enumerate(reader, 1):
                     row = dict(zip(self.columns, values))
@@ -116,7 +119,7 @@ class _Rows:
                     elif values:
                         self.skipped += 1
         except (OSError, csv.Error) as error:
-            raise InputError(f"{self.path.name}: cannot be read as CSV: {error}") from error
+            raise InputError(f"{self.path}: cannot be read as CSV: {error}") from error
 
 
 class _ProcessTable:
@@ -124,14 +127,16 @@ class _ProcessTable:
 
     def __init__(self) -> None:
         self.processes: list[Process] = []
-        self._live: dict[int, int] = {}
+        self._owners: dict[int | None, list[int]] = {}  # PID -> its processes, in the order of their first rows
+        self._parent_pids: list[int | None] = []
         self._announced: dict[int, tuple[int, str, str]] = {}
-        self._begun: set[int] = set()
+        self._begun: set[int] = set()  # processes that start within the log
 
     def owner(self, row: dict[str, str], detail: dict[str, str], order: int) -> int:
         pid = whole_number(row["pid"]) or 0
         name, operation = row["process name"], row["operation"]
-        index = self._live.get(pid)
+        owners = self._owners.setdefault(pid, [])
+        index = owners[-1] if owners else None
         if index is not None and (
             self.processes[index].name.lower() != name.lower()
             or pid in self._announced
@@ -140,6 +145,7 @@ class _ProcessTable:
             index = None
         if index is None:
             index = self._add(pid, name, row, order)
+            owners.append(index)
         process = self.processes[index]
         if operation == "Process Start":
             self._begun.add(index)
@@ -147,18 +153,34 @@ class _ProcessTable:
                 process.command_line = process.command_line or detail.get("Command line", "")
                 process.current_directory = detail.get("Current directory", "")
                 process.environment = environment(detail.get("Environment", ""))
-                if process.parent is None:
-                    process.parent = self._live.get(whole_number(detail.get("Parent PID", "")) or -1)
+                if self._parent_pids[index] is None:
+                    self._parent_pids[index] = whole_number(detail.get("Parent PID", ""))
         elif operation == "Process Create" and (child := whole_number(detail.get("PID", ""))) is not None:
             self._announced[child] = (index, row["path"], detail.get("Command line", ""))
         elif operation == "Load Image" and row["path"].rpartition("\\")[2].lower() == name.lower():
             process.image_path = process.image_path or row["path"]
         return index
 
+    def link_parents(self) -> None:
+        """Find the parents that are known only by PID. A child can act before its parent, so this needs all rows."""
+        for child, process in enumerate(self.processes):
+            if process.parent is None and self._parent_pids[child] != process.pid:  # "Idle" names itself
+                process.parent = self._owner_at_birth(child)
+
+    def _owner_at_birth(self, child: int) -> int | None:
+        """Who had the parent PID when the child was created. PIDs are used again after a process has ended.
+
+        A process that starts within the log belongs to the last owner before it. Otherwise the parent was
+        already running when the log began, so it is the first owner, if that one does not start within the log.
+        """
+        owners = self._owners.get(self._parent_pids[child], [])
+        if child in self._begun and (earlier := bisect_left(owners, child)):
+            return owners[earlier - 1]
+        return owners[0] if owners and owners[0] not in self._begun else None
+
     def _add(self, pid: int, name: str, row: dict[str, str], order: int) -> int:
         parent, image, line = self._announced.pop(pid, (None, "", ""))
-        if parent is None:
-            parent = self._live.get(whole_number(row.get("parent pid", "")) or -1)
+        self._parent_pids.append(whole_number(row.get("parent pid", "")))
         self.processes.append(
             Process(
                 pid=pid,
@@ -173,8 +195,7 @@ class _ProcessTable:
                 start_time=order,
             )
         )
-        self._live[pid] = len(self.processes) - 1
-        return self._live[pid]
+        return len(self.processes) - 1
 
 
 def load_csv(path: Path, selection: Selection) -> Run:
@@ -187,7 +208,7 @@ def load_csv(path: Path, selection: Selection) -> Run:
         operation = row["operation"]
         if operation == "IRP_MJ_CREATE":
             raise InputError(
-                f"{path.name}: exported with Filter > Enable Advanced Output, which renames all file operations. "
+                f"{path}: exported with Filter > Enable Advanced Output, which renames all file operations. "
                 "Turn it off and export again, or use the PML file."
             )
         interesting = operation.startswith("Process ")
@@ -196,7 +217,9 @@ def load_csv(path: Path, selection: Selection) -> Run:
         last_clock = row.get("time of day", "")
     columns, skipped = set(rows.columns), rows.skipped
     tid_column = next((name for name in ("tid", "thread id") if name in columns), "")
+    table.link_parents()
     scope = select(table.processes, selection)
+    computers = (table.processes[index].environment.get("COMPUTERNAME", "") for index in scope.targets)
     run = Run(
         label=path.name,
         source=path,
@@ -205,13 +228,16 @@ def load_csv(path: Path, selection: Selection) -> Run:
         events=[],
         targets=scope.targets,
         included=scope.included,
+        host=Host(computer=next(filter(None, computers), "")),
         has_threads=bool(tid_column),
+        has_details="detail" in columns,
         has_stacks=False,
         total_events=len(owners),
         end_time=_ticks(last_clock) or 0,
         event_classes=frozenset(classes),
     )
-    require_target(run, selection, [p.name for p in table.processes])
+    require_target(run, selection)
+    cut_listings: set[tuple[int, str]] = set()
     for owner, (number, row) in zip(owners, rows):
         if owner not in scope.members:
             continue
@@ -221,6 +247,8 @@ def load_csv(path: Path, selection: Selection) -> Run:
         if reason:
             run.dropped[reason] += 1
             continue
+        if _LAST_ENTRY in detail:
+            cut_listings.add((owner, listed_folder(target, detail)))
         run.events.append(
             Event(
                 row=number,
@@ -233,12 +261,14 @@ def load_csv(path: Path, selection: Selection) -> Run:
                 time=_ticks(row.get("time of day", "")) or 0,
             )
         )
-    _restore_order(run)
+    _check_order(run)
+    if cut_listings:
+        _forget_listings(run, cut_listings)
     if skipped:
         run.warnings.append(f"{run.label}: skipped {counted(skipped, 'incomplete row')}")
     if not tid_column:
         run.warnings.append(f"{run.label}: no TID column, so threads are not compared for this log")
-    if "detail" not in columns:
+    if not run.has_details:
         run.warnings.append(f"{run.label}: no Detail column, so details are not compared for this log")
     if "parent pid" not in columns:
         run.warnings.append(
@@ -248,18 +278,34 @@ def load_csv(path: Path, selection: Selection) -> Run:
     return finish(run, selection)
 
 
-def _restore_order(run: Run) -> None:
-    """Rows are normally in time order, but the file may have been sorted by another column since."""
-    times = [event.time for event in run.events]
-    falls = [i for i in range(1, len(times)) if times[i] < times[i - 1]]
-    if not falls:
-        return
-    half_day = 12 * 3600 * TICKS_PER_SECOND
-    if len(falls) == 1 and times[falls[0] - 1] - times[falls[0]] > half_day:
-        for event in run.events[falls[0] :]:  # the capture ran past midnight
-            event.time += 2 * half_day
-        run.end_time += 2 * half_day
-        return
-    if all(times):
-        run.events.sort(key=lambda event: event.time)
-        run.warnings.append(f"{run.label}: rows were not in time order and have been sorted by time")
+def _forget_listings(run: Run, cut: set[tuple[int, str]]) -> None:
+    """Drop the names of directories that Procmon did not write in full: any of them could be a false difference.
+
+    One listing takes several events, and how the names are spread over them is not the same every time.
+    So all events of such a directory lose their names, not only the one that was cut.
+    """
+    for event in run.events:
+        if not event.detail or ENTRIES not in event.detail:
+            continue
+        if (event.process, listed_folder(event.path, event.detail)) in cut:
+            event.detail = {name: value for name, value in event.detail.items() if name != ENTRIES}
+    run.warnings.append(
+        f"{run.label}: Procmon exports only the first names of a directory listing, so the names in "
+        f"{counted(len(cut), 'larger listing')} are not compared. A PML file has them all."
+    )
+
+
+def _check_order(run: Run) -> None:
+    """Procmon exports the rows in time order, and the process table relies on it.
+
+    The time of day may still go back once: at midnight, or when a virtual machine corrects its clock.
+    """
+    timed = [event for event in run.events if event.time]
+    falls = [i for i in range(1, len(timed)) if timed[i].time < timed[i - 1].time]
+    if len(falls) > 1:
+        raise InputError(f"{run.source}: the rows are not in time order. Export the log again and do not sort it.")
+    if falls and timed[falls[0] - 1].time - timed[falls[0]].time > _DAY // 2:
+        for event in timed[falls[0] :]:
+            event.time += _DAY
+    if timed and timed[-1].time - run.end_time > _DAY // 2:
+        run.end_time += _DAY

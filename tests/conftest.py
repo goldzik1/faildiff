@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from rundiff.compare import Comparison, compare
-from rundiff.loading import load_run
+from rundiff.loading import load_runs
 from rundiff.redact import Redactor
 from rundiff.report.content import Report, build_report
 from rundiff.scope import Selection
@@ -35,15 +35,11 @@ class Lab:
         top: int = 20,
         redact: bool = False,
     ) -> Report:
-        selection = Selection((process,), tuple(include))
-        groups = [good, bad if isinstance(bad, Sequence) else [bad]]
-        runs = [
-            [load_run(log if isinstance(log, Path) else log.save(self._folder), selection) for log in group]
-            for group in groups
-        ]
-        self.comparison = compare(*runs)
-        redactor = Redactor([*runs[0], *runs[1]]) if redact else None
-        return build_report(self.comparison, top=top, redactor=redactor)
+        logs = [*good, *(bad if isinstance(bad, Sequence) else [bad])]
+        paths = [log if isinstance(log, Path) else log.save(self._folder) for log in logs]
+        runs = load_runs(paths, Selection((process,), tuple(include)))
+        self.comparison = compare(runs[: len(good)], runs[len(good) :])
+        return build_report(self.comparison, top=top, redactor=Redactor(runs) if redact else None)
 
 
 @pytest.fixture

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
@@ -69,6 +70,58 @@ def test_problem_with_the_input_is_one_line(good: list[str], bad: str, capsys: p
         assert output.err.count("\n") == 1
 
 
+def test_mistakes_in_file_names_are_found_first(
+    good: list[str], bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reading can take minutes, and in the end the report would replace a log."""
+    content = Path(bad).read_bytes()
+    pattern, detour = tmp_path / "*.pml", tmp_path / "logs" / ".." / Path(bad).name
+    for arguments, message in (
+        (["--bad", str(tmp_path)], f"{tmp_path} is a folder. Name the logs in it, for example {pattern}"),
+        (["--bad", str(pattern)], f"the same log is given twice: {good[0]}, {good[1]}, {good[2]}"),
+        (["--bad", bad, "--json", str(detour)], f"--json would overwrite the log {detour}"),
+        (["--bad", bad, "--json", str(tmp_path)], f"--json needs the name of a file, but {tmp_path} is a folder"),
+        (["--bad", bad, "--json", rf"{tmp_path}\new\r.json"], rf"--json: the folder {tmp_path}\new does not exist"),
+    ):
+        assert main(["compare", "--good", *good, *arguments, "--process", "app.exe"]) == 2
+        output = capsys.readouterr()
+        assert (output.out, output.err) == ("", f"rundiff: {message}\n")
+    assert Path(bad).read_bytes() == content
+
+
+def test_missing_log_is_noticed_before_the_others_are_read(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "damaged.pml").write_bytes(b"PML_")
+    logs = [str(tmp_path / name) for name in ("damaged.pml", "missing.pml")]
+    assert main(["compare", "--good", logs[0], "--bad", logs[1], "--process", "app.exe"]) == 2
+    assert capsys.readouterr().err == f"rundiff: {logs[1]}: No such file or directory\n"
+
+
+@pytest.mark.parametrize("option", ["--process", "--include-process"])
+def test_name_that_matches_no_process(
+    good: list[str], bad: str, option: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """After a typo, "No difference found" would look as if that process had been compared."""
+    assert main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe", option, "servise.exe"]) == 2
+    assert capsys.readouterr().err == (
+        "rundiff: no process matches servise.exe in any log. Processes in the logs: app.exe, explorer.exe\n"
+    )
+
+
+def test_name_that_matches_in_some_logs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A program can have a new name. A service that never ran can be the reason for everything that follows."""
+
+    def app(log: Capture, *, name: str = "app.exe", service: bool = True) -> None:
+        if service:
+            log.start(r"C:\Acme\service.exe").main.do("ReadFile", r"C:\Acme\service.ini")
+        log.start(rf"C:\Acme\{name}").main.do("ReadFile", r"C:\Acme\a.txt")
+
+    good, bad = save(tmp_path, *runs(app)), save(tmp_path, play(app, 9, name="app2.exe", service=False))
+    names = ["--process", "app.exe", "--process", "app2.exe", "--include-process", "service.exe"]
+    main(["compare", "--good", *good, "--bad", *bad, *names])
+    lines = [line.strip() for line in capsys.readouterr().out.splitlines() if "no process matches" in line]
+    assert lines == ["run9.pml: no process matches service.exe"]
+
+
 def test_crash_does_not_look_like_a_difference(
     good: list[str], bad: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -101,14 +154,17 @@ def test_json_file(good: list[str], bad: str, tmp_path: Path, capsys: pytest.Cap
 
 
 def test_report_is_shown_even_when_the_json_file_cannot_be_written(
-    good: list[str], bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    good: list[str], bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    target = tmp_path / "no" / "such" / "folder.json"
-    arguments = ["compare", "--good", *good, "--bad", bad, "--process", "app.exe", "--json", str(target)]
-    assert main(arguments) == 2
+    def refuse(*_: object, **__: object) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    target = tmp_path / "report.json"
+    monkeypatch.setattr(Path, "write_text", refuse)
+    assert main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe", "--json", str(target)]) == 2
     output = capsys.readouterr()
     assert output.out.startswith("First significant difference: ")
-    assert "folder.json" in output.err
+    assert output.err == f"rundiff: {target}: No space left on device\n"
 
 
 def test_reader_that_stops_early(good: list[str], bad: str) -> None:
@@ -137,6 +193,8 @@ def test_equal_file_names_are_told_apart_by_their_folder(tmp_path: Path, capsys:
     text = capsys.readouterr().out
     assert "Bad run run3/log.pml: exit code 5" in text
     assert "run0/log.pml: none" in text
+    main(["compare", "--good", *paths[:3], "--bad", paths[3], "--process", "other.exe"])
+    assert capsys.readouterr().err.startswith(f"rundiff: {paths[0]}: no process matches other.exe")
 
 
 @pytest.mark.parametrize(
@@ -147,6 +205,13 @@ def test_wrong_usage(arguments: list[str], capsys: pytest.CaptureFixture[str]) -
         main(arguments)
     assert stop.value.code == 2
     assert "usage: rundiff" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("number", ["0", "-1", "1.5", "all"])
+def test_impossible_number_of_differences(number: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["compare", "--top", number])
+    assert "argument --top: must be a whole number, at least 1" in capsys.readouterr().err
 
 
 def test_output_does_not_depend_on_the_hash_seed(good: list[str], bad: str) -> None:

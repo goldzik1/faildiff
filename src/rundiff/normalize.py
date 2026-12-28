@@ -215,14 +215,17 @@ def _whole(text: str) -> re.Pattern[str]:
 
 
 def _endpoints(text: str) -> str:
-    """Procmon writes "local:port -> remote:port". The local side is this machine."""
+    """Procmon writes "local:port -> remote:port". The local address is this machine, on both sides."""
     local, arrow, remote = text.partition(" -> ")
     if not arrow:
         return text
+    own = local.rpartition(":")[0]
     ends = []
-    for own, address in (("<host>", local), ("", remote)):
+    for address in (local, remote):
         host, _, port = address.rpartition(":")
+        if host == own:
+            host = "<host>"
         if (whole_number(port) or 0) >= _EPHEMERAL_PORT:
             port = "<port>"
-        ends.append(f"{own or host}:{port}")
+        ends.append(f"{host}:{port}")
     return " -> ".join(ends)

@@ -7,14 +7,17 @@ import struct
 from collections.abc import Iterator
 from contextlib import suppress
 from enum import Enum
+from ipaddress import IPv4Address
+from itertools import chain, pairwise
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from procmon_parser import PMLError, PMLStreamReader
 from procmon_parser.consts import get_error_message
+from procmon_parser.stream_logs_format import Header
 
 from ..callsite import Module, ModuleMap
-from ..details import REMOTE_THREAD
+from ..details import REMOTE_THREAD, needs_detail
 from ..model import NO_CALL_PATH, Event, Host, InputError, Process, Run, counted
 from ..scope import Selection, select
 from .common import background_reason, environment, finish, require_target, tidy_detail
@@ -26,14 +29,17 @@ _DECODE_ERRORS = (
 
 _MAX_SIZE = 1 << 32  # procmon-parser reads event offsets as 32-bit numbers
 _MAX_TEXT = 1 << 18  # longer texts do not occur in real logs and would take the parser minutes to read
-_EVENT_COUNT_AT = 0x234
 _BYTES_PER_OFFSET = 5
+_BYTES_PER_MODULE = 56  # in the log of a 32-bit Windows, 64 otherwise
 
-_NUMBER = struct.Struct("<I")
+_SHORT, _NUMBER = struct.Struct("<H"), struct.Struct("<I")
 _PROCESS_LINKS = struct.Struct("<IIII")  # index, PID, parent PID, index of the parent
 _HEAD = struct.Struct("<IIIHHIQQIHHII")  # start of every event, "CommonEventStruct" in procmon-parser
+_ENDS = struct.Struct("<H6x16s16sHH")  # network events: flags, addresses and ports of both ends
 _CLASSES = {1: "process", 2: "registry", 3: "file", 5: "network", 6: "pipe"}
-_PROCESS_CLASS, _THREAD_CREATE, _PROCESS_START = 1, 3, 7
+_PROCESS_CREATE, _THREAD_CREATE, _PROCESS_START = (1, 1), (1, 3), (1, 7)  # class and number of the operation
+_NETWORK = 5
+_LONGEST_COMPUTER_NAME = 15  # the header has no room for more
 
 _HEX_FIELDS = frozenset(
     {
@@ -46,13 +52,11 @@ _HEX_FIELDS = frozenset(
 def load_pml(path: Path, selection: Selection) -> Run:
     try:
         if path.stat().st_size >= _MAX_SIZE:
-            raise InputError(
-                f"{path.name}: logs of 4 GB and more cannot be read yet. Record a shorter run or use a filter."
-            )
+            raise InputError(f"{path}: logs of 4 GB and more cannot be read yet. Record a shorter run or use a filter.")
         with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
             return _load(path, data, selection)
     except (OSError, MemoryError, RecursionError) as error:
-        raise InputError(f"{path.name}: cannot be read: {error}") from error
+        raise InputError(f"{path}: cannot be read: {error}") from error
 
 
 def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
@@ -80,11 +84,11 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
         has_date=True,
         total_events=len(reader.events_offsets),
     )
-    require_target(run, selection, [p.name for p in processes])
+    require_target(run, selection)
 
     events = _Events(data, reader, numbers, scope.members)
     maps: dict[int, ModuleMap] = {}
-    for row, position, raw, origin in events:
+    for row, position, raw, origin, address in events:
         operation = REMOTE_THREAD if origin is _Origin.REMOTE else _operation(raw)
         event_path = raw.process.image_path if origin is _Origin.REMOTE else raw.path
         result = get_error_message(raw.result)
@@ -115,13 +119,15 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
                 path=event_path,
                 result=result,
                 detail=tidy_detail(detail),
-                caller=NO_CALL_PATH if origin is _Origin.PARENT else maps[position].call_path(raw.stacktrace),
+                caller=NO_CALL_PATH if origin is _Origin.OTHER else maps[position].call_path(raw.stacktrace),
                 time=raw.date_filetime,
+                address=address,
             )
         )
     run.end_time = events.end_time
     run.event_classes = frozenset(events.classes)
     run.has_stacks = any(event.caller.frames for event in run.events)
+    run.undecoded = frozenset(events.undecoded)
     if not run.has_stacks:
         run.warnings.append(f"{run.label}: no usable stack traces, so call sites are not shown")
     if events.unreadable:
@@ -134,30 +140,59 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
 def _open(path: Path, data: mmap.mmap) -> PMLStreamReader:
     """Check the sizes a damaged or crafted file could lie about, then let procmon-parser read the tables."""
     try:
-        count = _NUMBER.unpack_from(data, _EVENT_COUNT_AT)[0]
-        if count * _BYTES_PER_OFFSET > len(data):
-            raise InputError(f"{path.name}: damaged PML file: it promises more events than it can hold")
-        strings = struct.unpack_from("<Q", data, _EVENT_COUNT_AT + 36)[0]
-        if strings and _longest_text(data, strings) > _MAX_TEXT:
-            raise InputError(f"{path.name}: damaged PML file: impossible text length")
+        _check_sizes(data, Header(data))
+        data.seek(0)
         return PMLStreamReader(data)
-    except PMLError as error:
+    except (PMLError, NotImplementedError) as error:
         if "closed cleanly" in str(error):
             raise InputError(
-                f"{path.name}: Procmon was not closed properly while it wrote this log. Stop it with "
+                f"{path}: Procmon was not closed properly while it wrote this log. Stop it with "
                 "File > Exit or Procmon.exe /Terminate before you copy the log or reset the machine."
             ) from error
-        raise InputError(f"{path.name}: not a readable PML file: {error}") from error
+        raise InputError(f"{path}: not a readable PML file: {error}") from error
     except _DECODE_ERRORS as error:
-        raise InputError(f"{path.name}: damaged or incomplete PML file, maybe a copy that was cut off") from error
+        raise InputError(f"{path}: damaged or incomplete PML file, maybe a copy that was cut off") from error
 
 
-def _longest_text(data: mmap.mmap, table: int) -> int:
+def _check_sizes(data: mmap.mmap, header: Header) -> None:
+    """Refuse tables that promise more than the file can hold.
+
+    In a crafted file many entries can point to the same text or to the same list of modules. procmon-parser
+    reads it anew for each of them, so without this check it could be busy for minutes with 100 KB.
+    """
+    if header.number_of_events * _BYTES_PER_OFFSET > len(data):
+        raise PMLError("it promises more events than it can hold")
+    total = 0
+    for length in _text_lengths(data, header):
+        total += length
+        if length > _MAX_TEXT or total > len(data) or length % 2:  # an odd one puts the parser out of step
+            raise PMLError("impossible text length")
+    count_at = 104 if header.is_64bit else 100  # where a process record has the number of its modules
+    records = _process_records(data, header.process_table_offset)
+    if sum(_NUMBER.unpack_from(data, at + count_at)[0] for at in records) * _BYTES_PER_MODULE > len(data):
+        raise PMLError("it promises more modules than it can hold")
+
+
+def _text_lengths(data: mmap.mmap, header: Header) -> Iterator[int]:
+    """Bytes of every text in the tables of strings, of host names and of port names."""
+    table = header.strings_table_offset
     count = _NUMBER.unpack_from(data, table)[0]
-    if count * _NUMBER.size > len(data):
-        raise struct.error
-    offsets = struct.unpack_from(f"<{count}I", data, table + _NUMBER.size)
-    return max((_NUMBER.unpack_from(data, table + offset)[0] for offset in offsets), default=0)
+    for offset in struct.unpack_from(f"<{count}I", data, table + _NUMBER.size):
+        yield _NUMBER.unpack_from(data, table + offset)[0]
+    position = header.hosts_and_ports_tables_offset
+    for key_size in (16, 4):  # an IP address, a port with its protocol
+        count = _NUMBER.unpack_from(data, position)[0]
+        position += _NUMBER.size
+        for _ in range(count):
+            length = _NUMBER.unpack_from(data, position + key_size)[0]
+            yield length
+            position += key_size + _NUMBER.size + length
+
+
+def _process_records(data: mmap.mmap, table: int) -> list[int]:
+    count = _NUMBER.unpack_from(data, table)[0]
+    offsets = struct.unpack_from(f"<{count}I", data, table + _NUMBER.size * (1 + count))  # behind the process numbers
+    return [table + offset for offset in offsets]
 
 
 def _link_parents(path: Path, data: mmap.mmap, table: int, processes: list[Process]) -> dict[int, int]:
@@ -167,12 +202,10 @@ def _link_parents(path: Path, data: mmap.mmap, table: int, processes: list[Proce
     Parent PIDs cannot replace it: PIDs are reused, and in a virtual machine that corrects
     its clock a parent can seem to start after its child.
     """
-    count = _NUMBER.unpack_from(data, table)[0]
-    offsets = struct.unpack_from(f"<{count}I", data, table + _NUMBER.size * (1 + count))
-    links = [_PROCESS_LINKS.unpack_from(data, table + offset) for offset in offsets]
+    links = [_PROCESS_LINKS.unpack_from(data, record) for record in _process_records(data, table)]
     numbers = {number: i for i, (number, _, _, _) in enumerate(links)}
     if len(numbers) != len(processes):
-        raise InputError(f"{path.name}: damaged PML file: the process table contradicts itself")
+        raise InputError(f"{path}: damaged PML file: the process table contradicts itself")
     for i, (_, _, parent_pid, parent_number) in enumerate(links):
         parent = numbers.get(parent_number, i)
         if parent != i and processes[parent].pid == parent_pid:
@@ -184,8 +217,19 @@ class _Origin(Enum):
     """Whose thread made an event. Its thread ID and its stack belong to that process."""
 
     OWN = "own"
-    PARENT = "parent"  # the start of a process and its first thread are the work of the parent
+    OTHER = "other"  # the parent starts a process and its first thread, a service can start a child for a program
     REMOTE = "remote"  # a process in scope created a thread inside another process
+
+
+class _Head(NamedTuple):
+    """What an event says without its Detail."""
+
+    row: int
+    offset: int  # of the event in the file
+    detail: int  # offset of its Detail
+    process: int
+    tid: int
+    operation: tuple[int, int]  # class and number
 
 
 class _Found(NamedTuple):
@@ -193,6 +237,7 @@ class _Found(NamedTuple):
     position: int  # process that the event is attributed to
     event: Any
     origin: _Origin
+    address: str
 
 
 class _Events:
@@ -205,7 +250,9 @@ class _Events:
         self._members = members
         self._fallback: PMLStreamReader | None = None
         self._pointer = 8 if reader.header.is_64bit else 4
+        self._computer: str = reader.header.computer_name.lower()
         self.unreadable = 0
+        self.undecoded: set[str] = set()  # operations of unreadable events, as far as they are known
         self.without_detail = 0
         self.end_time = 0
         self.classes: set[str] = set()
@@ -213,44 +260,58 @@ class _Events:
     def __iter__(self) -> Iterator[_Found]:
         owner: dict[int, int] = {}  # TID -> process
         starting: set[int] = set()  # processes that still wait for their first thread
-        previous = 0
-        for row, offset in enumerate(self._reader.events_offsets, 1):
-            try:
-                head = _HEAD.unpack_from(self._data, offset)
-            except struct.error:
-                self.unreadable += 1
-                continue
-            number, tid, group, operation, _, _, _, time, _, depth, _, size, _ = head
-            process = self._numbers.get(number, -1)
-            if offset <= previous or size > _MAX_TEXT or process < 0:
-                self.unreadable += 1
-                continue
-            previous = offset
-            self.end_time = max(self.end_time, time)
-            if group in _CLASSES:
-                self.classes.add(_CLASSES[group])
+        for row, offset, detail, process, tid, operation in self._heads():
             origin, actor = _Origin.OWN, process
-            if group == _PROCESS_CLASS and operation == _PROCESS_START:
-                origin = _Origin.PARENT
+            is_foreign = owner.get(tid, process) != process
+            if operation == _PROCESS_START:
+                origin = _Origin.OTHER
                 starting.add(process)
-            elif group == _PROCESS_CLASS and operation == _THREAD_CREATE:
+            elif operation == _PROCESS_CREATE:  # says nothing about the thread, which can be one of a service (UAC)
+                origin = _Origin.OTHER if is_foreign else _Origin.OWN
+            elif operation == _THREAD_CREATE:
                 if process in starting:
-                    origin = _Origin.PARENT
+                    origin = _Origin.OTHER
                     starting.remove(process)
-                elif owner.get(tid, process) != process:
+                elif is_foreign:
                     origin, actor = _Origin.REMOTE, owner[tid]
-                self._claim(owner, offset + _HEAD.size + depth * self._pointer, process)
+                self._claim(owner, detail, process)
             elif tid:
                 owner[tid] = process
             if origin is _Origin.REMOTE and actor not in self._members:
-                origin, actor = _Origin.PARENT, process  # somebody else reached into the program
+                origin, actor = _Origin.OTHER, process  # somebody else reached into the program
             if actor not in self._members:
                 continue
             event = self._decode(offset)
             if event is None:
                 self.unreadable += 1
-            else:
-                yield _Found(row, actor, event, origin)
+                continue
+            address = self._address(detail, event.path) if operation[0] == _NETWORK else ""
+            yield _Found(row, actor, event, origin, address)
+
+    def _heads(self) -> Iterator[_Head]:
+        """The events of all processes. No two may share bytes: crafted ones could all refer to the same long data."""
+        data = self._data
+        free = 0  # where the last event ended
+        left = len(data)  # bytes for extra data, which does not have to lie next to its event
+        ends = chain(self._reader.events_offsets, [self._reader.header.events_offsets_array_offset])
+        for row, (offset, end) in enumerate(pairwise(ends), 1):
+            try:
+                number, tid, group, kind, _, _, _, time, _, depth, _, size, extra = _HEAD.unpack_from(data, offset)
+                extra_size = _SHORT.unpack_from(data, offset + extra)[0] if extra else 0
+            except struct.error:
+                self.unreadable += 1
+                continue
+            process = self._numbers.get(number, -1)
+            detail = offset + _HEAD.size + depth * self._pointer
+            if offset < free or detail + size > end or size > _MAX_TEXT or extra_size > left or process < 0:
+                self.unreadable += 1
+                continue
+            free = detail + size
+            left -= extra_size
+            self.end_time = max(self.end_time, time)
+            if group in _CLASSES:
+                self.classes.add(_CLASSES[group])
+            yield _Head(row, offset, detail, process, tid, (group, kind))
 
     def _claim(self, owner: dict[int, int], detail: int, process: int) -> None:
         with suppress(struct.error):  # the event is counted as unreadable when it is decoded
@@ -268,10 +329,28 @@ class _Events:
             event = self._fallback.get_event_at_offset(offset)
         except _DECODE_ERRORS:
             return None
-        if _operation(event) == "QueryDirectory":  # without Detail its path lacks the search pattern
+        if needs_detail(operation := _operation(event)):
+            self.undecoded.add(operation)
             return None
         self.without_detail += 1
         return event
+
+    def _address(self, detail: int, shown: str) -> str:
+        """Both ends of a connection as numbers, or "" when Procmon shows just that. Not every log has the names."""
+        flags, source, target, source_port, target_port = _ENDS.unpack_from(self._data, detail)
+        source_name, _, target_name = shown.partition(" -> ")
+        source, target = self._host(source, flags & 1, source_name), self._host(target, flags & 2, target_name)
+        address = f"{source}:{source_port} -> {target}:{target_port}"
+        return "" if address == shown else address
+
+    def _host(self, ip: bytes, is_ipv4: int, shown: str) -> str:
+        """An IP address the way procmon-parser writes one without a name.
+
+        The own computer has another address in every network, so its name says more.
+        """
+        if shown.partition(":")[0].partition(".")[0][:_LONGEST_COMPUTER_NAME].lower() == self._computer:
+            return self._computer
+        return str(IPv4Address(ip[:4])) if is_ipv4 else ":".join(f"{part:x}" for part in struct.unpack(">8H", ip))
 
 
 def _process(raw: Any) -> Process:

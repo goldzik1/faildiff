@@ -9,8 +9,18 @@ from __future__ import annotations
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
-from .details import ENTRIES, ENTRY_SEPARATOR, LAST_CHANGE, compared_fields, is_bookkeeping, operation_of, outcome
-from .model import Run, whole_number
+from .details import (
+    ENTRIES,
+    ENTRY_SEPARATOR,
+    LAST_CHANGE,
+    compared_fields,
+    is_bookkeeping,
+    is_network,
+    listed_folder,
+    operation_of,
+    outcome,
+)
+from .model import Event, Run, whole_number
 from .normalize import Masked, Normalizer, Places, arguments, shape
 
 # A field with more distinct values than this is not compared. Listings of big directories are.
@@ -70,6 +80,30 @@ class Thread:
     events: list[int] = field(default_factory=list)
 
 
+class _Listings:
+    """Requests that belong to one listing of a folder.
+
+    FindFirstFile gets one name, FindNextFile the others, and Procmon shows the search pattern only for the
+    first request. How the names are spread depends on what is in the folder, so all count as one operation.
+    """
+
+    def __init__(self) -> None:
+        self._open: dict[tuple[int, int | None, str], str] = {}  # folder that a thread lists -> path with the pattern
+
+    def path_of(self, event: Event) -> str:
+        if event.operation == "CloseFile" and self._open:
+            self._open.pop((event.process, event.tid, event.path.lower()), None)
+        if event.operation != "QueryDirectory":
+            return event.path
+        place = (event.process, event.tid, listed_folder(event.path, event.detail))
+        if event.detail and event.detail.get("Filter"):
+            self._open[place] = event.path
+        path = self._open.get(place, event.path)
+        if event.result != "SUCCESS":  # there are no more files
+            self._open.pop(place, None)
+        return path
+
+
 class Prepared:
     def __init__(self, run: Run, places: Places | None = None, *, with_details: bool = True):
         """`with_details`: every log of the comparison has a Detail column, so it may be part of an operation's name."""
@@ -107,14 +141,18 @@ class Prepared:
     def _collect_spots(self) -> None:
         mask = self.normalizer.mask
         numbers: dict[tuple[int, str, str], int] = {}
+        listings = _Listings()
         for position, event in enumerate(self.run.events):
-            operation = operation_of(event) if self._with_details else event.operation
-            key = (event.process, operation, event.path.lower())
+            operation, path = event.operation, event.path
+            if self._with_details:
+                operation, path = operation_of(event), listings.path_of(event)
+            text = event.address or path  # not every log has the names, and one name can have several addresses
+            key = (event.process, operation, text.lower())
             number = numbers.get(key)
             if number is None:
                 number = numbers[key] = len(self.spots)
-                path = mask(event.path, network=operation.startswith(("TCP ", "UDP ")))
-                self.spots.append(Spot(event.process, operation, path, is_bookkeeping(event.path, event.caller)))
+                masked = mask(text, network=is_network(operation))
+                self.spots.append(Spot(event.process, operation, masked, is_bookkeeping(event.path, event.caller)))
             self.spot_of.append(number)
             spot = self.spots[number]
             spot.add(position, event.result)
@@ -164,14 +202,16 @@ class Prepared:
         return event.operation == "Process Start" or _created_thread(event.operation, event.detail) == main[process]
 
     def _main_threads(self) -> dict[int, int]:
-        """TID of the first thread of each process."""
+        """TID of the first thread of each process, or of the first one that did something in the log."""
         main: dict[int, int] = {}
+        born: set[int] = set()
         for event in self.run.events:
-            if event.process in main or event.operation == "Process Start":
-                continue
-            created = _created_thread(event.operation, event.detail)
-            if created or event.tid:
-                main[event.process] = created or event.tid or 0
+            if event.operation == "Process Start":
+                born.add(event.process)
+            elif event.process not in main:
+                is_birth = event.operation == "Thread Create" and event.process in born
+                if tid := _created_thread(event.operation, event.detail) if is_birth else event.tid:
+                    main[event.process] = tid
         return main
 
 

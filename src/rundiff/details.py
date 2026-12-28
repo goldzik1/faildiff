@@ -52,11 +52,21 @@ _QUALIFIERS = {
 }
 
 
+def needs_detail(operation: str) -> bool:
+    """True when an event cannot be identified without Detail. QueryDirectory keeps the search pattern there."""
+    return operation in _QUALIFIERS or operation == "QueryDirectory"
+
+
 def operation_of(event: Event) -> str:
     """The operation together with the parameter that defines it."""
     qualifier = _QUALIFIERS.get(event.operation)
     value = event.detail.get(qualifier) if qualifier and event.detail else None
     return f"{event.operation} ({value})" if value else event.operation
+
+
+def listed_folder(path: str, detail: Mapping[str, str] | None) -> str:
+    """The folder of a QueryDirectory event, in lower case. The path can end with the search pattern."""
+    return path.lower().removesuffix("\\" + (detail or {}).get("Filter", "").lower())
 
 
 def compared_fields(event: Event) -> Mapping[str, str]:
@@ -105,11 +115,15 @@ def is_bookkeeping(path: str, caller: CallPath) -> bool:
     return _BOOKKEEPING.search(path) is not None or "apphelp.dll" in caller.via
 
 
+def is_network(operation: str) -> bool:
+    return operation.startswith(("TCP ", "UDP "))
+
+
 def event_class(operation: str, path: str) -> str:
     """The Procmon toolbar button that records this operation."""
     if operation.startswith("Reg"):
         return "registry"
-    if operation.startswith(("TCP ", "UDP ")):
+    if is_network(operation):
         return "network"
     if operation.startswith(("Process ", "Thread ", "Load Image")):
         return "process"

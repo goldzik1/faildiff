@@ -55,9 +55,7 @@ class Item:
     reasons: dict[str, str]  # in words, for each of the points
     confidence: str
     process: str
-    started_as: list[
-        str
-    ]  # command line of the process if it has arguments; the good and the bad one if they really differ
+    started_as: list[str]  # command line with arguments; the good and the bad one if they really differ
     operation: str
     path: str
     changes: list[FieldChange]

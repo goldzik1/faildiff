@@ -162,7 +162,7 @@ Differences with low confidence are listed after all others, however many points
 
 A CSV log without thread IDs and call sites lacks the evidence for 25 of the points, so its
 differences are never rated high. The same holds for network events in every log, because Process
-Monitor records them without a thread and without a call stack.
+Monitor records them without a thread, and most of them without the code that asked for them.
 
 A calibration with zero false differences does not mean that there are no false differences in
 the result. It only says that these good runs agree with each other. Good runs from one computer,

@@ -157,6 +157,22 @@ def test_failure_of_one_server_does_not_excuse_another(lab: Lab) -> None:
     assert (report.items[0].confidence, report.items[0].points.get("unrest", 0)) == ("medium", 0)
 
 
+@pytest.mark.parametrize("operation", ["UDP Send", "TCP Disconnect"])
+def test_servers_that_are_called_from_the_same_code(lab: Lab, operation: str) -> None:
+    """Procmon records these two with a call stack. One function sends everything, whoever gets it."""
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        statistics = [] if log.label == "run2.pml" else [(operation, "192.0.2.10:50122 -> 198.51.100.9:8125")]
+        licence = [] if fails else [(operation, "192.0.2.10:50123 -> 203.0.113.7:1947"), *reads(12, "after")]
+        script(*reads(20), *statistics, *reads(5, "middle"), *licence, status=int(fails))(log)
+
+    items = lab.compare(runs(app), play(app, 9, fails=True)).items
+    licence = next(item for item in items if item.path.endswith("203.0.113.7:1947"))
+    assert (licence.operation, licence.confidence) == (operation, "medium")
+    assert licence.points["unrest"] > -10
+    assert licence.good and licence.good.called_from
+
+
 def test_program_that_gets_another_server_each_time(lab: Lab) -> None:
     """A CSV log can have the name of a server only. A new one is as usual here as a new file name elsewhere."""
     names = {"run1.pml": "oslo", "run2.pml": "rome", "run3.pml": "lima", "run9.pml": "bern"}

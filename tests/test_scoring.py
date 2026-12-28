@@ -197,10 +197,14 @@ def test_missing_steps_are_one_group_up_to_three_common_ones(lab: Lab, between: 
     assert (report.differences, len(report.items)) == (2, groups)
 
 
-def test_new_step_joins_the_change_before_it_without_thread_ids(lab: Lab) -> None:
-    """Its place among the steps of the good runs is only an estimate there."""
-    good = script(*BEFORE, ("CreateFile", FILE), *AFTER)
-    bad = script(*BEFORE, ("CreateFile", FILE, "ACCESS DENIED"), *AFTER[:3], ("WriteFile", OTHER), *AFTER[3:])
+@pytest.mark.parametrize("repeats", [1, 20])
+@pytest.mark.parametrize("between", [0, 1, 2, 3])
+def test_new_step_joins_the_change_before_it_without_thread_ids(lab: Lab, between: int, repeats: int) -> None:
+    """Its place among the steps of the good runs is only an estimate there, also when the program reads in a loop."""
+    before, after = ([step for step in steps for _ in range(repeats)] for steps in (BEFORE, AFTER))
+    here = between * repeats
+    good = script(*before, ("CreateFile", FILE), *after)
+    bad = script(*before, ("CreateFile", FILE, "ACCESS DENIED"), *after[:here], ("WriteFile", OTHER), *after[here:])
     *logs, last = lab.save([*runs(good), play(bad, 9)], csv=True, without=["TID"])
     assert [(item.path, item.nearby) for item in lab.compare(logs, last).items] == [(FILE, 1)]
 

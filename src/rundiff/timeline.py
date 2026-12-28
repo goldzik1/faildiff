@@ -110,7 +110,7 @@ class Timeline:
     def reference_position(self, bad_event: int) -> int:
         """The point of the reference run after which this event of the bad run was added."""
         anchor = self._anchors.get(bad_event)
-        return anchor if anchor is not None else _nearest(self._bad_order, bad_event)
+        return anchor if anchor is not None else _nearest(self._bad_order, bad_event, self._good_order)
 
     def divergence(self, difference: Difference) -> float:
         """How strongly the runs part after this difference, 0 to 1.
@@ -170,7 +170,7 @@ class Timeline:
     def _bad_position(self, difference: Difference) -> int:
         if difference.bad_event is not None:
             return difference.bad_event
-        return _nearest(self._good_order, self.moment(difference).position)
+        return _nearest(self._good_order, self.moment(difference).position, self._bad_order)
 
     def _mark(self, key: Key) -> int:
         return KEPT if any(key in view.facts for view in self._lens.bad) else LOST
@@ -225,8 +225,15 @@ class Timeline:
         return Ahead(list(marks.values()))
 
 
-def _nearest(order: list[tuple[int, int]], position: int) -> int:
-    """Translate a position with the help of the shared operations just before it."""
+def _nearest(order: list[tuple[int, int]], position: int, other_order: list[tuple[int, int]]) -> int:
+    """Translate a position with the help of the shared operations just before it.
+
+    The last of them is the place, unless it is far from the others: then another thread did it at another moment.
+    Far is a matter of the operations in between. One of them can stand for thousands of events.
+    """
     end = bisect_right(order, (position, float("inf")))
-    neighbours = [other for _, other in order[max(0, end - _NEIGHBOURS) : end]]
-    return median_low(neighbours) if neighbours else 0
+    ranks = [bisect_left(other_order, (other, -1)) for _, other in order[max(0, end - _NEIGHBOURS) : end]]
+    if not ranks:
+        return 0
+    last = max(rank for rank in ranks if rank <= median_low(ranks) + _NEIGHBOURS)
+    return other_order[last][0]

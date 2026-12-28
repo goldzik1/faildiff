@@ -104,6 +104,18 @@ def test_high_needs_more_points_than_every_false_difference(lab: Lab) -> None:
     assert (main.path, main.confidence) == (r"HKLM\HARDWARE\BIOS", "medium")
 
 
+def test_first_significant_difference_comes_first(lab: Lab) -> None:
+    """Five reads less at the start have more points, but that little happens between good runs as well."""
+    setting = ("RegQueryValue", r"HKLM\Software\Acme\Mode")
+    good = script(*reads(5, "splash"), *reads(20), (*setting, {"Data": "on"}), *reads(20, "after"))
+    bad = script(*reads(20), (*setting, {"Data": "off"}), *reads(20, "after"))
+    *logs, last = lab.save([*runs(good), play(bad, 9)], csv=True, without=["TID"])
+    report = lab.compare(logs, last)
+    assert [(item.kind, item.confidence) for item in report.items] == [("DETAIL_CHANGED", "medium"), ("MISSING", "low")]
+    assert report.items[0].score < report.items[1].score
+    assert report.is_significant and "Data is off instead of on" in report.headline
+
+
 def test_known_noise_never_comes_first(lab: Lab) -> None:
     """In every run another file is locked. In the bad run the program stops soon after that, for another reason."""
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from .details import outcome
+from .details import is_network, outcome
 from .differences import Difference, Kind
 from .identity import Key
 from .normalize import NumberedForms, common_form, forms_of
@@ -156,10 +156,11 @@ def habits_of(lens: Lens, difference: Difference) -> set[Habit]:
         what += [side for c in difference.changes for side in (c.good and "lost", c.bad and "new") if side]
     elif difference.is_new_failure:
         what = ["failed"]
-    places = {_folder(key.path) or key.path}  # a server is in no folder and does not excuse another one
-    for view in (*lens.good, *lens.bad):
-        if key in view.facts:
-            places |= view.facts[key].callers
+    places = {_folder(key.path) or key.path}
+    if not is_network(key.operation):  # one server does not excuse another, although the same code calls both
+        for view in (*lens.good, *lens.bad):
+            if key in view.facts:
+                places |= view.facts[key].callers
     return {(lens.roles[key.role].name, key.operation, kind.value, *what, place) for place in places}
 
 

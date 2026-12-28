@@ -205,7 +205,8 @@ class Capture:
     ) -> None:
         event = SynthEvent(thread.program.index, thread.tid, op, path, result, detail, stack=stack)
         if op.startswith(("TCP ", "UDP ")):  # Procmon attributes network events to the process only
-            event = replace(event, tid=0, stack=())
+            # Windows records these two while the program is still in the call, and the others later.
+            event = replace(event, tid=0, stack=stack if op in ("UDP Send", "TCP Disconnect") else ())
         if self._waiting is not None:
             self._waiting.append((thread, event, after))
         else:

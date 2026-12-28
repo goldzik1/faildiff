@@ -124,6 +124,13 @@ def test_random_damage_never_raises_anything_else(tmp_path: Path) -> None:
             assert str(error)
 
 
+def test_time_beyond_every_calendar(lab: Lab) -> None:
+    bad = play(APP, 9)
+    for event in bad.writer.events:
+        event.time = 2**63 - 1
+    assert lab.compare(runs(APP), bad).differences == 0
+
+
 def test_events_behind_procmons_default_filter_are_dropped(lab: Lab) -> None:
     """One log was saved with "all events", the others through the filter."""
     extra = [

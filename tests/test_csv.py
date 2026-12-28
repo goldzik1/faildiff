@@ -200,6 +200,26 @@ def test_detail_is_split_at_known_field_names(text: str, fields: dict[str, str])
     assert parse_detail(text) == fields
 
 
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("Exit Status: 0", "Exit Status: \u00b2"),
+        ("Exit Status: 0", f"Exit Status: {'9' * 5000}"),
+        ("Length: 700", f"Length: {'9' * 5000}"),
+        ("Thread ID: ", "Thread ID: \u00b2"),
+        ("Command line: ", f"Command line: S-1-5-21-1-2-3-{'9' * 5000} "),
+    ],
+)
+def test_number_that_is_none(lab: Lab, old: str, new: str) -> None:
+    """`int()` raises for more than 4300 digits and for characters that str.isdigit() accepts."""
+    app = script(*reads(5), ("RegQueryValue", r"HKCU\Acme\Key", {"Type": "REG_BINARY", "Data": bytes(700)}))
+    bad = lab.save([play(app, 9)], csv=True)[0]
+    text = bad.read_text("utf-8-sig")
+    assert old in text
+    bad.write_text(text.replace(old, new), "utf-8-sig")
+    assert lab.compare(lab.save(runs(app), csv=True), bad).good
+
+
 def test_mixing_formats_works_without_details(lab: Lab) -> None:
     good = [*lab.save(runs(acme, 2)), *lab.save(runs(acme, 1, first=3), csv=True)]
     report = lab.compare(good, play(acme, 9, failure="config"))

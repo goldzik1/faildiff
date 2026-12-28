@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TICKS_PER_SECOND = 10_000_000
+_LONGEST_NUMBER = 20  # digits of a 64-bit number
 
 
 class InputError(Exception):
@@ -17,6 +18,13 @@ class InputError(Exception):
 def counted(number: int, noun: str) -> str:
     """ "1 event", "2 events": for messages."""
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+
+
+def whole_number(text: str) -> int | None:
+    """The number a log field holds, or None. A log can hold anything: "²" counts as a digit, and int() has a limit."""
+    digits = text.strip()
+    is_number = digits.isascii() and digits.removeprefix("-").isdigit() and len(digits) <= _LONGEST_NUMBER
+    return int(digits) if is_number else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,10 +130,12 @@ class Run:
     included: frozenset[int] = frozenset()  # processes added with --include-process
     host: Host = field(default_factory=Host)
     has_threads: bool = True
+    has_details: bool = True
     has_stacks: bool = True
     has_date: bool = False  # event times are absolute, not only a time of day
     total_events: int = 0
     end_time: int = 0  # time of the last event of the whole log
     event_classes: frozenset[str] = frozenset()  # recorded anywhere in the log, by any process
     dropped: Counter[str] = field(default_factory=Counter)
+    undecoded: frozenset[str] = frozenset()  # operations of which some events are missing, their Detail was unreadable
     warnings: list[str] = field(default_factory=list)

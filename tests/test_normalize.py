@@ -33,6 +33,7 @@ def rules(
         (r"HKU\.DEFAULT\Software\X", r"hku\.default\software\x"),
         (rf"C:\$Recycle.Bin\{SID}-1001", r"c:\$recycle.bin\<sid>"),
         (rf"HKLM\SAM\{SID}-500", r"hklm\sam\<machine>-500"),
+        (rf"HKLM\SAM\{SID}-{'9' * 5000}", r"hklm\sam\<sid>"),
         (r"HKLM\System\ControlSet001\Services", r"hklm\system\currentcontrolset\services"),
         (r"C:\ProgramData\SYNTH-PC.lic", r"c:\programdata\<host>.lic"),
         (r"C:\Data\kim\x", r"c:\data\<user>\x"),

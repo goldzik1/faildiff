@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ..details import ENTRIES, ENTRY_SEPARATOR, EXIT_STATUS
-from ..model import InputError, Process, Run
+from ..model import InputError, Process, Run, whole_number
 from ..scope import Selection
 
 _NTFS_FILES = (
@@ -61,8 +61,8 @@ def tidy_detail(fields: Mapping[str, str]) -> dict[str, str] | None:
             tidy[name] = value
     if entries:
         tidy[ENTRIES] = ENTRY_SEPARATOR.join(entries)
-    length = tidy.get("Length", "")
-    if tidy.get("Type") == "REG_BINARY" and length.isdigit() and int(length) > _RECORDED_BINARY:
+    length = whole_number(tidy.get("Length", "")) or 0
+    if tidy.get("Type") == "REG_BINARY" and length > _RECORDED_BINARY:
         start = " ".join(tidy.get("Data", "").split()[:_RECORDED_BINARY])
         tidy["Data"] = f"{start} ... ({length} bytes, only the first {_RECORDED_BINARY} are recorded)"
     return tidy

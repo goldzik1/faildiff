@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ..details import event_class
-from ..model import TICKS_PER_SECOND, Event, InputError, Process, Run, counted
+from ..model import TICKS_PER_SECOND, Event, InputError, Process, Run, counted, whole_number
 from ..scope import Selection, select
 from .common import background_reason, environment, finish, require_target, tidy_detail
 
@@ -88,11 +88,6 @@ def _ticks(clock: str) -> int | None:
     return ((hours * 60 + int(minute)) * 60 + int(second)) * TICKS_PER_SECOND + int((fraction or "0").ljust(7, "0"))
 
 
-def _number(text: str) -> int | None:
-    text = text.strip()
-    return int(text) if text.isascii() and text.isdigit() and len(text) < 19 else None
-
-
 class _Rows:
     """Numbered rows of the file as {lower-case column: value}. Rows that are cut off or have no PID are skipped."""
 
@@ -116,7 +111,7 @@ class _Rows:
                     )
                 for number, values in enumerate(reader, 1):
                     row = dict(zip(self.columns, values))
-                    if len(values) >= len(self.columns) and _number(row["pid"]) is not None:
+                    if len(values) >= len(self.columns) and whole_number(row["pid"]) is not None:
                         yield number, row
                     elif values:
                         self.skipped += 1
@@ -134,7 +129,7 @@ class _ProcessTable:
         self._begun: set[int] = set()
 
     def owner(self, row: dict[str, str], detail: dict[str, str], order: int) -> int:
-        pid = _number(row["pid"]) or 0
+        pid = whole_number(row["pid"]) or 0
         name, operation = row["process name"], row["operation"]
         index = self._live.get(pid)
         if index is not None and (
@@ -153,9 +148,9 @@ class _ProcessTable:
                 process.current_directory = detail.get("Current directory", "")
                 process.environment = environment(detail.get("Environment", ""))
                 if process.parent is None:
-                    process.parent = self._live.get(_number(detail.get("Parent PID", "")) or -1)
-        elif operation == "Process Create" and detail and _number(detail.get("PID", "")) is not None:
-            self._announced[int(detail["PID"])] = (index, row["path"], detail.get("Command line", ""))
+                    process.parent = self._live.get(whole_number(detail.get("Parent PID", "")) or -1)
+        elif operation == "Process Create" and (child := whole_number(detail.get("PID", ""))) is not None:
+            self._announced[child] = (index, row["path"], detail.get("Command line", ""))
         elif operation == "Load Image" and row["path"].rpartition("\\")[2].lower() == name.lower():
             process.image_path = process.image_path or row["path"]
         return index
@@ -163,7 +158,7 @@ class _ProcessTable:
     def _add(self, pid: int, name: str, row: dict[str, str], order: int) -> int:
         parent, image, line = self._announced.pop(pid, (None, "", ""))
         if parent is None:
-            parent = self._live.get(_number(row.get("parent pid", "")) or -1)
+            parent = self._live.get(whole_number(row.get("parent pid", "")) or -1)
         self.processes.append(
             Process(
                 pid=pid,
@@ -230,7 +225,7 @@ def load_csv(path: Path, selection: Selection) -> Run:
             Event(
                 row=number,
                 process=owner,
-                tid=_number(row.get(tid_column, "")) if tid_column else None,
+                tid=whole_number(row.get(tid_column, "")) if tid_column else None,
                 operation=operation,
                 path=target,
                 result=result,

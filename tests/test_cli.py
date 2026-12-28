@@ -69,6 +69,28 @@ def test_problem_with_the_input_is_one_line(good: list[str], bad: str, capsys: p
         assert output.err.count("\n") == 1
 
 
+def test_crash_does_not_look_like_a_difference(
+    good: list[str], bad: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python ends with exit code 1 after an exception. Here that means "difference found"."""
+
+    def compare(*_: object) -> None:
+        raise ValueError("C:\\Users\\kim\\secret.txt \x1b[2J")
+
+    monkeypatch.setattr("rundiff.cli.compare", compare)
+    monkeypatch.delenv("RUNDIFF_DEBUG", raising=False)
+    arguments = ["compare", "--good", *good, "--bad", bad, "--process", "app.exe"]
+    assert main(arguments) == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err.startswith("rundiff: internal error, ValueError in cli.py line ")
+    assert output.err.count("\n") == 1
+    assert "kim" not in output.err
+    monkeypatch.setenv("RUNDIFF_DEBUG", "1")
+    with pytest.raises(ValueError, match="kim"):
+        main(arguments)
+
+
 def test_json_file(good: list[str], bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     target = tmp_path / "report.json"
     arguments = ["compare", "--good", *good, "--bad", bad, "--process", "app.exe", "--json"]

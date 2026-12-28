@@ -8,6 +8,7 @@ import glob
 import os
 import shutil
 import sys
+import traceback
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -48,7 +49,24 @@ def main(arguments: Sequence[str] | None = None) -> int:
         return _compare(options)
     except InputError as error:
         print(f"rundiff: {safe(str(error))}", file=sys.stderr)
-        return EXIT_ERROR
+    except KeyboardInterrupt:
+        print("rundiff: interrupted", file=sys.stderr)
+    except Exception as error:  # Python would exit with 1, which means "difference found"
+        if os.environ.get("RUNDIFF_DEBUG"):
+            raise
+        print(
+            f"rundiff: internal error, {_place(error)}. Please report it. RUNDIFF_DEBUG=1 shows the traceback, "
+            "which can contain names from the logs.",
+            file=sys.stderr,
+        )
+    return EXIT_ERROR
+
+
+def _place(error: Exception) -> str:
+    """Kind of the error and the last line of rundiff that was reached."""
+    package = Path(__file__).parent
+    lines = [step for step in traceback.extract_tb(error.__traceback__) if Path(step.filename).is_relative_to(package)]
+    return f"{type(error).__name__} in {Path(lines[-1].filename).name} line {lines[-1].lineno}"
 
 
 def _parser() -> argparse.ArgumentParser:

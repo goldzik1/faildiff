@@ -10,7 +10,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from .details import ENTRIES, ENTRY_SEPARATOR, compared_fields, is_bookkeeping, operation_of, outcome
-from .model import Run
+from .model import Run, whole_number
 from .normalize import Masked, Normalizer, Places, arguments, shape
 
 # A field with more distinct values than this is not compared. Listings of big directories are.
@@ -164,4 +164,4 @@ class Prepared:
 
 def _created_thread(operation: str, detail: object) -> int:
     text = detail.get("Thread ID", "") if operation == "Thread Create" and isinstance(detail, dict) else ""
-    return int(text) if text.isdigit() else 0
+    return whole_number(text) or 0

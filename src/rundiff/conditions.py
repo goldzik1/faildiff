@@ -19,6 +19,7 @@ from .views import Lens
 _NAMED_FILES = 5
 _BROAD = frozenset({"Computer", "Windows", "User", "Integrity", "Program build", "Architecture"})
 _UNSET = "\0"
+_END_OF_CALENDAR = 2_650_000_000_000_000_000  # ticks from 1601 to the year 9998
 
 
 @dataclass(slots=True)
@@ -87,7 +88,9 @@ def _architecture(run: Run) -> str:
 
 def _date(run: Run) -> str:
     ticks = run.events[0].time if run.has_date and run.events else 0
-    return f"{datetime(1601, 1, 1) + timedelta(microseconds=ticks // 10):%Y-%m-%d} UTC" if ticks else ""
+    if not 0 < ticks < _END_OF_CALENDAR:
+        return ""
+    return f"{datetime(1601, 1, 1) + timedelta(microseconds=ticks // 10):%Y-%m-%d} UTC"
 
 
 _ATTRIBUTES: tuple[tuple[str, Callable[[Run], str]], ...] = (

@@ -19,7 +19,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from .model import Run
+from .model import Run, whole_number
 
 
 class Token(NamedTuple):
@@ -173,8 +173,9 @@ class Normalizer:
 
 def _account(match: re.Match[str]) -> str:
     sid = match.group()
-    rid = sid.rpartition("-")[2]
-    return f"<machine>-{rid}" if sid.startswith("s-1-5-21") and int(rid) < _FIRST_USER_RID else "<sid>"
+    rid = whole_number(sid.rpartition("-")[2])
+    is_built_in = sid.startswith("s-1-5-21") and rid is not None and rid < _FIRST_USER_RID
+    return f"<machine>-{rid}" if is_built_in else "<sid>"
 
 
 def _own_folders(run: Run) -> Iterable[tuple[str, str]]:
@@ -221,7 +222,7 @@ def _endpoints(text: str) -> str:
     ends = []
     for own, address in (("<host>", local), ("", remote)):
         host, _, port = address.rpartition(":")
-        if port.isdigit() and int(port) >= _EPHEMERAL_PORT:
+        if (whole_number(port) or 0) >= _EPHEMERAL_PORT:
             port = "<port>"
         ends.append(f"{own or host}:{port}")
     return " -> ".join(ends)

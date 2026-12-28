@@ -303,6 +303,6 @@ def _text(name: str, value: Any) -> str:
         return ("\n" if name == "Environment" else ", ").join(map(str, value))
     if isinstance(value, int) and name in _HEX_FIELDS:
         return f"0x{value:x}"
-    if name == "Exit Status" and value >= 0x8000_0000:
+    if name == "Exit Status" and isinstance(value, int) and value >= 0x8000_0000:
         value -= 0x1_0000_0000
     return str(value)

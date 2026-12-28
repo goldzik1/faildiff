@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .details import EXIT_STATUS
-from .model import TICKS_PER_SECOND, Run
+from .model import TICKS_PER_SECOND, Run, whole_number
 
 _SILENCE = 5  # seconds without any event before it is worth mentioning
 
@@ -55,9 +55,10 @@ def endings_of(run: Run) -> list[Ending]:
 
 
 def describe_exit(status: str) -> str:
-    if not status.lstrip("-").isdigit():
+    number = whole_number(status)
+    if number is None:
         return "exited, code not recorded"
-    code = int(status) & 0xFFFF_FFFF
+    code = number & 0xFFFF_FFFF
     meaning = _MEANINGS.get(code)
     return f"exit code {f'0x{code:08X}' if code >= _FIRST_STATUS else code}" + (f" ({meaning})" if meaning else "")
 

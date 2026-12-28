@@ -67,7 +67,15 @@ def test_default_columns_are_enough(lab: Lab) -> None:
     assert lab.comparison and lab.comparison.analysis.sequences is None
 
 
-def test_children_are_found_without_the_parent_column(lab: Lab) -> None:
+@pytest.mark.parametrize("source", ["Process Create", "Process Start", "Parent PID"])
+def test_children_are_found_by_any_trace_of_their_parent(lab: Lab, source: str) -> None:
+    """Its request to start them, their own first event, or the column. A filter can hide the first two."""
+
+    def keep(rows: list[Row]) -> list[Row]:
+        hidden = {"Process Create", "Process Start"} - {source}
+        columns = (*BASIC, source) if source == "Parent PID" else BASIC
+        return only(columns)([row for row in rows if row["Operation"] not in hidden])
+
     def app(log: Capture, *, result: str = "SUCCESS") -> None:
         parent = log.start()
         child = log.start(r"C:\Acme\helper.exe", by=parent)
@@ -75,8 +83,8 @@ def test_children_are_found_without_the_parent_column(lab: Lab) -> None:
         child.exit()
         parent.exit()
 
-    good = [rewrite(path, only(BASIC)) for path in lab.save(runs(app), csv=True)]
-    bad = rewrite(lab.save([play(app, 9, result="ACCESS DENIED")], csv=True)[0], only(BASIC))
+    good = [rewrite(path, keep) for path in lab.save(runs(app), csv=True)]
+    bad = rewrite(lab.save([play(app, 9, result="ACCESS DENIED")], csv=True)[0], keep)
     report = lab.compare(good, bad)
     assert [(item.process, item.path) for item in report.items] == [("app.exe > helper.exe", r"C:\Acme\data.db")]
 
@@ -182,6 +190,28 @@ def test_missing_detail_column_is_noted(lab: Lab) -> None:
     run = load(rewrite(lab.save([play(acme, 1)], csv=True)[0], only(BASIC[:-1])))
     assert not run.has_details
     assert "run1.csv: no Detail column, so details are not compared for this log" in run.warnings
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        '"other.exe","4","ReadFile","C:\\x","SUCCESS",""',
+        '"cmd.exe","8","Process Create","C:\\app.exe","SUCCESS","PID: 4, Command line: app.exe"',
+        '"app.exe","4","Process Start","","SUCCESS","Parent PID: 8, Command line: app.exe"',
+    ],
+    ids=["another program had it", "a second start is requested", "a second start begins"],
+)
+def test_process_id_that_is_used_again(tmp_path: Path, between: str) -> None:
+    """A CSV has no process table. Taken for one process, the second run of the program would continue the first."""
+    header = '"Process Name","PID","Operation","Path","Result","Detail"'
+    start = '"app.exe","4","Process Start","","SUCCESS","Parent PID: 8, Command line: app.exe"'
+    before, after = (f'"app.exe","4","ReadFile","C:\\{name}","SUCCESS",""' for name in "ab")
+    path = tmp_path / "log.csv"
+    path.write_text("\n".join([header, start, before, between, after]))
+    run = load(path)
+    owners = {event.path: event.process for event in run.events}
+    assert len(run.targets) == 2
+    assert owners["C:\\a"] != owners["C:\\b"]
 
 
 def test_numbers_and_times_of_another_country(lab: Lab) -> None:
@@ -361,3 +391,11 @@ def test_mixing_formats_works_with_names_of_servers(lab: Lab) -> None:
         log.start().main.do("TCP Connect", "192.0.2.10:50123 -> 203.0.113.7:443")
 
     assert lab.compare(runs(app), lab.save([play(app, 9)], csv=True)[0]).differences == 0
+
+
+def test_details_are_not_compared_between_the_formats(lab: Lab) -> None:
+    def app(log: Capture, *, mode: str = "fast") -> None:
+        script(*reads(5), ("RegQueryValue", r"HKCU\Acme\Mode", {"Type": "REG_SZ", "Data": mode}))(log)
+
+    good = [*lab.save(runs(app, 2)), *lab.save(runs(app, 1, first=3), csv=True)]
+    assert lab.compare(good, play(app, 9, mode="slow")).differences == 0

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import string
 from typing import Any
 
 import pytest
 
 from conftest import Lab
 from rundiff.report.content import Report
+from rundiff.report.terminal import render_terminal
 from synth import Capture, play, reads, runs, script
 
 BIOS = r"HKLM\HARDWARE\Description\System\SystemBiosVersion"
@@ -30,6 +32,7 @@ def test_other_registry_data_before_the_runs_part(lab: Lab) -> None:
     assert (main.changes[0].good, main.changes[0].bad) == (["ALASKA - 1072009"], ["VBOX - 1"])
     assert main.summary == f"RegQueryValue {BIOS}: Data is VBOX - 1 instead of ALASKA - 1072009."
     assert report.split and report.split.is_explained
+    assert "ALASKA - 1072009  ->  VBOX - 1" in render_terminal(report)
 
 
 def test_answer_from_windows_counts_more_than_a_choice_of_the_program(lab: Lab) -> None:
@@ -41,9 +44,11 @@ def test_answer_from_windows_counts_more_than_a_choice_of_the_program(lab: Lab) 
     assert points == {BIOS: 35, BLOB: 15} or (points == {BIOS: 35} and report.items[0].followers == 1)
 
 
-def test_data_that_changes_in_every_run_is_noise(lab: Lab) -> None:
+@pytest.mark.parametrize("constant", [[], [query(BLOB, "header")]], ids=["one answer", "one answer of two"])
+def test_data_that_changes_in_every_run_is_noise(lab: Lab, constant: list[tuple[Any, ...]]) -> None:
     def app(log: Capture) -> None:
-        script(*BEFORE, query(BLOB, f"token {log.random.random()}"), *AFTER)(log)
+        token = "".join(log.random.choices(string.ascii_lowercase, k=12))
+        script(*BEFORE, *constant, query(BLOB, token), *AFTER)(log)
 
     assert lab.compare(runs(app), play(app, 9)).differences == 0
 

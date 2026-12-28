@@ -6,6 +6,8 @@ import random
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from conftest import Lab
 from programs import acme
 from rundiff.compare import compare
@@ -97,6 +99,37 @@ def test_early_end_is_significant_next_to_that_noise(lab: Lab) -> None:
     assert (main.kind, main.path, main.confidence) == ("MISSING", r"C:\Acme\part20.bin", "medium")
     assert main.score < max(fold.strongest for fold in report.calibration)
     assert report.is_significant
+
+
+@pytest.mark.parametrize("same", ["folder", "code"])
+def test_habit_is_known_by_its_folder_or_by_its_code(lab: Lab, same: str) -> None:
+    """As above, but either every file has its own place in the code, or every file has its own folder."""
+
+    def app(log: Capture) -> None:
+        files = []
+        for number in range(12):
+            path = rf"C:\Acme\{number}.db" if same == "folder" else rf"C:\Acme\{number}\data.db"
+            result = "SHARING VIOLATION" if number == int(log.label[3]) else "SUCCESS"
+            files.append(("CreateFile", path, result, {"at": 0x2000 if same == "code" else 0x2000 + number}))
+        script(*reads(10), *files, *reads(10, "after"))(log)
+
+    assert lab.compare(runs(app), play(app, 9)).items[0].points["unrest"] == -10
+
+
+def test_score_that_noise_reaches_as_well_is_low(lab: Lab) -> None:
+    """A good run could not open one file, the bad run could not open another one. Nothing says that this is more."""
+
+    def app(log: Capture, *, locked: str = "") -> None:
+        steps = []
+        for name, at in (("one", 0x1100), ("two", 0x1200)):
+            result = "SHARING VIOLATION" if name == locked else "SUCCESS"
+            steps += [*reads(10, f"before {name}"), ("CreateFile", rf"C:\{name}\data.db", result, {"at": at})]
+        script(*steps, *reads(10, "after"))(log)
+
+    report = lab.compare([play(app, 1), play(app, 2), play(app, 3, locked="one")], play(app, 9, locked="two"))
+    assert report.items[0].score == max(fold.strongest for fold in report.calibration)
+    assert report.items[0].confidence == "low"
+    assert "good runs alone differ from each other" in report.headline
 
 
 def test_real_failure_stands_out_from_that_noise(lab: Lab) -> None:

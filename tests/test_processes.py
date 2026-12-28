@@ -46,6 +46,75 @@ def test_child_that_is_never_started_is_one_difference(lab: Lab) -> None:
     assert report.differences == 1
 
 
+def test_child_that_only_the_bad_run_starts_is_one_difference(lab: Lab) -> None:
+    """A crash handler, for example. What it does itself is not worth fifty lines."""
+
+    def app(log: Capture, *, crashes: bool = False) -> None:
+        parent = log.start()
+        for operation, path in reads(10):
+            parent.main.do(operation, path)
+        if crashes:
+            handler = log.start(r"C:\Windows\System32\WerFault.exe", "-u", by=parent)
+            for operation, path in reads(50, "dump"):
+                handler.main.do(operation, path)
+            handler.exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9, crashes=True))
+    assert report.items[0].operation == "Process Create"
+    assert "The whole process is new" in report.items[0].summary
+    assert report.differences == 1
+
+
+def test_missing_child_takes_its_own_children_along(lab: Lab) -> None:
+    def app(log: Capture, *, starts: bool = True) -> None:
+        parent = log.start()
+        if starts:
+            child = log.start(HELPER, by=parent)
+            log.start(r"C:\Windows\System32\cmd.exe", "/c run", by=child).exit()
+            child.exit()
+        parent.exit()
+
+    assert lab.compare(runs(app), play(app, 9, starts=False)).differences == 1
+
+
+def test_child_with_other_work_is_another_program(lab: Lab) -> None:
+    """Comparing the two step by step would give forty differences and no insight."""
+
+    def app(log: Capture, *, name: str = "backup") -> None:
+        parent = log.start()
+        child = log.start(rf"C:\Acme\{name}.exe", by=parent)
+        for operation, path in reads(20, name):
+            child.main.do(operation, path)
+        child.exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9, name="upload"))
+    text = " ".join(line for item in report.items for line in (item.summary, *item.followed_by))
+    assert report.differences == 2
+    assert "The whole process is missing" in text
+    assert "The whole process is new" in text
+
+
+@pytest.mark.parametrize("has_random_part", [False, True])
+def test_helpers_are_told_apart_by_their_arguments(lab: Lab, has_random_part: bool) -> None:
+    """They do the same work, and in the bad run they start in the other order."""
+
+    def app(log: Capture, *, roles: tuple[str, ...] = ("gpu", "net"), failing: str = "") -> None:
+        parent = log.start()
+        for role in roles:
+            pipe = f" --pipe {''.join(log.random.choices('kqvwxz', k=8))}" if has_random_part else ""
+            child = log.start(HELPER, f"--role {role}{pipe}", by=parent)
+            for operation, path in reads(10):
+                child.main.do(operation, path)
+            child.main.do("CreateFile", r"C:\Acme\lock", "ACCESS DENIED" if role == failing else "SUCCESS")
+            child.exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9, roles=("net", "gpu"), failing="net"))
+    assert [item.process for item in report.items] == ["app.exe > helper.exe #2"]
+
+
 def test_twins_are_told_apart_by_their_work(lab: Lab) -> None:
     """Three helpers with one command line. If the first one is missing, order alone would shift all others."""
 
@@ -107,6 +176,36 @@ def test_process_without_a_path_is_named(lab: Lab) -> None:
     report = lab.compare(runs(app), play(app, 9, starts=False))
     summary = "Process Start of app.exe > helper.exe never happens in the bad run. The whole process is missing"
     assert report.items[0].summary.startswith(summary)
+
+
+def test_program_that_starts_itself_through_another_one(lab: Lab) -> None:
+    """--process fits both. The second one is a descendant of the first, not another start of the program."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        parent = log.start()
+        shell = log.start(r"C:\Windows\System32\cmd.exe", "/c app.exe", by=parent)
+        again = log.start(by=shell)
+        again.main.do("CreateFile", r"C:\Acme\data.db", result)
+        for program in (again, shell, parent):
+            program.exit()
+
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    assert [item.process for item in report.items] == ["app.exe > cmd.exe > app.exe"]
+    assert [end.run for end in report.endings] == ["run1.pml", "run2.pml", "run3.pml", "run9.pml"]
+
+
+def test_program_that_is_started_twice(lab: Lab) -> None:
+    """The second start fails. Both have an exit code of their own."""
+
+    def app(log: Capture, *, status: int = 0) -> None:
+        script(*reads(10))(log)
+        script(*reads(10), *([] if status else reads(10, "more")), status=status)(log)
+
+    report = lab.compare(runs(app), play(app, 9, status=7))
+    endings = {end.run: end.text for end in report.endings}
+    assert (endings["run9.pml, start 1"], endings["run9.pml, start 2"]) == ("exit code 0", "exit code 7")
+    assert report.other_ending == "exit code 7 instead of exit code 0"
+    assert report.items[0].process == "app.exe #2"
 
 
 def test_program_whose_parent_is_not_in_the_log(lab: Lab) -> None:

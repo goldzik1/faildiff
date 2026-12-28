@@ -93,6 +93,18 @@ def test_file_that_is_looked_for_in_vain(lab: Lab) -> None:
     assert main.summary == "plugin.dll is looked for in 5 folders and found in none of them."
 
 
+@pytest.mark.parametrize(
+    "results",
+    [["NAME NOT FOUND", "NAME NOT FOUND", "SUCCESS"], ["ACCESS DENIED"] * 3],
+    ids=["found in the last folder", "locked everywhere"],
+)
+def test_file_that_exists_was_not_looked_for_in_vain(lab: Lab, results: list[str]) -> None:
+    search = [("CreateFile", rf"{folder}\plugin.dll", result) for folder, result in zip(SEARCH_ORDER, results)]
+    report = lab.compare(runs(script(*reads(20))), play(script(*reads(20), *search), 9))
+    assert report.differences == 3
+    assert not any(item.searched for item in report.items)
+
+
 def test_program_that_leaves_without_a_visible_reason(lab: Lab) -> None:
     """A CPUID or timing check leaves no event. All that can be shown is where the runs part."""
 

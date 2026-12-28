@@ -87,6 +87,23 @@ def test_thread_that_dies_at_once_is_still_paired(lab: Lab, step: int) -> None:
     assert main.points["agreement"] == 10
 
 
+def test_threads_are_paired_by_their_work(lab: Lab) -> None:
+    """All of them read the same files first. In the bad run they are created in the other order."""
+
+    def app(log: Capture, *, jobs: tuple[int, ...] = (0, 1, 2), licence: str = "SUCCESS") -> None:
+        process = log.start()
+        for job in jobs:
+            worker = process.thread()
+            for operation, path in [*reads(30, "shared"), *reads(5, f"job{job}-")]:
+                worker.do(operation, path, at=0x2000)
+            if job == 2:
+                worker.do("CreateFile", LICENCE, licence, at=0x2100)
+        process.exit()
+
+    main = lab.compare(runs(app), play(app, 9, jobs=(2, 1, 0), licence="ACCESS DENIED")).items[0]
+    assert (main.path, main.points.get("agreement")) == (LICENCE, 10)
+
+
 def test_the_thread_that_failed_comes_before_the_one_that_waits(lab: Lab) -> None:
     def app(log: Capture, *, fails: bool = False) -> None:
         process = log.start()
@@ -103,6 +120,27 @@ def test_the_thread_that_failed_comes_before_the_one_that_waits(lab: Lab) -> Non
     report = lab.compare(runs(app), play(app, 9, fails=True))
     assert report.items[0].path == LICENCE
     assert report.endings[-1].text.startswith("no exit in the log, silent for the last 60 s")
+
+
+def test_runs_part_where_the_first_thread_stops(lab: Lab) -> None:
+    """The main thread notices later that a result is missing. It loses more, but the worker stopped first."""
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        process = log.start()
+        worker = process.thread()
+        for operation, path in reads(10):
+            worker.do(operation, path, at=0x2000)
+        for number in range(8):
+            if not fails:
+                worker.do("ReadFile", rf"C:\Acme\job{number}.bin", at=0x2000)
+            for operation, path in reads(2, f"main{number}-"):
+                process.main.do(operation, path, at=0x3000)
+        for operation, path in [] if fails else reads(60, "result"):
+            process.main.do(operation, path, at=0x3000)
+        process.exit()
+
+    split = lab.compare(runs(app), play(app, 9, fails=True)).split
+    assert split and split.only_in_good.path == r"C:\Acme\job0.bin"
 
 
 def test_loads_that_move_between_threads(lab: Lab) -> None:

@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import pytest
+
 from conftest import Lab
 from rundiff.report.terminal import render_terminal
 from synth import Capture, Script, play, reads, runs, script
 
 WORK = reads(25, "work")
+FILE = r"C:\Acme\a.db"
+
+Step = tuple[object, ...]
 
 
 def denied(path: str) -> tuple[str, str, str]:
     return ("CreateFile", path, "ACCESS DENIED")
+
+
+def mode(data: str) -> Step:
+    return ("RegQueryValue", r"HKCU\Software\Acme\Mode", {"Type": "REG_SZ", "Data": data})
 
 
 def test_difference_must_occur_in_every_bad_run(lab: Lab) -> None:
@@ -43,6 +52,42 @@ def test_order_of_the_bad_runs_does_not_matter(lab: Lab) -> None:
     assert "divergence" not in first.items[0].points
 
 
+@pytest.mark.parametrize(
+    ("usual", "odd"),
+    [([("CreateFile", FILE)], [denied(FILE)]), ([mode("fast")], [mode("slow")]), ([("CreateFile", FILE)], [])],
+    ids=["result", "answer", "missing"],
+)
+def test_change_in_only_one_bad_run_is_left_out(lab: Lab, usual: list[Step], odd: list[Step]) -> None:
+    good, bad = script(*reads(10), *usual, *WORK), script(*reads(10), *odd, *WORK)
+    report = lab.compare(runs(good), [play(bad, 8), play(good, 9)])
+    assert (report.differences, report.noise.only_in_some_bad_runs) == (0, 1)
+
+
+def test_detail_that_one_bad_run_does_not_have(lab: Lab) -> None:
+    """Its CSV was exported without that column. Nobody knows what it was answered, so the change is not shared."""
+    good, bad = script(*reads(10), mode("fast"), *WORK), script(*reads(10), mode("slow"), *WORK)
+    logs = lab.save([play(bad, 8)], csv=True) + lab.save([play(bad, 9)], csv=True, without=["Detail"])
+    report = lab.compare(lab.save(runs(good), csv=True), logs)
+    assert report.differences == 0
+    assert [run.item is not None for run in report.bad_runs] == [True, False]
+
+
+def test_errors_of_all_bad_runs_are_shown(lab: Lab) -> None:
+    good = script(*reads(10), ("CreateFile", FILE), *WORK)
+    locked = script(*reads(10), ("CreateFile", FILE, "SHARING VIOLATION"), *WORK)
+    report = lab.compare(runs(good), [play(script(*reads(10), denied(FILE), *WORK), 8), play(locked, 9)])
+    assert report.items[0].changes[0].bad == ["ACCESS DENIED", "SHARING VIOLATION"]
+
+
+def test_work_that_another_bad_run_still_does_is_not_lost(lab: Lab) -> None:
+    """Both get the error, but only one of them stops. So the error is no reason to stop."""
+    good = script(*reads(10), ("CreateFile", FILE), *WORK)
+    stops, goes_on = script(*reads(10), denied(FILE)), script(*reads(10), denied(FILE), *WORK)
+    report = lab.compare(runs(good), [play(stops, 8), play(goes_on, 9)])
+    assert report.items[0].path == FILE
+    assert "divergence" not in report.items[0].points
+
+
 def test_bad_runs_that_fail_in_different_places(lab: Lab) -> None:
     """The common rest only says that both stopped. Each run has its own first difference."""
     files = [r"C:\Acme\a.db", r"C:\Acme\b.db", r"C:\Acme\c.db"]
@@ -57,6 +102,30 @@ def test_bad_runs_that_fail_in_different_places(lab: Lab) -> None:
     assert report.headline.startswith("The bad runs fail in different ways")
     text = render_terminal(report)
     assert text.index("Each bad run compared by itself") < text.index("The rest is about the difference that all share")
+
+
+def test_bad_runs_that_have_nothing_in_common(lab: Lab) -> None:
+    """The third one even works. That must not hide what is wrong with the others."""
+    good = script(*reads(10), ("CreateFile", FILE), ("CreateFile", r"C:\Acme\b.db"), *WORK)
+    first = script(*reads(10), denied(FILE), status=1)
+    second = script(*reads(10), ("CreateFile", FILE), denied(r"C:\Acme\b.db"), status=1)
+    report = lab.compare(runs(good), [play(first, 7), play(second, 8), play(good, 9)])
+    assert (report.items, report.is_significant) == ([], True)
+    assert report.headline.startswith("The bad runs share no significant difference.")
+    lines = render_terminal(report).partition("Each bad run compared by itself\n")[2].splitlines()
+    assert lines[0].startswith("  run7.pml: score ")
+    assert FILE in lines[0]
+    assert lines[1].startswith("  run8.pml: score ")
+    assert r"C:\Acme\b.db" in lines[1]
+    assert lines[2] == "  run9.pml: no difference"
+
+
+def test_harmless_steps_of_single_bad_runs_are_not_significant(lab: Lab) -> None:
+    """Each of them does one small thing that no good run does, and then goes on as usual."""
+    first, second = (script(*reads(10), ("RegOpenKey", rf"HKCU\Chance\{name}"), *WORK) for name in ("one", "two"))
+    report = lab.compare(runs(script(*reads(10), *WORK)), [play(first, 8), play(second, 9)])
+    assert [run.item.confidence for run in report.bad_runs if run.item] == ["low", "low"]
+    assert not report.is_significant
 
 
 def test_one_bad_run_with_a_problem_of_its_own(lab: Lab) -> None:
@@ -85,11 +154,12 @@ def test_good_run_that_was_cut_short(lab: Lab) -> None:
     assert report.items[0].path == r"C:\Acme\late.db"
 
 
-def test_failed_run_among_the_good_ones(lab: Lab) -> None:
+@pytest.mark.parametrize("odd", [1, 3])
+def test_failed_run_among_the_good_ones(lab: Lab, odd: int) -> None:
     good = script(*reads(20), ("CreateFile", r"C:\Acme\a.db"), *WORK)
     bad = script(*reads(20), denied(r"C:\Acme\a.db"), status=5)
-    report = lab.compare([play(good, 1), play(good, 2), play(bad, 3)], play(bad, 9))
-    warning = next(text for text in report.warnings if text.startswith("run3.pml ends differently"))
+    report = lab.compare([play(bad if seed == odd else good, seed) for seed in (1, 2, 3)], play(bad, 9))
+    warning = next(text for text in report.warnings if text.startswith(f"run{odd}.pml ends differently"))
     assert "like a bad run: exit code 5. Is it really a good run?" in warning
 
 

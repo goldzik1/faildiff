@@ -6,7 +6,7 @@ import pytest
 
 from conftest import Lab
 from rundiff.callsite import Module, ModuleMap, is_direct
-from synth import KERNEL, Capture, play, reads, runs
+from synth import KERNEL, Capture, play, reads, runs, script
 
 SYSTEM = r"C:\Windows\System32"
 APP = r"C:\Acme\app.exe"
@@ -135,3 +135,24 @@ def test_code_that_invents_names_is_recognised_by_its_address(lab: Lab) -> None:
     assert report.noise.hidden_new_names == 1
     report = lab.compare(runs(app), play(app, 8, stranger=True))
     assert [item.path for item in report.items] == [r"C:\Acme\cache\unexpected.tmp"]
+
+
+@pytest.mark.parametrize(
+    ("always", "extra"),
+    [
+        ([], r"C:\Windows\System32\drivers\acme.sys"),
+        ([], r"C:\Acme\cache\run.exe"),
+        ([r"C:\Acme\cache\index.tmp"], r"C:\Acme\cache\new.tmp"),
+    ],
+    ids=["in another folder", "of another type", "from code that also opens fixed names"],
+)
+def test_new_name_that_no_invention_explains(lab: Lab, always: list[str], extra: str) -> None:
+    """One function creates a new cache file in every run. That does not excuse whatever else goes through it."""
+
+    def app(log: Capture, *, word: str, more: tuple[str, ...] = ()) -> None:
+        paths = [rf"C:\Acme\cache\{word}.tmp", *always, *more]
+        script(*reads(10), *(("CreateFile", path, {"at": 0x5000}) for path in paths))(log)
+
+    good = [play(app, seed, word=word) for seed, word in enumerate(("fig", "banana-split", "pea_7"), 1)]
+    report = lab.compare(good, play(app, 9, word="fig", more=(extra,)))
+    assert [item.path for item in report.items] == [extra]

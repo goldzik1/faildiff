@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import struct
 import tracemalloc
+from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
@@ -61,6 +62,29 @@ def test_row_is_the_position_in_the_whole_log(tmp_path: Path) -> None:
     run = load(log.to_bytes(), tmp_path)
     for event in run.events:
         assert log.writer.events[event.row - 1].op == event.operation
+
+
+def test_parent_number_that_contradicts_the_parent_id(tmp_path: Path) -> None:
+    """A log names the parent by number and by process ID. When they disagree, nobody knows whose child it is."""
+    log = play(APP, 1)
+    log.start(r"C:\Acme\other.exe").main.do("ReadFile", r"C:\Acme\other.bin")
+    log.writer.processes[2] = replace(log.writer.processes[2], parent=1, parent_pid=99996)
+    assert {event.process for event in load(log.to_bytes(), tmp_path).events} == {1}
+
+
+def test_unknown_class_of_a_registry_query_costs_only_its_detail(lab: Lab, tmp_path: Path) -> None:
+    """procmon-parser cannot read what the query returned. The path and the result are still right."""
+    query = ("RegQueryValue", r"HKCU\Acme\Mode", {"Type": "REG_SZ", "Data": "on"})
+    app = script(*reads(10), query, *reads(10, "after"))
+    log = play(app, 9)
+    row = next(i for i, event in enumerate(log.writer.events, 1) if event.op == "RegQueryValue")
+    start = event_offset(log.to_bytes(), row)
+    depth = struct.unpack_from("<H", log.to_bytes(), start + 40)[0]
+    path = tmp_path / "odd.pml"
+    path.write_bytes(patched(log, start + 52 + depth * 8 + 8, b"\xff" * 4))
+    report = lab.compare(runs(app), path)
+    assert report.differences == 0
+    assert any("Detail could not be decoded for 1 event" in warning for warning in report.warnings)
 
 
 def test_unknown_information_class_costs_one_event(lab: Lab, tmp_path: Path) -> None:
@@ -235,7 +259,8 @@ def test_time_beyond_every_calendar(lab: Lab) -> None:
     assert lab.compare(runs(APP), bad).differences == 0
 
 
-def test_events_behind_procmons_default_filter_are_dropped(lab: Lab) -> None:
+@pytest.mark.parametrize("csv", [False, True], ids=["PML", "CSV"])
+def test_events_behind_procmons_default_filter_are_dropped(lab: Lab, csv: bool) -> None:
     """One log was saved with "all events", the others through the filter."""
     extra = [
         ("QueryOpen", r"C:\Acme\part1.bin", "FAST IO DISALLOWED"),
@@ -244,7 +269,8 @@ def test_events_behind_procmons_default_filter_are_dropped(lab: Lab) -> None:
         ("ReadFile", r"C:\Windows\core.dll", {"paging": True}),
         ("WriteFile", r"C:\$LogFile"),
     ]
-    report = lab.compare(runs(APP), play(script(*reads(20), *extra), 9))
+    good, bad = lab.save(runs(APP), csv=csv), lab.save([play(script(*reads(20), *extra), 9)], csv=csv)
+    report = lab.compare(good, bad)
     assert report.differences == 0
     assert sum(report.noise.dropped_events.values()) == len(extra)
 

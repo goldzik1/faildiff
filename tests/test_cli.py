@@ -14,7 +14,7 @@ import pytest
 import rundiff
 from programs import SETTINGS, acme
 from rundiff.cli import main
-from synth import Capture, play, runs
+from synth import Capture, play, runs, script
 
 SOURCE = Path(rundiff.__file__).parents[1]
 
@@ -42,6 +42,47 @@ def test_exit_code_tells_whether_something_was_found(
     same = save(tmp_path, play(acme, 8))
     assert main(["compare", "--good", *good, "--bad", *same, "--process", "app.exe"]) == 0
     assert capsys.readouterr().out.startswith("No difference found.")
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_difference_that_cannot_be_rated_counts_for_the_exit_code(good: list[str], bad: str, count: int) -> None:
+    """Fewer than three good runs do not show what is noise. That is no reason to call the runs equal."""
+    assert main(["compare", "--good", *good[:count], "--bad", bad, "--process", "app.exe"]) == 1
+
+
+@pytest.mark.parametrize("culprit", ["service.exe", "client.exe"])
+def test_several_programs_are_compared_together(tmp_path: Path, culprit: str) -> None:
+    """Neither of the two starts the other one, so each has to be named with an option of its own."""
+
+    def suite(log: Capture, *, failing: str = "") -> None:
+        for name in ("service.exe", "client.exe"):
+            result = "ACCESS DENIED" if name == failing else "SUCCESS"
+            script(("CreateFile", r"C:\Acme\queue.db", result), image=rf"C:\Acme\{name}")(log)
+
+    good, bad = save(tmp_path, *runs(suite)), save(tmp_path, play(suite, 9, failing=culprit))
+    target = tmp_path / "report.json"
+    programs = ["--process", "service.exe", "--process", "client.exe"]
+    assert main(["compare", "--good", *good, "--bad", *bad, *programs, "--json", str(target)]) == 1
+    assert [item["process"] for item in json.loads(target.read_text("utf-8"))["items"]] == [culprit]
+
+
+@pytest.mark.parametrize(
+    ("option", "listed"), [([], 20), (["--top", "3"], 3), (["--top", "30"], 30)], ids=["default", "fewer", "all"]
+)
+def test_number_of_listed_differences(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], option: list[str], listed: int
+) -> None:
+    """The report says when it leaves some out, so that nobody takes the list for complete."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        script(*[("RegOpenKey", rf"HKLM\Software\Acme\{number}", result) for number in range(30)])(log)
+
+    good, bad = save(tmp_path, *runs(app)), save(tmp_path, play(app, 9, result="ACCESS DENIED"))
+    target = tmp_path / "report.json"
+    main(["compare", "--good", *good, "--bad", *bad, "--process", "app.exe", "--json", str(target), *option])
+    data = json.loads(target.read_text("utf-8"))
+    assert (len(data["items"]), data["not_shown"]) == (listed, 30 - listed)
+    assert ("Not listed: " in capsys.readouterr().out) == (listed < 30)
 
 
 def test_wildcards_are_resolved(good: list[str], bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

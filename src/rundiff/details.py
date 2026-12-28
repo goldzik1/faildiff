@@ -42,6 +42,14 @@ _ANSWERS = frozenset(
     }
 )  # fmt: skip
 _WRITING = ("RegSet", "Set", "Write", "Process Create", "Thread Create")
+# For other operations the program chooses the value of these fields.
+_ANSWERS_OF_ONE_OPERATION = frozenset(
+    {
+        ("ReadFile", "Length"),  # bytes that were there to read; Procmon keeps this number, not the one asked for
+        ("RegCreateKey", "Disposition"),  # the key was there, or Windows had to create it
+        ("QueryAttributeTagFile", "Attributes"),
+    }
+)
 
 # The parameter that decides what is being asked. Without it one path would mix unrelated requests.
 _QUALIFIERS = {
@@ -62,15 +70,6 @@ def operation_of(event: Event) -> str:
     qualifier = _QUALIFIERS.get(event.operation)
     value = event.detail.get(qualifier) if qualifier and event.detail else None
     return f"{event.operation} ({value})" if value else event.operation
-
-
-def request_of(operation: str, result: str) -> tuple[str, str]:
-    """What was asked for, and how it ended.
-
-    Procmon writes SUCCESS for every network event. An attempt to connect that failed has another
-    name instead, TCP Reconnect, because Windows tries again.
-    """
-    return ("TCP Connect", operation) if operation == "TCP Reconnect" else (operation, result)
 
 
 def listed_folder(path: str, detail: Mapping[str, str] | None) -> str:
@@ -95,12 +94,15 @@ def compared_fields(event: Event) -> Mapping[str, str]:
 
 def is_answer(operation: str, field: str) -> bool:
     """True when the value came from the system, False when the program chose it."""
+    if (operation, field) in _ANSWERS_OF_ONE_OPERATION:
+        return True
     return field in _ANSWERS and not operation.startswith(_WRITING)
 
 
 # These follow from another event or say only that something ended. They help to align threads
-# but would list every difference twice.
-_ECHOES = frozenset({"RegCloseKey", "CloseFile", "Thread Exit", "Process Start"})
+# but would list every difference twice. TCP Reconnect is here only when the server was slow, see
+# Prepared.request_at().
+_ECHOES = frozenset({"RegCloseKey", "CloseFile", "Thread Exit", "Process Start", "TCP Reconnect"})
 
 
 def is_compared(operation: str, path: str, *, of_target: bool) -> bool:

@@ -7,13 +7,14 @@ filter it. rundiff cannot repair that, but it can say so.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .details import LAST_CHANGE
 from .model import Build, Process, Run, counted, whole_number
-from .normalize import Normalizer, Places, arguments, shape
+from .normalize import Masked, Normalizer, Places, Token, arguments, constants, render, shape
 from .prepare import Prepared
 from .views import Lens
 
@@ -57,12 +58,15 @@ def places_of(runs: Sequence[Run]) -> list[Places]:
 def find_conditions(lens: Lens) -> list[Condition]:
     good, bad = ([view.prepared for view in views] for views in (lens.good, lens.bad))
     found = [_differs(name, [read(p.run) for p in good], [read(p.run) for p in bad]) for name, read in _ATTRIBUTES]
-    found.append(_differs("Program path", [_program_path(p.run) for p in good], [_program_path(p.run) for p in bad]))
-    found += [_differs(name, [_text(p, read) for p in good], [_text(p, read) for p in bad]) for name, read in _TEXTS]
+    found.append(_differs_in_text("Program path", list(map(_program_path, good)), list(map(_program_path, bad))))
+    found += [
+        _differs_in_text(name, [_text(p, read) for p in good], [_text(p, read) for p in bad]) for name, read in _TEXTS
+    ]
     known = [condition for condition in found if condition]
     known += [Condition(f"Name in {counted(alias.names, 'path')}", [alias.good], [alias.bad]) for alias in lens.aliases]
-    if len(good) > 1 and not any(condition.is_broad for condition in known):
-        known += _changed_files(good, bad)
+    formats = {prepared.run.format for prepared in (*good, *bad)}  # PML and CSV do not write a time alike
+    if len(good) > 1 and len(formats) == 1 and not any(condition.is_broad for condition in known):
+        known += _changed_files(lens, good, bad)
     return known + _environment(good, bad) + _modules(good, bad)
 
 
@@ -123,16 +127,24 @@ _TEXTS: tuple[tuple[str, Callable[[Process], str]], ...] = (
 )
 
 
-def _program_path(run: Run) -> tuple[str, str]:
+def _program_path(run: Prepared) -> tuple[Masked, str]:
     """Normalized without places_of(), which makes a moved or renamed program look the same everywhere."""
-    raw = _target(run).image_path
-    return shape(Normalizer.for_run(run).mask(raw)), raw
+    raw = _target(run.run).image_path
+    return Normalizer.for_run(run.run).mask(raw), raw
 
 
-def _text(run: Prepared, read: Callable[[Process], str]) -> tuple[str, str]:
-    """A text with its normalized form: a random name in it is not another condition."""
+def _text(run: Prepared, read: Callable[[Process], str]) -> tuple[Masked, str]:
     raw = read(_target(run.run))
-    return shape(run.normalizer.mask(raw)), raw
+    return run.normalizer.mask(raw), raw
+
+
+def _differs_in_text(
+    name: str, good: Sequence[tuple[Masked, str]], bad: Sequence[tuple[Masked, str]]
+) -> Condition | None:
+    """A random number in a text is not another condition. A number that all good runs agree on is not random."""
+    known = good if len(good) > 1 else [*good, *bad]  # one good run cannot tell
+    fixed = constants({part.literal for part in masked if isinstance(part, Token)} for masked, _ in known)
+    return _differs(name, *([(render(masked, fixed), raw) for masked, raw in group] for group in (good, bad)))
 
 
 def _differs(
@@ -157,20 +169,20 @@ def _environment(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Cond
             [_value(run, block.get(name)) for run, block in zip(runs, group)]
             for runs, group in zip((good, bad), blocks)
         ]
-        if condition := _differs(f"Environment variable {name}", *values):
+        if condition := _differs_in_text(f"Environment variable {name}", *values):
             found.append(condition)
     return found
 
 
-def _value(run: Prepared, value: str | None) -> tuple[str, str]:
+def _value(run: Prepared, value: str | None) -> tuple[Masked, str]:
     if value is None:
-        return _UNSET, "(not set)"
-    return shape(run.normalizer.mask(value)), value or "(empty)"
+        return (_UNSET,), "(not set)"
+    return run.normalizer.mask(value), value or "(empty)"
 
 
-def _changed_files(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Condition]:
+def _changed_files(lens: Lens, good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Condition]:
     """Files that were the same in all good runs and had been written again before the bad run."""
-    groups = [[{shape(path): event for path, event in run.dated.items()} for run in runs] for runs in (good, bad)]
+    groups = [[_dated(lens, run) for run in runs] for runs in (good, bad)]
     common = set.intersection(*(set(block) for group in groups for block in group))
     found = []
     for path in sorted(common, key=lambda path: (path.startswith(_OF_WINDOWS), path)):
@@ -183,6 +195,13 @@ def _changed_files(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Co
             Condition("Last change of other files", [counted(rest, "more file")], ["at another time"])
         ]
     return found
+
+
+def _dated(lens: Lens, run: Prepared) -> dict[str, int]:
+    """The event that tells when a file was last changed. Invented names of several files are left out."""
+    names = [lens.general_form(path) for path in run.dated]
+    count = Counter(names)
+    return {name: event for name, event in zip(names, run.dated.values()) if count[name] == 1}
 
 
 def _last_change(run: Prepared, event: int) -> str:

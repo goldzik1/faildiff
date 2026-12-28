@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import string
+from collections.abc import Sequence
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -136,13 +138,29 @@ def test_listings_of_one_folder_stay_apart(lab: Lab) -> None:
     assert [item.summary for item in report.items] == [r"QueryDirectory C:\Acme\plugins: Entries lacks y.txt."]
 
 
-def test_other_file_size_is_an_answer(lab: Lab) -> None:
-    def app(log: Capture, *, size: int) -> None:
-        script(*BEFORE, ("QueryStandardInformationFile", r"C:\Acme\model.bin", {"EndOfFile": size}), *AFTER)(log)
-
-    report = lab.compare(runs(app, size=4096), play(app, 9, size=0))
-    assert report.items[0].summary.endswith("EndOfFile is 0 instead of 4096.")
-    assert report.items[0].points["difference"] == 35
+@pytest.mark.parametrize(
+    ("operation", "good", "bad", "summary", "is_answer"),
+    [
+        ("QueryStandardInformationFile", {"EndOfFile": 812}, {"EndOfFile": 0}, "EndOfFile is 0 instead of 812.", True),
+        ("ReadFile", {"Length": 812}, {"Length": 400}, "Length is 400 instead of 812.", True),
+        ("WriteFile", {"Length": 812}, {"Length": 400}, "Length is 400 instead of 812.", False),
+        (
+            "RegCreateKey", {"disposition": 2}, {"disposition": 1},
+            "Disposition is REG_CREATED_NEW_KEY instead of REG_OPENED_EXISTING_KEY.", True,
+        ),
+    ],
+)  # fmt: skip
+def test_what_windows_returned_and_what_the_program_chose(
+    lab: Lab, operation: str, good: dict[str, int], bad: dict[str, int], summary: str, is_answer: bool
+) -> None:
+    """The program gives up afterwards. Only an answer from Windows can explain that."""
+    path = r"HKCU\Software\Acme" if operation.startswith("Reg") else r"C:\Acme\model.bin"
+    logs = runs(script(*BEFORE, (operation, path, good), *AFTER))
+    report = lab.compare(logs, play(script(*BEFORE, (operation, path, bad), status=3), 9))
+    main = report.items[0]
+    assert f"{operation} {path}: {summary}" in (main.summary, *main.followed_by)
+    assert (main.kind, main.points["difference"]) == (("DETAIL_CHANGED", 35) if is_answer else ("MISSING", 25))
+    assert report.split and report.split.is_explained is is_answer
 
 
 def test_file_that_stops_growing(lab: Lab) -> None:
@@ -164,6 +182,20 @@ def test_file_that_stops_growing(lab: Lab) -> None:
     assert main.changes[0].same == ["0", "80", "160", "240"]
 
 
+def test_value_that_never_comes(lab: Lab) -> None:
+    """The program waits for a file to be complete. One good run also saw it half written."""
+
+    def app(log: Capture, *, sizes: Sequence[int] = (0, 812)) -> None:
+        asks = [("QueryStandardInformationFile", SETTINGS, {"EndOfFile": size}) for size in sizes]
+        script(*BEFORE, *asks, *(AFTER if 812 in sizes else ()))(log)
+
+    good = [play(app, 1), play(app, 2, sizes=(0, 400, 812)), play(app, 3)]
+    report = lab.compare(good, play(app, 9, sizes=(0, 0, 0, 0)))
+    assert report.items[0].summary == f"QueryStandardInformationFile {SETTINGS}: EndOfFile is never 812, only 0."
+    assert report.items[0].confidence != "low"
+    assert lab.compare(good, play(app, 9, sizes=(0, 37, 812))).differences == 0
+
+
 def test_value_that_only_later_answers_have(lab: Lab) -> None:
     """The first answer is the same everywhere, the second is not. Both values that differ are named."""
 
@@ -180,6 +212,21 @@ def test_value_that_comes_or_goes(lab: Lab) -> None:
     both, one = script(*BEFORE, query(BIOS, "a"), query(BIOS, "b")), script(*BEFORE, query(BIOS, "b"), query(BIOS, "b"))
     assert lab.compare(runs(both), play(one, 9)).items[0].summary.endswith("Data is never a, only b.")
     assert lab.compare(runs(one), play(both, 9)).items[0].summary.endswith("Data is also a, unlike in any good run.")
+
+
+@pytest.mark.parametrize("csv", [False, True])
+def test_every_request_that_gets_other_data_is_marked(lab: Lab, csv: bool) -> None:
+    def app(log: Capture, *, maker: str = "ALASKA", fails: bool = False) -> None:
+        number = f"{{{UUID(int=log.random.getrandbits(128))}}}"
+        opened = ("CreateFile", SETTINGS, "ACCESS DENIED" if fails else "SUCCESS")
+        read = query(BIOS, maker), query(BIOS, number), query(BIOS, maker)
+        script(*BEFORE, *read, opened, *([] if fails else AFTER))(log)
+
+    without = ["TID"] if csv else []
+    logs = [lab.save(part, csv=csv, without=without) for part in (runs(app), [play(app, 9, maker="VBOX", fails=True)])]
+    main = lab.compare(logs[0], logs[1][0]).items[0]
+    assert main.path == SETTINGS
+    assert [line.mark for line in main.context if line.path == BIOS] == ["!", " ", "!"]
 
 
 def test_long_data_behind_an_intermediate_status(lab: Lab) -> None:

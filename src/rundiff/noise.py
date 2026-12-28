@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Set
 
 from .details import outcome
-from .differences import Difference, Kind, Weight
+from .differences import Difference, Kind
 from .identity import Key
 from .views import Facts, Lens, View
 
@@ -67,7 +67,7 @@ class Noise:
         """True for a new name made by code that invents a new name in every good run, if the request ends as usual."""
         facts = view.facts[key]
         folder, kind = _folder(key.path), _extension(key.path)
-        ends = set(map(outcome, facts.results)) - {""}
+        ends = _ends(facts)
         for caller in facts.callers:
             site = (key.role, key.operation, caller)
             places = self._restless.get(site)
@@ -89,7 +89,7 @@ class Noise:
             for key, facts in view.facts.items():
                 for caller in facts.callers:
                     if (site := (key.role, key.operation, caller)) in ends:
-                        ends[site].update(map(outcome, facts.results))
+                        ends[site] |= _ends(facts)
         return ends
 
     def _find_restless_callers(self) -> dict[Site, set[tuple[str, str | None]]]:
@@ -121,13 +121,20 @@ def habits_of(lens: Lens, difference: Difference) -> set[Habit]:
     what = [change.field for change in difference.changes]
     if kind is Kind.RESULT_CHANGED:
         what += [result for change in difference.changes for result in change.bad]
-    elif difference.weight is Weight.FAILED:
-        what = ["failed"]  # that new names are usual does not excuse one that fails
-    places = {_folder(key.path)}
+    elif kind is Kind.DETAIL_CHANGED:  # a value that does not come any more is something else than a new one
+        what += [side for c in difference.changes for side in (c.good and "lost", c.bad and "new") if side]
+    elif difference.is_new_failure:
+        what = ["failed"]
+    places = {_folder(key.path) or key.path}  # a server is in no folder and does not excuse another one
     for view in (*lens.good, *lens.bad):
         if key in view.facts:
             places |= view.facts[key].callers
     return {(lens.roles[key.role].name, key.operation, kind.value, *what, place) for place in places}
+
+
+def _ends(facts: Facts) -> set[str]:
+    """How the requests ended, "" for one that is still open when the log ends. An intermediate status is no end."""
+    return {outcome(result) for result in facts.results if outcome(result) or not result}
 
 
 def _always_and_ever(sets: Iterable[set[str]]) -> tuple[set[str], set[str]]:

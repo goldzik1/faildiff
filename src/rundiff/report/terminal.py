@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from ..details import request_of
 from ..differences import Kind
 from ..model import counted
 from ..normalize import arguments
@@ -96,11 +95,10 @@ class _Writer:
         good, bad = item.good, item.bad
         yield f"{self.paint(item.kind, 'bold')}  score {item.score}/100, confidence {item.confidence}"
         yield from self._field("Process", item.process)
-        side = good or bad
-        assert side
-        line = side.command_line
-        if arguments(line):  # they say what cmd.exe was started for, and which one of several helpers this is
-            yield from self._field("Started as", self._fit(line, (self._width or 0) - _LABEL - 4, keep_end=False))
+        if any(map(arguments, item.started_as)):  # what cmd.exe was started for, or which one of several helpers it is
+            titles = ("Start, good", "Start, bad") if len(item.started_as) > 1 else ("Started as",)
+            for title, line in zip(titles, item.started_as):
+                yield from self._field(title, self._fit(line, (self._width or 0) - _LABEL - 4, keep_end=False))
         yield from self._field("Operation", item.operation)
         if good and bad and good.path != bad.path:
             yield from self._field("Path, good", good.path)
@@ -135,7 +133,7 @@ class _Writer:
             return "does not happen again" if item.kind == Kind.MISSING and item.changes else "does not happen"
         change = next((change for change in item.changes if change.field == "Result"), None)
         results = [*(change.good if is_good else change.bad), *change.same] if change else []
-        results = results or ([request_of(side.operation, side.result)[1]] if side else [])
+        results = results or ([side.compared_as[1]] if side else [])
         text = " or ".join(result or "(no result)" for result in results)
         count = f"{item.seen_in_good if is_good else runs} of {runs} runs"
         # An operation that only some good runs perform can be absent from the one that is shown.
@@ -188,8 +186,8 @@ class _Writer:
             ("Bad run does", split.instead, None),
         ):
             if side:
-                operation, result = request_of(side.operation, side.result)
-                other = request_of(twin.operation, twin.result)[1] if twin else None
+                operation, result = side.compared_as
+                other = twin.compared_as[1] if twin else None
                 yield f"  {title:<15} {safe(f'{operation} {side.path}'.strip())}  {_results(result, other)}"
                 if side.called_from:
                     yield f"  {'':<15} {self.paint(safe(f'called from {_callers(side)}'), 'dim')}"
@@ -298,7 +296,7 @@ def _adds_something(split: Split, items: list[Item]) -> bool:
 
 def _shows(items: list[Item], split: Split) -> bool:
     first = split.only_in_good
-    step = request_of(first.operation, first.result)[0], first.path
+    step = first.compared_as[0], first.path
     return bool(items) and any(line.mark == "-" and (line.operation, line.path) == step for line in items[0].context)
 
 

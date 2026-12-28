@@ -76,6 +76,7 @@ class RoleTable:
         twins = Counter(role.image for role in siblings)
         free = {role.number: role for role in siblings}
         left = {index: self._candidate(run, index) for index in group}
+        known, here = {role.image for role in siblings}, {candidate.image for candidate in left.values()}
         found: dict[int, Role] = {}
 
         def settle(pairs: list[tuple[_Candidate, Role]]) -> None:
@@ -89,8 +90,9 @@ class RoleTable:
             settle(_by_arguments(mine, theirs))
         for mine, theirs in _grouped(left.values(), free.values(), lambda each: each.image):
             settle(_by_content(mine, theirs))
-        if kind == "target":  # the program itself may be renamed: app_v1.exe and app_v2.exe
-            settle(list(zip(left.values(), free.values())))
+        if kind == "target":  # one of several programs may be renamed: app_v1.exe and app_v2.exe
+            new = [candidate for candidate in left.values() if candidate.image not in known]
+            settle(list(zip(new, [role for role in free.values() if role.image not in here])))
         else:  # a child with a random name
             settle(_by_content(list(left.values()), list(free.values()), at_least=_SIMILAR))
         for candidate in left.values():

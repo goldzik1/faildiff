@@ -30,14 +30,15 @@ class Lab:
         good: Sequence[Capture | Path],
         bad: Capture | Path | Sequence[Capture | Path],
         *,
-        process: str = "app.exe",
+        process: str | tuple[str, ...] = "app.exe",
         include: Sequence[str] = (),
         top: int = 20,
         redact: bool = False,
     ) -> Report:
         logs = [*good, *(bad if isinstance(bad, Sequence) else [bad])]
         paths = [log if isinstance(log, Path) else log.save(self._folder) for log in logs]
-        runs = load_runs(paths, Selection((process,), tuple(include)))
+        targets = (process,) if isinstance(process, str) else process
+        runs = load_runs(paths, Selection(targets, tuple(include)))
         self.comparison = compare(runs[: len(good)], runs[len(good) :])
         return build_report(self.comparison, top=top, redactor=Redactor(runs) if redact else None)
 

@@ -127,7 +127,7 @@ class Run:
     format: str  # "PML" or "CSV"
     processes: list[Process]
     events: list[Event]  # only processes in scope, in log order
-    targets: list[int]  # processes named by the user, oldest first
+    targets: list[int]  # processes named by the user, oldest first; compare() puts one first that all runs have
     included: frozenset[int] = frozenset()  # processes added with --include-process
     host: Host = field(default_factory=Host)
     has_threads: bool = True

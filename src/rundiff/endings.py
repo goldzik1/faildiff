@@ -40,9 +40,14 @@ class Ending:
     text: str
     waiting: int | None = None  # position of the request that a program without an exit still waits for
 
+    @property
+    def is_known(self) -> bool:
+        """False when the program ended and the log does not say with which code."""
+        return bool(self.status) or not self.has_exited
+
 
 def endings_of(run: Run) -> list[Ending]:
-    """One ending for each start of the program, oldest first."""
+    """One ending for each start of a program that the user named."""
     targets = set(run.targets)
     exits: dict[int, str] = {}  # process -> recorded status
     last: dict[int, int] = {}  # process -> time of its last event
@@ -66,7 +71,7 @@ def endings_of(run: Run) -> list[Ending]:
 
 def other_ending(good: Sequence[Sequence[Ending]], bad: Sequence[Sequence[Ending]]) -> str:
     """How the bad runs end, and how the good ones do. Empty unless the good runs agree and no bad run is like them."""
-    has_codes = all(end.status or not end.has_exited for ends in (*good, *bad) for end in ends)
+    has_codes = all(end.is_known for ends in (*good, *bad) for end in ends)
     usual, *others = ([_in_short(end, has_codes) for end in ends] for ends in good)
     unusual = [[_in_short(end, has_codes) for end in ends] for ends in bad]
     if any(set(ends) != set(usual) for ends in others) or any(set(ends) == set(usual) for ends in unusual):

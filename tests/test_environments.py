@@ -147,6 +147,38 @@ def test_file_that_was_edited_before_the_bad_run(lab: Lab) -> None:
     assert not any(name.startswith("Last") for name in conditions(lab.compare(runs(app), play(app, 9, on=VM))))
 
 
+def test_last_change_of_one_of_many_numbered_files(lab: Lab) -> None:
+    day = 864_000_000_000
+
+    def app(log: Capture, *, count: int = 6, edited: int = 0) -> None:
+        asks = []
+        for number in range(1001, 1001 + count):
+            time = 133_965_440_000_000_000 + (number + 30 * (number == edited)) * day
+            asks.append(("QueryNetworkOpenInformationFile", rf"C:\Photos\{number}.jpg", {"LastWriteTime": time}))
+        script(*BEFORE, *asks)(log)
+
+    found = conditions(lab.compare(runs(app), play(app, 9, edited=1002)))
+    assert list(found) == [r"Last change of C:\Photos\1002.jpg"]
+    # A run that stops after three of them does not make the others younger.
+    assert conditions(lab.compare(runs(app), play(app, 9, count=3))) == {}
+    # CSV has the time as Windows shows it, PML as a number.
+    assert conditions(lab.compare(runs(app), lab.save([play(app, 9)], csv=True)[0])) == {}
+
+
+@pytest.mark.parametrize(("good", "bad"), [("500", "100"), ("5000", "1000"), ("2025-06-01", "2025-06-02")])
+def test_number_that_all_good_runs_share(lab: Lab, good: str, bad: str) -> None:
+    """A random number is no condition. If all good runs have the same one, it is not random."""
+
+    def app(log: Capture, *, limit: str) -> None:
+        settings = {"ACME_LIMIT": limit, "ACME_SESSION": str(log.random.randrange(10_000, 99_999))}
+        script(*BEFORE, arguments=f"--limit {limit} --session {settings['ACME_SESSION']}", environment=settings)(log)
+
+    found = conditions(lab.compare(runs(app, limit=good), play(app, 9, limit=bad)))
+    assert list(found) == ["Arguments", "Environment variable ACME_LIMIT"]
+    assert found["Environment variable ACME_LIMIT"] == ([good], [bad])
+    assert conditions(lab.compare(runs(app, limit=good), play(app, 9, limit=good))) == {}
+
+
 def test_argument_that_only_one_side_has(lab: Lab) -> None:
     report = lab.compare(runs(script(*BEFORE)), play(script(*BEFORE, arguments="--safe-mode"), 9))
     assert conditions(report) == {"Arguments": (["(none)"], ["--safe-mode"])}

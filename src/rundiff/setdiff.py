@@ -94,15 +94,18 @@ class SetComparison:
         if not ever:
             return None
         lost = always.difference(*got)
-        gained = set.intersection(*got) - ever
+        new = [results - ever for results in got]
+        gained = set.intersection(*new)
+        if not gained and all(map(_outcomes, new)):
+            gained = set.union(*new)  # each bad run gets an error of its own
         if not lost and not gained:
-            self.partial += any(results - ever or always - results for results in got)
+            self.partial += any(new) or any(always - results for results in got)
             return self._other_order(key, bad)
         remaining = _outcomes(set().union(*got))
         outcomes_lost = _outcomes(lost) - remaining
         outcomes_gained = _outcomes(gained) - _outcomes(ever)
         if not outcomes_lost and not outcomes_gained:
-            return self._changed(key, Weight.STATUS, bad, lost=lost, gained=gained)
+            return self._other_order(key, bad) or self._changed(key, Weight.STATUS, bad, lost=lost, gained=gained)
         if not gained:
             ends = {result for result in lost if outcome(result) in outcomes_lost}
             firsts = [_first(facts.results, ends) for facts in self._noise.facts(key)]
@@ -127,13 +130,19 @@ class SetComparison:
         if self._stops_asking(key, bad, firsts):
             return self._not_repeated(key, firsts, "Result", answers)
         difference = self._changed(key, Weight.PENDING, bad, lost=answers, gained={""})
-        good_events, bad_events = self._lens.reference.run.events, self._lens.bad[0].run.events
-        for event in bad[0].spot.requests if bad[0].spot else ():  # good runs can have open requests too
-            twin = self._same_request(key, event, of_good=False)
-            if twin is not None and good_events[twin].result and not bad_events[event].result:
-                difference.good_event, difference.bad_event = twin, event
-                break
+        answered = firsts[self._lens.good.index(self._lens.reference)]
+        difference.good_event, difference.bad_event = self._open_request(key, bad[0]) or (answered, bad[0].results[""])
         return difference
+
+    def _open_request(self, key: Key, bad: Facts) -> tuple[int, int] | None:
+        """The first request that waits while the same one of the good run got an answer. Others can wait in both."""
+        good_events, bad_events = self._lens.reference.run.events, self._lens.bad[0].run.events
+        for event in sorted(request for spot in bad.spots for request in spot.requests):
+            if not bad_events[event].result:
+                twin = self._same_request(key, event, of_good=False)
+                if twin is not None and good_events[twin].result:
+                    return twin, event
+        return None
 
     def _changed(self, key: Key, weight: Weight, bad: list[Facts], *, lost: set[str], gained: set[str]) -> Difference:
         difference = self._difference(Kind.RESULT_CHANGED, weight, key)
@@ -180,13 +189,13 @@ class SetComparison:
             values = [facts.fields.get(name) for facts in bad]
             if not always or not all(values):
                 continue
-            if always != ever and (name, key.operation) not in NAME_LISTS:
-                continue  # differs between good runs already
+            # A new value is usual then. That a value which every good run got does not come at all is not.
+            varies = always != ever and (name, key.operation) not in NAME_LISTS
             found = [set(v) for v in values if v]
             lost = always.difference(*found)
-            gained = set.intersection(*found) - ever
+            gained = set() if varies else set.intersection(*found) - ever
             if not lost and not gained:
-                self.partial += any(always - v or v - ever for v in found)
+                self.partial += any(always - v or (v - ever and not varies) for v in found)
                 continue
             firsts = [] if gained else [_first(facts.fields[name], lost) for facts in self._noise.facts(key)]
             if firsts and self._stops_asking(key, bad, firsts):
@@ -220,7 +229,7 @@ class SetComparison:
             for value in sorted(wanted & values.keys(), key=lambda value: (values[value], value)):
                 found.setdefault(value, (values[value], view))
         texts = [
-            view.recorded(key, name, value, position, self._lens)
+            view.recorded(name, value, position, self._lens)
             for value, (position, view) in islice(found.items(), _SHOWN_VALUES)
         ]
         return texts + ([f"... {len(found) - _SHOWN_VALUES} more"] if len(found) > _SHOWN_VALUES else [])
@@ -231,10 +240,8 @@ class SetComparison:
         So nothing shows that Windows would have answered differently. `firsts` are the requests
         that got it, one for each good run.
         """
-        good = [facts.spot for facts in self._noise.facts(key)]
-        needed = [spot.number_of(first) for spot, first in zip(good, firsts) if spot]
-        asked = [len(facts.spot.requests) for facts in bad if facts.spot]
-        return len(needed) == len(good) and len(asked) == len(bad) and max(asked) < max(needed)
+        needed = [facts.turn_of(first) for facts, first in zip(self._noise.facts(key), firsts)]
+        return any(all(facts.asked(times) < paths for facts in bad) for times, paths in needed)
 
     def _not_repeated(self, key: Key, firsts: Sequence[int], name: str, lost: Set[str]) -> Difference | None:
         if not self._noise.is_stable(key):

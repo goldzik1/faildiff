@@ -15,7 +15,7 @@ from .identity import Key, Role
 _MOVING_SHARE = 0.25  # of the jobs that not everybody does. Two workers and two runs give 0.5 on average.
 
 Job = tuple[str, str]  # operation and path
-Workers = dict[Job, list[frozenset[int]]]  # job -> the members that did it, once for each run in which it was done
+Workers = dict[Job, list[frozenset[int]]]  # job -> the members that did it, for each run in which not all of them did
 
 
 class Pools:
@@ -40,15 +40,14 @@ class Pools:
         return key if pool is None or key[1:] in self._own[key.role] else key._replace(role=pool)
 
     def _share(self, roles: list[Role], group: list[int], jobs: Workers) -> None:
-        everybody = {frozenset(group)}
         moving = sum(len(set(seen)) > 1 for seen in jobs.values())
-        divided = sum(len(seen) > 1 and set(seen) != everybody for seen in jobs.values())
+        divided = sum(len(seen) > 1 for seen in jobs.values())
         if moving <= _MOVING_SHARE * divided:
             return
         first = roles[group[0]]
         pool = replace(first, number=len(roles), name=f"{first.name} (any of them)")
         roles.append(pool)
-        own = frozenset(job for job, seen in jobs.items() if set(seen) == everybody)
+        own = frozenset(job for job, seen in jobs.items() if not seen)
         for member in group:
             self._pool[member] = pool.number
             self._own[member] = own
@@ -58,9 +57,14 @@ def _workers(twins: dict[int, int], runs: Sequence[Iterable[Key]]) -> dict[int, 
     found: dict[int, Workers] = {}
     for run in runs:
         done: dict[tuple[int, Job], set[int]] = {}
+        everybody: dict[int, set[int]] = {}  # in this run, another one can have more of them
         for key in run:
             if key.role in twins:
-                done.setdefault((twins[key.role], key[1:]), set()).add(key.role)
+                group = twins[key.role]
+                done.setdefault((group, key[1:]), set()).add(key.role)
+                everybody.setdefault(group, set()).add(key.role)
         for (group, job), members in done.items():
-            found.setdefault(group, {}).setdefault(job, []).append(frozenset(members))
+            seen = found.setdefault(group, {}).setdefault(job, [])
+            if members != everybody[group]:
+                seen.append(frozenset(members))
     return found

@@ -69,6 +69,7 @@ class Comparison:
 def compare(good: Sequence[Run], bad: Sequence[Run]) -> Comparison:
     if not good or not bad:
         raise InputError("at least one good run and one bad run are needed")
+    good, bad = _led_by_one_program(good, bad)
     runs, warnings = _drop_filtered_classes([*good, *bad])
     runs, more_warnings = _drop_undecoded_operations(runs)
     with_details = all(run.has_details for run in runs)
@@ -155,6 +156,24 @@ def _drop_undecoded_operations(runs: Sequence[Run]) -> tuple[list[Run], list[str
     ], warnings
 
 
+def _led_by_one_program(good: Sequence[Run], bad: Sequence[Run]) -> tuple[list[Run], list[Run]]:
+    """Put a program that every run has first among the targets.
+
+    What is said about "the program", its path, arguments, build and exit code, is about the first target. With
+    several --process names another one can start first in each run, or one of them not at all.
+    """
+    runs = [*good, *bad]
+    names = [[run.processes[index].name.lower() for index in run.targets] for run in runs]
+    shared = next((name for name in names[0] if all(name in others for others in names)), None)
+    if shared is not None:  # otherwise the program was renamed
+        firsts = [run.targets[own.index(shared)] for run, own in zip(runs, names)]
+        runs = [
+            replace(run, targets=[first, *(index for index in run.targets if index != first)])
+            for run, first in zip(runs, firsts)
+        ]
+    return runs[: len(good)], runs[len(good) :]
+
+
 def _drop_filtered_classes(runs: Sequence[Run]) -> tuple[list[Run], list[str]]:
     """A capture filter can hide all file or registry activity. That is no difference of the program."""
     warnings = []
@@ -227,11 +246,11 @@ def _start(run: Run) -> int:
 
 def _odd_endings(good: Sequence[Run], bad: Sequence[Run]) -> list[str]:
     """A run that was sorted into the wrong group spoils everything, and its exit code often shows it."""
-    ends = {run.label: endings_of(run)[0] for run in good}
-    usual, count = Counter(end.status for end in ends.values()).most_common(1)[0]
-    if count == len(good):
+    ends = {run.label: end for run in good if (end := endings_of(run)[0]).is_known}
+    if len({end.status for end in ends.values()}) < 2:
         return []
-    failed = {endings_of(run)[0].status for run in bad}
+    usual = Counter(end.status for end in ends.values()).most_common(1)[0][0]
+    failed = {end.status for run in bad if (end := endings_of(run)[0]).is_known}
     return [
         f"{label} ends differently from the other good runs{' and like a bad run' if end.status in failed else ''}: "
         f"{end.text}. Is it really a good run?"

@@ -15,7 +15,7 @@ from ..endings import Ending, endings_of, other_ending
 from ..model import TICKS_PER_SECOND, Event
 from ..ranking import Entry
 from ..redact import Redactor
-from ..views import View
+from ..views import Lens, View
 from .context import Line, Surroundings
 from .wording import reasons_of, summary_of
 
@@ -37,6 +37,7 @@ class Side:
     operation: str
     path: str
     result: str
+    compared_as: tuple[str, str]  # operation and result, not as recorded for a connection that failed
     detail: dict[str, str]
     called_from: list[str]  # innermost first, module+RVA of the return address
     through: list[str]  # Windows DLLs that made the request on behalf of the program
@@ -52,6 +53,7 @@ class Item:
     reasons: list[str]
     confidence: str
     process: str
+    started_as: list[str]  # command line of the process; the good and the bad one if they really differ
     operation: str
     path: str
     changes: list[FieldChange]
@@ -270,6 +272,7 @@ def _item(analysis: Analysis, surroundings: Surroundings, entry: Entry, number: 
         reasons=reasons_of(analysis, entry),
         confidence=entry.confidence,
         process=lens.roles[lead.key.role].name,
+        started_as=_command_lines(lens, lead.key.role, good_event, bad_event),
         operation=lead.key.operation,
         path=shown.path,
         changes=lead.changes,
@@ -281,6 +284,20 @@ def _item(analysis: Analysis, surroundings: Surroundings, entry: Entry, number: 
         followers=len(entry.followers),
         context=surroundings.around(good_event, bad_event, CONTEXT),
     )
+
+
+def _command_lines(lens: Lens, role: int, good_event: int | None, bad_event: int | None) -> list[str]:
+    """How each run started the process, also the one that lacks the event. A random name in it is no difference."""
+    found: dict[str, str] = {}
+    for view, event in ((lens.reference, good_event), (lens.bad[0], bad_event)):
+        if event is not None:
+            process: int | None = view.run.events[event].process
+        else:
+            process = next((process for process, played in view.cast.items() if played == role), None)
+        if process is not None:
+            form = lens.general_form(view.prepared.arguments.get(process, ()))
+            found.setdefault(form, view.run.processes[process].command_line)
+    return list(found.values())
 
 
 def _split(comparison: Comparison) -> Split | None:
@@ -312,7 +329,11 @@ def _split(comparison: Comparison) -> Split | None:
 
 def _bad_run(common: Analysis, alone: Analysis, ending: str) -> BadRun:
     items = _items(alone, 1)
-    is_same = bool(common.entries and alone.entries) and common.entries[0].lead.key == alone.entries[0].lead.key
+    # Each comparison numbers its roles anew.
+    shared, own = (
+        [(a.lens.roles[e.lead.key.role].name, *e.lead.key[1:]) for e in a.entries[:1]] for a in (common, alone)
+    )
+    is_same = bool(own) and shared == own
     is_significant = _is_rated(items) or bool(ending)
     return BadRun(alone.lens.bad[0].label, is_same, is_significant, ending, items[0] if items else None)
 
@@ -332,6 +353,7 @@ def _side(view: View, position: int | None) -> Side | None:
         operation=event.operation,
         path=event.path,
         result=event.result,
+        compared_as=view.prepared.request_at(position),
         detail={k: v for k, v in (event.detail or {}).items() if not k.startswith("%")},
         called_from=[str(frame) for frame in event.caller.frames],
         through=[] if is_direct(event.caller) else list(event.caller.via),

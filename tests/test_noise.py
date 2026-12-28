@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 import string
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import pytest
 
@@ -13,6 +13,7 @@ from conftest import Lab
 from synth import PC, Capture, play, reads, runs, script
 
 BEFORE, AFTER = reads(15, "before"), reads(15, "after")
+OPENING = ("QueryOpen", "CreateFile", "QueryStandardInformationFile", "ReadFile")
 TEMP = PC.temp
 
 Namer = Callable[[random.Random], str]
@@ -100,6 +101,39 @@ def test_new_name_is_noise_only_if_the_request_succeeds(lab: Lab) -> None:
         main.summary == r"CreateFile C:\Users\kim\Documents\offer.docx fails with ACCESS DENIED; no good run tries it."
     )
     assert (main.confidence, main.points.get("unrest")) == ("medium", None)
+    report = lab.compare(runs(app), play(app, 9, result=""))
+    text = (
+        r"CreateFile C:\Users\kim\Documents\offer.docx happens only in the bad run and is still waiting when the log "
+    )
+    assert f"{text}ends." in (report.items[0].summary, *report.items[0].followed_by)
+
+
+def test_new_names_do_not_make_a_harmless_step_significant(lab: Lab) -> None:
+    """The program opens other documents each time. That is not what follows from the one step more."""
+    words = [
+        "letter",
+        "plan",
+        "taxes",
+        "offer",
+        "menu",
+        "ideas",
+        "travel",
+        "recipes",
+        "budget",
+        "minutes",
+        "poem",
+        "map",
+    ]
+
+    def app(log: Capture, *, extra: Sequence[tuple[str, str]] = ()) -> None:
+        first = {"run1": 0, "run2": 3, "run3": 6, "run9": 9}[log.label[:4]]
+        paths = [rf"C:\Users\kim\Documents\{word}.docx" for word in words[first : first + 3]]
+        steps = [(op, path, {"at": 0x1700 + n}) for path in paths for n, op in enumerate(OPENING)]
+        script(*BEFORE, *extra, *steps, *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9, extra=[("ReadFile", r"C:\Acme\tip.txt")]))
+    assert report.noise.hidden_new_names == 12
+    assert [(item.path, item.confidence) for item in report.items] == [(r"C:\Acme\tip.txt", "low")]
 
 
 def test_payload_with_a_random_name_is_missed(lab: Lab) -> None:

@@ -84,13 +84,21 @@ def test_dll_that_the_loader_cannot_find(lab: Lab) -> None:
     assert report.endings[-1].text == "exit code 0xC0000135 (DLL not found)"
 
 
-def test_file_that_is_looked_for_in_vain(lab: Lab) -> None:
-    """Good runs never ask for the plugin, so there is no result to compare with, only a search that fails."""
+@pytest.mark.parametrize("extra", [False, True])
+def test_file_that_is_looked_for_in_vain(lab: Lab, extra: bool) -> None:
+    """Good runs never ask for the plugin, so there is no result to compare with, only a search that fails.
+
+    That one good run opens one more file in the same folder is no excuse for it.
+    """
     search = [("CreateFile", rf"{folder}\plugin.dll", "NAME NOT FOUND") for folder in SEARCH_ORDER]
-    report = lab.compare(runs(script(*reads(20))), play(script(*reads(10), *search, status=1), 9))
+    good = runs(script(*reads(20)))
+    if extra:
+        good[1] = play(script(*reads(20), ("CreateFile", r"C:\Acme\welcome.txt")), 2)
+    report = lab.compare(good, play(script(*reads(10), *search, status=1), 9))
     main = report.items[0]
     assert (main.kind, main.searched) == ("NEW", list(SEARCH_ORDER))
     assert main.summary == "plugin.dll is looked for in 5 folders and found in none of them."
+    assert (main.confidence, main.points.get("unrest", 0)) == ("high", 0)
 
 
 @pytest.mark.parametrize(

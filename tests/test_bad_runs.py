@@ -72,11 +72,40 @@ def test_detail_that_one_bad_run_does_not_have(lab: Lab) -> None:
     assert [run.item is not None for run in report.bad_runs] == [True, False]
 
 
-def test_errors_of_all_bad_runs_are_shown(lab: Lab) -> None:
-    good = script(*reads(10), ("CreateFile", FILE), *WORK)
-    locked = script(*reads(10), ("CreateFile", FILE, "SHARING VIOLATION"), *WORK)
-    report = lab.compare(runs(good), [play(script(*reads(10), denied(FILE), *WORK), 8), play(locked, 9)])
+@pytest.mark.parametrize(
+    ("again", "points", "text"),
+    [
+        ([], 45, "returns ACCESS DENIED or SHARING VIOLATION instead of SUCCESS."),
+        ([("CreateFile", FILE)], 35, "also returns ACCESS DENIED or SHARING VIOLATION, which no good run gets."),
+    ],
+    ids=["always", "once"],
+)
+def test_each_bad_run_gets_an_error_of_its_own(lab: Lab, again: list[Step], points: int, text: str) -> None:
+    good = script(*reads(10), ("CreateFile", FILE), *again, *WORK)
+    locked = script(*reads(10), ("CreateFile", FILE, "SHARING VIOLATION"), *again, *WORK)
+    report = lab.compare(runs(good), [play(script(*reads(10), denied(FILE), *again, *WORK), 8), play(locked, 9)])
     assert report.items[0].changes[0].bad == ["ACCESS DENIED", "SHARING VIOLATION"]
+    assert (report.items[0].summary, report.items[0].points["difference"]) == (f"CreateFile {FILE} {text}", points)
+
+
+def test_same_failure_in_a_pool_of_workers(lab: Lab) -> None:
+    """The first bad run starts one more program at the end, which shifts the numbers of all roles after it."""
+
+    def app(log: Capture, *, denied: int = -1, reports: bool = False) -> None:
+        parent = log.start()
+        pool = [log.start(r"C:\Acme\worker.exe", by=parent) for _ in range(4)]
+        for job in range(24):
+            result = "ACCESS DENIED" if job == denied else "SUCCESS"
+            log.random.choice(pool).main.do("CreateFile", rf"C:\Acme\{job}.job", result)
+        for child in pool:
+            child.exit()
+        if reports:
+            log.start(r"C:\Acme\report.exe", by=parent).exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), [play(app, 8, denied=17, reports=True), play(app, 9, denied=17)])
+    assert report.items[0].path == r"C:\Acme\17.job"
+    assert [run.is_same for run in report.bad_runs] == [True, True]
 
 
 def test_work_that_another_bad_run_still_does_is_not_lost(lab: Lab) -> None:

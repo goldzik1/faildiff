@@ -61,6 +61,11 @@ class Difference:
     in_sequence: bool = False
 
     @property
+    def is_new_failure(self) -> bool:
+        """A request that no good run makes, and it fails. That new names are usual does not excuse it."""
+        return self.kind is Kind.NEW and self.weight in (Weight.FAILED, Weight.NOT_FOUND)
+
+    @property
     def is_input(self) -> bool:
         """Windows answered differently. Everything else is something the program did differently."""
         if self.kind is Kind.RESULT_CHANGED:

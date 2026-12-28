@@ -81,6 +81,15 @@ class Parting:
     lost: int  # number of operations lost in one go
 
 
+class Aftermath(NamedTuple):
+    """What becomes of the runs from a difference on."""
+
+    lost: int  # operations of the good runs that never happen
+    total: int  # all that the good runs do
+    gained: int  # new operations of the bad run
+    in_thread: bool  # the first two tell only of the thread, because another one did the same before
+
+
 class Timeline:
     def __init__(self, lens: Lens, noise: Noise, sequences: Sequences | None, *, comparable: bool):
         """`comparable`: computer, Windows, account and build are the same, so early changes are not expected."""
@@ -129,10 +138,13 @@ class Timeline:
             values.append(steps.value(moment.position, inclusive=is_missing, early_is_free=free))
         return max(values)
 
-    def aftermath(self, difference: Difference) -> tuple[int, int, int]:
-        """From this difference on: good operations that never happen, all good ones, and new ones of the bad run."""
-        lost, total = self.lost.lost_from(self.moment(difference).position)
-        return lost, total, self._gained.lost_from(self._bad_position(difference))[0]
+    def aftermath(self, difference: Difference) -> Aftermath:
+        position = self.moment(difference).position
+        gained, _ = self._gained.lost_from(self._bad_position(difference))
+        process, steps = self.lost.lost_from(position), self._thread(position)
+        thread = steps.lost_from(position) if steps else process
+        in_thread = thread[0] > process[0]
+        return Aftermath(*(thread if in_thread else process), gained, in_thread)
 
     def parting(self) -> Parting | None:
         """The earliest point where a notable part of the good behaviour stops.
@@ -179,7 +191,9 @@ class Timeline:
         """The same for an operation of the first bad run. What the other bad runs do not share says nothing."""
         if self._noise.seen_in(key):
             return KEPT
-        return LOST if all(key in view.facts for view in self._lens.bad) else UNKNOWN
+        bad = self._lens.bad
+        is_shared = all(key in view.facts for view in bad)
+        return LOST if is_shared and not all(self._noise.hides(key, view) for view in bad) else UNKNOWN
 
     def _find_anchors(self) -> dict[int, int]:
         """For each event of the bad run: the last step before it that the reference run has too."""

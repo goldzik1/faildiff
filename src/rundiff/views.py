@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence, Set
+from collections.abc import Callable, Iterator, Sequence, Set
 from dataclasses import dataclass, field, replace
 
 from .aliases import Alias, Renamer, find_aliases
@@ -20,18 +20,36 @@ class Facts:
     """What one run did under one key. Positions point into Run.events."""
 
     first: int
-    spot: Spot | None  # tells the requests in order; None when several paths or processes share the key
     is_bookkeeping: bool
-    requests: int = 0
+    spots: list[Spot] = field(default_factory=list)  # more than one when several paths or processes share the key
     results: dict[str, int] = field(default_factory=dict)  # result -> first event with it
     fields: dict[str, dict[str, int]] = field(default_factory=dict)  # field -> value -> first event with it
     callers: set[str] = field(default_factory=set)
     names: dict[str, None] = field(default_factory=dict)  # paths behind the key, more than one only for patterns
 
     @property
+    def spot(self) -> Spot | None:
+        """Tells the requests in order, which means nothing when they are for several paths."""
+        return self.spots[0] if len(self.spots) == 1 else None
+
+    @property
     def outcomes(self) -> tuple[str, ...] | None:
         """How the operation ended each time, in order."""
         return tuple(self.spot.outcomes) if self.spot else None
+
+    @property
+    def requests(self) -> int:
+        return sum(len(spot.requests) for spot in self.spots)
+
+    def turn_of(self, request: int) -> tuple[int, int]:
+        """(2, 3): it is the second request for its path, and the run had asked for three paths twice by then."""
+        numbers = [spot.number_of(request) for spot in self.spots]
+        own = next(n for n, spot in zip(numbers, self.spots) if n and spot.requests[n - 1] == request)
+        return own, sum(n >= own for n in numbers)
+
+    def asked(self, times: int) -> int:
+        """For how many paths the run made at least this many requests."""
+        return sum(len(spot.requests) >= times for spot in self.spots)
 
 
 class View:
@@ -76,25 +94,25 @@ class View:
                 path, below = path.rpartition("\\")[0], below + 1
         return found
 
-    def recorded(self, key: Key, name: str, value: str, position: int, lens: Lens) -> str:
-        """The text in the log behind a normalized value of a Detail field."""
+    def data(self, position: int, name: str, lens: Lens) -> Iterator[tuple[str, str]]:
+        """A Detail field of one request: normalized values with the text in the log. Only a listing has several."""
         text = (self.run.events[position].detail or {}).get(name, "")
-        if name != ENTRIES:
-            return text
-        folder, mask = _listed_folder(key, name), self.prepared.normalizer.mask
-        entries = text.split(ENTRY_SEPARATOR)
-        return next((entry for entry in entries if lens.value(mask(entry, is_value=True), folder) == value), value)
+        folder, mask = _listed_folder(self.key_at(position), name), self.prepared.normalizer.mask
+        for entry in text.split(ENTRY_SEPARATOR) if name == ENTRIES else (text,):
+            yield lens.value(mask(entry, is_value=True), folder), entry
+
+    def recorded(self, name: str, value: str, position: int, lens: Lens) -> str:
+        """The text in the log behind a normalized value of a Detail field."""
+        return next((text for form, text in self.data(position, name, lens) if form == value), value)
 
     def _collect(self, lens: Lens) -> dict[Key, Facts]:
         facts: dict[Key, Facts] = {}
         for key, spot in zip(self.keys, self.prepared.spots):
             found = facts.get(key)
             if found is None:
-                found = facts[key] = Facts(spot.first, spot, spot.is_bookkeeping)
-            else:
-                found.spot = None
-                found.is_bookkeeping &= spot.is_bookkeeping
-            found.requests += len(spot.requests)
+                found = facts[key] = Facts(spot.first, spot.is_bookkeeping)
+            found.spots.append(spot)
+            found.is_bookkeeping &= spot.is_bookkeeping
             found.names[self.run.events[spot.first].path] = None
             for result, position in spot.results.items():
                 found.results[result] = min(position, found.results.get(result, position))

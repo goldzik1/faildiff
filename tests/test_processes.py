@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 
 import pytest
 
 from conftest import Lab
 from rundiff.model import InputError
-from synth import SECOND, Capture, play, reads, runs, script
+from synth import SECOND, Capture, Program, play, reads, runs, script
 
 HELPER = r"C:\Acme\helper.exe"
 
@@ -161,6 +162,51 @@ def test_identical_processes_that_share_work(lab: Lab, workers: tuple[int, int])
     assert main.good and main.bad and main.context
 
 
+def test_worker_that_is_replaced(lab: Lab) -> None:
+    """The fifth one is new, but it begins like the other four. That does not tell who does which job."""
+
+    def app(log: Capture, *, denied: int = -1) -> None:
+        parent = log.start()
+
+        def worker() -> Program:
+            child = log.start(HELPER, "--worker", by=parent)
+            for operation, path in reads(60, "common"):
+                child.main.do(operation, path)
+            return child
+
+        pool = [worker() for _ in range(4)]
+        for job in range(24):
+            child = log.random.choice(pool)
+            child.main.do("CreateFile", rf"C:\Acme\{job}.bin", "ACCESS DENIED" if job == denied else "SUCCESS")
+            if job == denied:
+                child.exit(1)
+                pool[pool.index(child)] = worker()
+        for child in pool:
+            child.exit()
+        parent.exit()
+
+    main = lab.compare(runs(app), play(app, 9, denied=17)).items[0]
+    assert main.summary == r"CreateFile C:\Acme\17.bin returns ACCESS DENIED instead of SUCCESS."
+    assert main.process == "app.exe > helper.exe (any of them)"
+
+
+def test_one_more_helper_does_not_make_a_pool(lab: Lab) -> None:
+    """The first one always does the same and so does the second one. One good run starts a third."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        parent = log.start()
+        for number in range(3 if log.label == "run2.pml" else 2):
+            child = log.start(HELPER, by=parent)
+            for operation, path in (*reads(60, "common"), *(reads(20, f"own{number}-") if number < 2 else ())):
+                child.main.do(operation, path)
+            child.main.do("CreateFile", rf"C:\Acme\{number}.cfg", result if number == 1 else "SUCCESS")
+            child.exit()
+        parent.exit()
+
+    main = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED")).items[0]
+    assert (main.path, main.process) == (r"C:\Acme\1.cfg", "app.exe > helper.exe #2")
+
+
 def test_process_without_a_path_is_named(lab: Lab) -> None:
     """The log starts after the helper, so its creation is not in it."""
 
@@ -206,6 +252,37 @@ def test_program_that_is_started_twice(lab: Lab) -> None:
     assert (endings["run9.pml, start 1"], endings["run9.pml, start 2"]) == ("exit code 0", "exit code 7")
     assert report.other_ending == "exit code 7 instead of exit code 0"
     assert report.items[0].process == "app.exe #2"
+
+
+SERVER, CLIENT = r"C:\Acme\server.exe", r"C:\Acme\client.exe"
+
+
+def two_programs(log: Capture, *, starts: Sequence[str] = (SERVER, CLIENT), pipe: str = "SUCCESS") -> None:
+    for image in starts:
+        program = log.start(image)
+        for operation, path in reads(20, "server" if image == SERVER else "client"):
+            program.main.do(operation, path)
+        if image == CLIENT:
+            program.main.do("CreateFile", r"\Device\NamedPipe\acme", pipe)
+            for operation, path in reads(20, "answer") if pipe == "SUCCESS" else ():
+                program.main.do(operation, path)
+        program.exit(0 if pipe == "SUCCESS" else 2)
+
+
+def test_two_programs_that_start_in_another_order(lab: Lab) -> None:
+    bad = play(two_programs, 9, starts=(CLIENT, SERVER))
+    report = lab.compare(runs(two_programs), bad, process=("server.exe", "client.exe"))
+    assert (report.differences, report.conditions, report.program) == (0, [], "server.exe")
+
+
+@pytest.mark.parametrize("starts", [(CLIENT,), (CLIENT, CLIENT)], ids=["one start", "two starts"])
+def test_one_of_two_programs_does_not_start(lab: Lab, starts: tuple[str, ...]) -> None:
+    """So the other one cannot open its pipe. A second start of the client is no server under another name."""
+    bad = play(two_programs, 9, starts=starts, pipe="NAME NOT FOUND")
+    report = lab.compare(runs(two_programs), bad, process=("server.exe", "client.exe"))
+    assert report.items[0].summary == r"CreateFile \Device\NamedPipe\acme returns NAME NOT FOUND instead of SUCCESS."
+    assert (report.items[0].process, report.program, report.conditions) == ("client.exe", "client.exe", [])
+    assert any(item.summary.startswith("Process Start of server.exe never happens") for item in report.items)
 
 
 def test_program_whose_parent_is_not_in_the_log(lab: Lab) -> None:

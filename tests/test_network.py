@@ -70,7 +70,31 @@ def test_server_that_does_not_answer(lab: Lab, csv: bool) -> None:
 
 
 def test_server_that_answers_the_second_attempt(lab: Lab) -> None:
-    assert lab.compare(runs(download), play(download, 9, attempts=["TCP Reconnect", "TCP Connect"])).differences == 0
+    """It was slow, but it answered. The report shows both events as they are in the log and calls neither a failure."""
+    slow = play(download, 9, attempts=["TCP Reconnect", "TCP Connect"])
+    assert lab.compare(runs(download), slow).differences == 0
+    link = f"192.0.2.10:50123 -> {SERVER}"
+    connects = script(*reads(20), ("TCP Reconnect", link), ("TCP Connect", link))
+    new, lost = (
+        lab.compare(runs(good), play(bad, 9)).items[0]
+        for good, bad in ((script(*reads(20)), connects), (connects, script(*reads(20))))
+    )
+    assert new.summary == f"TCP Connect {link} happens only in the bad run."
+    added = [(line.operation, line.bad_result) for line in new.context if line.mark == "+"]
+    assert added == [("TCP Reconnect", "SUCCESS"), ("TCP Connect", "SUCCESS")]
+    assert lost.summary == f"TCP Connect {link} never happens in the bad run."
+    assert lost.good and (lost.good.operation, lost.good.compared_as) == ("TCP Connect", ("TCP Connect", "SUCCESS"))
+
+
+@pytest.mark.parametrize("csv", [False, True])
+def test_server_that_stops_to_answer(lab: Lab, csv: bool) -> None:
+    """The program always uses the same local port. That it got through once does not excuse the later failure."""
+    link = f"192.0.2.10:50123 -> {SERVER}"
+    good = script(*reads(8), ("TCP Connect", link), *reads(8, "page"), ("TCP Connect", link), *reads(15, "after"))
+    bad = script(*reads(8), ("TCP Connect", link), *reads(8, "page"), *[("TCP Reconnect", link)] * 3)
+    logs = lab.save([*runs(good), play(bad, 9)], csv=csv)
+    summaries = [item.summary for item in lab.compare(logs[:3], logs[3]).items]
+    assert f"TCP Connect {link} also returns TCP Reconnect, which no good run gets." in summaries
 
 
 def test_last_common_step_is_an_attempt_to_connect(lab: Lab) -> None:
@@ -103,6 +127,35 @@ def test_other_server_that_does_not_answer(lab: Lab) -> None:
     report = lab.compare(runs(script(*reads(5))), play(script(*reads(5), other), 9))
     assert report.items[0].summary == f"TCP Connect {other[1]} fails with TCP Reconnect; no good run tries it."
     assert re.search(r"^  Bad +TCP Reconnect +\[1 of 1 runs", render_terminal(report), re.MULTILINE)
+
+
+def test_failure_of_one_server_does_not_excuse_another(lab: Lab) -> None:
+    """In one good run the statistics server is down, and the program works all the same."""
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        attempt = "TCP Reconnect" if log.label == "run2.pml" else "TCP Connect"
+        steps = [*reads(10), (attempt, "192.0.2.10:50122 -> 198.51.100.9:443")]
+        licence = "TCP Reconnect" if fails else "TCP Connect", f"192.0.2.10:50123 -> {SERVER}"
+        script(*steps, licence, *([] if fails else reads(20, "after")), status=int(fails))(log)
+
+    report = lab.compare(runs(app), play(app, 9, fails=True))
+    assert report.calibration[1].kinds == {"RESULT_CHANGED": 1}
+    assert report.items[0].path.endswith(SERVER)
+    assert (report.items[0].confidence, report.items[0].points.get("unrest", 0)) == ("medium", 0)
+
+
+def test_program_that_gets_another_server_each_time(lab: Lab) -> None:
+    """A CSV log can have the name of a server only. A new one is as usual here as a new file name elsewhere."""
+    names = {"run1.pml": "oslo", "run2.pml": "rome", "run3.pml": "lima", "run9.pml": "bern"}
+
+    def app(log: Capture) -> None:
+        steps = [*reads(10), ("TCP Connect", f"192.0.2.10:50122 -> {IP_4}:443")]
+        script(*steps, *reads(10, "after"))(log)
+        log.writer.hosts = {IP_4: f"{names[log.label]}.cdn.example"}
+
+    report = lab.compare(lab.save(runs(app), csv=True), lab.save([play(app, 9)], csv=True)[0])
+    assert [(item.kind, item.confidence) for item in report.items] == [("NEW", "low")]
+    assert report.items[0].points["unrest"] < 0
 
 
 IP_4, IP_6 = "203.0.113.7", "2001:db8:0:0:0:0:0:7"

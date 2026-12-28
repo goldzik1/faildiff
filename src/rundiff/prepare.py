@@ -19,7 +19,6 @@ from .details import (
     listed_folder,
     operation_of,
     outcome,
-    request_of,
 )
 from .model import Event, Run, whole_number
 from .normalize import Masked, Normalizer, Places, arguments, shape
@@ -125,6 +124,7 @@ class Prepared:
         self.images: dict[int, Masked] = {}  # process -> path of the program
         self.dated: dict[Masked, int] = {}  # file -> first event that tells when it was last changed
         self._content: dict[int, frozenset[tuple[str, str]]] = {}
+        self._refused = self._find_refused()
         self._collect_spots()
         self.literals = frozenset(self.normalizer.literals)
         self.temporary = frozenset(self.normalizer.temporary)
@@ -134,6 +134,27 @@ class Prepared:
     @property
     def label(self) -> str:
         return self.run.label
+
+    def request_at(self, position: int) -> tuple[str, str]:
+        """What an event asked for, and how it ended.
+
+        Procmon writes SUCCESS for every network event. An attempt to connect that failed has another
+        name instead, TCP Reconnect, because Windows tries again. If a later attempt succeeds, the
+        server was only slow.
+        """
+        event = self.run.events[position]
+        return ("TCP Connect", event.operation) if position in self._refused else (event.operation, event.result)
+
+    def _find_refused(self) -> frozenset[int]:
+        """Attempts to connect that failed, and no later one of the same connection succeeded."""
+        found, answered = set(), set()
+        for position in range(len(self.run.events) - 1, -1, -1):
+            event = self.run.events[position]
+            if event.operation == "TCP Connect":
+                answered.add((event.process, event.address or event.path))
+            elif event.operation == "TCP Reconnect" and (event.process, event.address or event.path) not in answered:
+                found.add(position)
+        return frozenset(found)
 
     def content(self, process: int) -> frozenset[tuple[str, str]]:
         """What a process did, in a form that can be compared between runs."""
@@ -148,13 +169,9 @@ class Prepared:
         mask = self.normalizer.mask
         numbers: dict[tuple[int, str, str], int] = {}
         listings = _Listings()
-        connected = {(e.process, e.address or e.path) for e in self.run.events if e.operation == "TCP Connect"}
         for position, event in enumerate(self.run.events):
-            (operation, result), path = request_of(event.operation, event.result), event.path
-            if is_network(operation):
-                if (event.process, event.address or path) in connected:
-                    result = event.result  # the server was only slow, a later attempt succeeded
-            elif self._with_details:
+            (operation, result), path = self.request_at(position), event.path
+            if self._with_details and not is_network(operation):
                 operation, path = operation_of(event), listings.path_of(event)
             text = event.address or path  # not every log has the names, and one name can have several addresses
             key = (event.process, operation, text.lower())

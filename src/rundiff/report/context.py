@@ -10,14 +10,13 @@ from itertools import islice
 
 from ..align import align
 from ..compare import Analysis
-from ..details import request_of
 from ..differences import Kind
-from ..model import Event
 from ..views import View
 
 _WINDOW = 200  # steps in which the place is looked for where both runs go on alike
 _SEARCH_LIMIT = 5000
 _RECENT = 5
+_NEARBY = 20
 _CLOSING = frozenset({"RegCloseKey", "CloseFile"})  # they only repeat an earlier path
 
 
@@ -50,7 +49,9 @@ class Surroundings:
 
     def __init__(self, analysis: Analysis):
         self._noise = analysis.noise
-        self._other_data = {(d.good_event, d.bad_event) for d in analysis.differences if d.kind is Kind.DETAIL_CHANGED}
+        changed = [difference for difference in analysis.differences if difference.kind is Kind.DETAIL_CHANGED]
+        self._other_data = {(difference.good_event, difference.bad_event) for difference in changed}
+        self._changed_fields = {difference.key: [c.field for c in difference.changes] for difference in changed}
         self._good = _Stream(analysis, analysis.lens.reference)
         self._bad = _Stream(analysis, analysis.lens.bad[0])
 
@@ -72,16 +73,32 @@ class Surroundings:
         The common step is given as it is in both runs.
         """
         good, bad = self._good, self._bad
-        process = good.run.events[good_event].process
-        birth = None if good.view.cast[process] in bad.view.cast.values() else good.birth(process)
-        if birth is None:
-            places = [good.place(good_event), good.place(good_event, in_thread=False)]
-        else:  # the bad run has no such process, but maybe the parent that should have started it
+        places = [good.place(good_event), good.place(good_event, in_thread=False)]
+        process, known = good.run.events[good_event].process, set(bad.view.cast.values())
+        # The bad run may have no such process, but the parent that should have started it, or the parent of that.
+        while good.view.cast[process] not in known and (birth := good.birth(process)) is not None:
             places = [good.place(birth).next(), good.place(birth, in_thread=False).next()]
+            process = good.run.events[birth].process
         # The whole process is for a thread that the bad run lacks.
         place = next((place for place in places if next(good.shared(place, bad), None)), places[0])
         common = ((event, twin) for event, twin in good.shared(place, bad) if good.matters(event))
-        return next(common, None), next(iter(bad.after(_counterpart(good, place, bad), 1)), None)
+        return next(common, None), self._instead(place)
+
+    def _instead(self, place: _Place) -> int | None:
+        """What the bad run does where the good run comes to this place."""
+        good, bad = self._good, self._bad
+        if place.in_thread:
+            return next(iter(bad.after(_counterpart(good, place, bad), 1)), None)
+        twins = [twin for _, twin in good.shared(place, bad)]
+        if not twins:
+            return None
+        # Another thread can still be busy with steps that the good run has behind it. They are no reaction.
+        nearby = sorted(twins[:_NEARBY])
+        start = nearby[len(nearby) // 4]  # not the first one: a single step can have moved far
+        steps = bad.after(bad.place(start, in_thread=False).next(), _WINDOW)
+        ahead = [step for step in steps if step not in set(twins)][:_RECENT]
+        new = (step for step in ahead if not self._noise.seen_in(bad.view.key_at(step)))
+        return next(new, next(iter(ahead), None))
 
     def _places(self, good_event: int | None, bad_event: int | None) -> tuple[_Place | None, _Place | None]:
         good_place = self._good.place(good_event) if good_event is not None else None
@@ -122,19 +139,25 @@ class Surroundings:
         return lines
 
     def _step(self, good_event: int | None, bad_event: int | None) -> Line:
-        first, second = self._good.event(good_event), self._bad.event(bad_event)
-        shown = first or second
+        good, bad = self._good.request(good_event), self._bad.request(bad_event)
+        shown = good or bad
         assert shown
-        operation, _ = request_of(shown.operation, shown.result)
-        good, bad = (request_of(event.operation, event.result)[1] if event else None for event in (first, second))
-        if first and second:
-            mark = "!" if good != bad or (good_event, bad_event) in self._other_data else " "
+        results = good and good[2], bad and bad[2]
+        if good_event is not None and bad_event is not None:
+            mark = "!" if results[0] != results[1] or self._has_other_data(good_event, bad_event) else " "
         elif good_event is not None:
             mark = " " if self._good.view.key_at(good_event) in self._bad.view.facts else "-"
         else:
             assert bad_event is not None
             mark = " " if self._noise.seen_in(self._bad.view.key_at(bad_event)) else "+"
-        return Line(mark, operation, shown.path, good, bad)
+        return Line(mark, shown[0], shown[1], *results)
+
+    def _has_other_data(self, good_event: int, bad_event: int) -> bool:
+        """The request is part of a difference in its data. A program can make it again and again."""
+        if (good_event, bad_event) in self._other_data:
+            return True  # also when both values are hidden by now
+        fields = self._changed_fields.get(self._good.view.key_at(good_event), ())
+        return any(self._good.data(good_event, field) != self._bad.data(bad_event, field) for field in fields)
 
 
 class _Stream:
@@ -149,8 +172,15 @@ class _Stream:
         self._noise = analysis.noise
         self._by_process: dict[int, list[int]] = {}
 
-    def event(self, position: int | None) -> Event | None:
-        return None if position is None else self.run.events[position]
+    def request(self, position: int | None) -> tuple[str, str, str] | None:
+        """Operation, path and result of a step."""
+        if position is None:
+            return None
+        operation, result = self.view.prepared.request_at(position)
+        return operation, self.run.events[position].path, result
+
+    def data(self, position: int, field: str) -> set[str]:
+        return {value for value, _ in self.view.data(position, field, self._lens)}
 
     def place(self, position: int, *, in_thread: bool = True) -> _Place:
         if self.sequences and in_thread:

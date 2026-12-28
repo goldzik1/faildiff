@@ -34,9 +34,13 @@ def compare(lab: Lab, operation: str, path: str, good: list[Outcomes], bad: Outc
         (["NAME NOT FOUND", "SUCCESS"], ["NAME NOT FOUND"], 25),
         (["NAME NOT FOUND", "SUCCESS"], ["SUCCESS", "NAME NOT FOUND", "SUCCESS"], 25),
         (["NAME NOT FOUND", "SUCCESS"], ["SUCCESS", "NAME NOT FOUND"], 25),
+        (["NAME NOT FOUND", "SUCCESS"], ["SUCCESS", "BUFFER OVERFLOW", "NAME NOT FOUND"], 25),
     ],
-    ids=["another outcome", "one more", "one less", "not repeated", "another order", "the other way round"],
-)
+    ids=[
+        "another outcome", "one more", "one less", "not repeated", "another order", "the other way round",
+        "the other way round and a status",
+    ],
+)  # fmt: skip
 def test_points_of_a_changed_result(lab: Lab, good: Outcomes, bad: Outcomes, points: int) -> None:
     """The table in docs/scoring.md."""
     report = compare(lab, "CreateFile", FILE, [good] * 3, bad)
@@ -107,6 +111,22 @@ def test_early_end_is_no_other_answer(lab: Lab) -> None:
     text = render_terminal(report)
     assert "  Bad          does not happen again\n" in text
     assert "\n  CreateFile  C:\\Acme\\work.lock  NAME NOT FOUND  (here only in the good run)   <<<\n" in text
+
+
+@pytest.mark.parametrize("files", [1, 2, 5])
+def test_early_end_among_files_with_invented_names(lab: Lab, files: int) -> None:
+    """Good runs look for each of their two temporary files twice, before they create it and before they delete it."""
+
+    def app(log: Capture, *, files: int = 2, stops: bool = False) -> None:
+        names = [rf"{log.machine.temp}\acm{log.random.getrandbits(16):04X}.tmp" for _ in range(files)]
+        create = [step for name in names for step in (("QueryOpen", name, "NAME NOT FOUND"), ("CreateFile", name))]
+        delete = [("QueryOpen", name) for name in names]
+        script(*BEFORE, *create, *reads(6), *([] if stops else [*delete, *AFTER]))(log)
+
+    report = lab.compare(runs(app), play(app, 9, files=files, stops=True))
+    assert (report.items[0].kind, report.items[0].operation) == ("MISSING", "QueryOpen")
+    assert " is not repeated in the bad run; good runs do it again later and get SUCCESS." in report.items[0].summary
+    assert report.split and not report.split.is_explained
 
 
 def test_answer_that_comes_too_early_counts(lab: Lab) -> None:
@@ -213,6 +233,10 @@ def test_request_that_waits_in_good_runs_too(lab: Lab, csv: bool) -> None:
     main = lab.compare(good, stops).items[0]
     assert main.summary.startswith(f"{watch} {inbox} is not repeated in the bad run")
     assert (main.kind, main.points["difference"]) == ("MISSING", 25)
+    for bad in ([stops, waits], [waits, stops]):
+        report = lab.compare(good, bad)
+        assert report.items[0].summary == f"{watch} {inbox} never completes; good runs get SUCCESS."
+        assert f"! {watch}  {inbox}  SUCCESS -> (no result)   <<<" in render_terminal(report).splitlines()
 
 
 def test_open_request_that_a_good_run_does_not_even_make(lab: Lab) -> None:

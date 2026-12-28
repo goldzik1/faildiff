@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from ..compare import Analysis
-from ..details import EXIT_STATUS, NAME_LISTS, is_answer, outcome, request_of
+from ..details import EXIT_STATUS, NAME_LISTS, is_answer, outcome
 from ..differences import STEPS, Difference, FieldChange, Kind, Weight
 from ..endings import describe_exit
 from ..model import counted
@@ -55,8 +55,7 @@ def summary_of(analysis: Analysis, d: Difference) -> str:
     if d.changes:
         return f"{what}: more names of this form than in any good run, {_listed(d.changes[0].bad)}."
     whole = f" The whole process is new, {counted(d.folded, 'operation')}." if d.folded else ""
-    event = lens.bad[0].run.events[position]
-    return f"{what} {_new_text(request_of(event.operation, event.result)[1], d, bad_runs)}{whole}"
+    return f"{what} {_new_text(lens.bad[0].prepared.request_at(position)[1], d, bad_runs)}{whole}"
 
 
 def _result_text(what: str, d: Difference) -> str:
@@ -113,6 +112,8 @@ def _new_text(result: str, d: Difference, bad_runs: str) -> str:
     end = outcome(result)
     if d.weight is Weight.FAILED and end != "SUCCESS":
         return f"fails with {result}; no good run tries it."
+    if not result:
+        return f"happens only in {bad_runs} and is still waiting when the log ends."
     return f"happens only in {bad_runs}{f' and ends with {result}' if end not in ('', 'SUCCESS') else ''}."
 
 
@@ -123,8 +124,9 @@ def reasons_of(analysis: Analysis, entry: Entry) -> list[str]:
         "every good run does this again later and no bad run does" if is_repeated else _DIFFERENCE_REASONS[lead.weight]
     )
     found = [(score.difference, kind)]
-    lost, total, gained = analysis.timeline.aftermath(lead)
-    after = [f"{lost} of {total} later operations of the good runs never {_verb('happen', lost)}"] if lost else []
+    lost, total, gained, in_thread = analysis.timeline.aftermath(lead)
+    steps = "steps of this thread" if in_thread else "operations of the good runs"
+    after = [f"{lost} of {total} later {steps} never {_verb('happen', lost)}"] if lost else []
     if gained:
         after.append(f"{counted(gained, 'new one' if lost else 'new operation')} {_verb('happen', gained)}")
     found.append((score.divergence, f"the runs diverge from here on: {' and '.join(after)}"))

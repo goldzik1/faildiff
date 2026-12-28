@@ -141,9 +141,7 @@ def _score(lens: Lens, noise: Noise, sequences: Sequences | None, timeline: Time
 def _unrest(noise: Noise, difference: Difference) -> int:
     if noise.is_habit(difference):
         return MAX_UNREST
-    if difference.weight is Weight.FAILED:
-        return 0  # that names come and go here explains a new name, not a request that fails
-    return round(MAX_UNREST * noise.unrest(difference.key))
+    return 0 if difference.is_new_failure else round(MAX_UNREST * noise.unrest(difference.key))
 
 
 def _origin(lens: Lens, difference: Difference) -> int:

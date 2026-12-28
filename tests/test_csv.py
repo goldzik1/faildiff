@@ -206,9 +206,13 @@ def test_listing_that_procmon_cut_is_not_compared(lab: Lab) -> None:
 
 
 def test_missing_detail_column_is_noted(lab: Lab) -> None:
-    run = load(rewrite(lab.save([play(acme, 1)], csv=True)[0], only(BASIC[:-1])))
+    log = rewrite(lab.save([play(acme, 1)], csv=True)[0], only(BASIC[:-1]))
+    run = load(log)
     assert not run.has_details
     assert "no Detail column, so details are not compared" in run.warnings
+    # Nor does it have the exit code. That is no sign of a run that was sorted into the wrong group.
+    report = lab.compare([log, *lab.save([play(acme, 2), play(acme, 3)], csv=True)], play(acme, 9))
+    assert not any("ends differently" in warning for warning in report.warnings)
 
 
 @pytest.mark.parametrize(

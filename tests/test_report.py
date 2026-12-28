@@ -209,6 +209,34 @@ def test_parting_in_a_thread_that_never_starts(lab: Lab) -> None:
     assert paths == [r"C:\Acme\part7.bin", r"C:\Acme\worker0.bin", r"C:\Acme\error.log"]
 
 
+@pytest.mark.parametrize("late", [0, 3, 12])
+@pytest.mark.parametrize("csv", [False, True])
+def test_what_the_bad_run_does_instead_while_another_thread_is_late(lab: Lab, csv: bool, late: int) -> None:
+    """The loader finishes only after the program has given up. That it goes on is no reaction to anything."""
+
+    def app(log: Capture, *, late: int = 0, fails: bool = False) -> None:
+        process = log.start()
+        loader, steps = process.thread(), reads(12, "loader")
+        for operation, path in reads(30):
+            process.main.do(operation, path)
+        for operation, path in steps[: 12 - late]:
+            loader.do(operation, path)
+        if fails:
+            process.main.do("CreateFile", r"C:\Acme\error.log")
+        else:
+            process.main.do("TCP Connect", "192.0.2.10:50123 -> 203.0.113.7:443")
+        for operation, path in steps[12 - late :]:
+            loader.do(operation, path)
+        for operation, path in reads(15, "page") if not fails else ():
+            process.main.do(operation, path)
+        process.exit()
+
+    logs = lab.save([*runs(app), play(app, 9, late=late, fails=True)], csv=csv, without=["TID"])
+    split = lab.compare(logs[:3], logs[3]).split
+    assert split and split.instead
+    assert (split.only_in_good.operation, split.instead.path) == ("TCP Connect", r"C:\Acme\error.log")
+
+
 @pytest.mark.parametrize("csv", [False, True])
 def test_parting_in_a_child_that_windows_does_not_start(lab: Lab, csv: bool) -> None:
     """The child has nothing in common with the bad run. Its parent has: the request to start it."""
@@ -233,6 +261,27 @@ def test_parting_in_a_child_that_windows_does_not_start(lab: Lab, csv: bool) -> 
     assert rf"Last in common  Process Create {helper}  SUCCESS -> ACCESS DENIED" in text
     assert rf"Good runs do    Load Image {helper}  SUCCESS" in text
     assert r"Bad run does    CreateFile C:\Acme\error.log  SUCCESS" in text
+
+
+def test_parting_in_a_grandchild_that_never_starts(lab: Lab) -> None:
+    """The bad run does not even start the script that starts the tool. The program goes on in the meantime."""
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        process = log.start()
+        for operation, path in reads(8):
+            process.main.do(operation, path)
+        tool = None if fails else log.start(r"C:\Acme\tool.exe", by=log.start(r"C:\Acme\script.exe", by=process))
+        for operation, path in reads(20, "more"):
+            process.main.do(operation, path)
+        if tool:
+            for operation, path in reads(15, "tool"):
+                tool.main.do(operation, path)
+        process.exit()
+
+    split = lab.compare(runs(app), play(app, 9, fails=True)).split
+    assert split and split.process == "app.exe > script.exe > tool.exe"
+    assert split.last_common and split.last_common.path == r"C:\Acme\part7.bin"
+    assert split.instead and split.instead.path == r"C:\Acme\more0.bin"
 
 
 def test_parting_in_a_process_that_never_starts(lab: Lab) -> None:
@@ -351,6 +400,35 @@ def test_command_line_tells_which_helper_it_is(lab: Lab) -> None:
     assert whole.startswith(start) and whole.endswith("--flag39")
     assert short.startswith(start) and short.endswith("...") and len(short) < 100
     assert "Started as" not in render_terminal(lab.compare(runs(GOOD), play(BAD, 9)))  # it has no arguments
+
+
+@pytest.mark.parametrize(
+    ("mode", "result", "kind", "shown"),
+    [
+        ("safe", "ACCESS DENIED", "RESULT_CHANGED", ["Start, good fast", "Start, bad safe"]),
+        ("safe", "", "MISSING", ["Start, good fast", "Start, bad safe"]),
+        ("fast", "ACCESS DENIED", "RESULT_CHANGED", ["Started as fast"]),
+    ],
+)
+def test_process_that_is_started_in_another_way(lab: Lab, mode: str, result: str, kind: str, shown: list[str]) -> None:
+    """The main difference lies in a helper that got other arguments. Its ID is another one in every run."""
+
+    def app(log: Capture, *, mode: str = "fast", result: str = "SUCCESS") -> None:
+        process = log.start()
+        child = log.start(r"C:\Acme\helper.exe", f"--id {log.new_id()} --mode {mode}", by=process)
+        for operation, path in reads(5):
+            child.main.do(operation, path)
+        if result:
+            child.main.do("CreateFile", TARGET, result)
+        for operation, path in reads(15, "after") if result == "SUCCESS" else ():
+            child.main.do(operation, path)
+        child.exit()
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, mode=mode, result=result))
+    assert (report.items[0].path, report.items[0].kind) == (TARGET, kind)
+    starts = [line for line in render_terminal(report).splitlines() if line.startswith("  Start")]
+    assert [re.sub(r' *".*--mode', "", line).strip() for line in starts] == shown
 
 
 def test_json_has_everything_and_survives_odd_names(lab: Lab) -> None:

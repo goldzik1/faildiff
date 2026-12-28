@@ -176,6 +176,18 @@ def test_block_that_moved_inside_one_thread(lab: Lab) -> None:
     assert lab.compare(runs(good), play(bad, 9)).differences == 0
 
 
+@pytest.mark.parametrize("number", [0, 15, 29])
+def test_step_that_fails_inside_a_block_that_moved(lab: Lab, number: int) -> None:
+    first = [("RegOpenKey", rf"HKLM\Policy\{n}") for n in range(30)]
+    second, failed = (
+        [("CreateFile", rf"C:\Acme\{n}.dll", result if n == number else "SUCCESS") for n in range(30)]
+        for result in ("SUCCESS", "ACCESS DENIED")
+    )
+    good, bad = script(*first, *second, *reads(20)), script(*failed, *first, *reads(20))
+    report = lab.compare(runs(good), play(bad, 9))
+    assert [(item.path, item.points["agreement"]) for item in report.items] == [(rf"C:\Acme\{number}.dll", 10)]
+
+
 def test_two_threads_that_race_for_one_file(lab: Lab) -> None:
     """One creates the file and one finds it already there. Which one is chance."""
 
@@ -274,6 +286,26 @@ def test_one_of_two_equal_threads_stops_early(lab: Lab) -> None:
     assert [item.summary for item in report.items] == [
         r"A thread repeats its work less often: 39 of its 41 steps are missing, first ReadFile C:\Photos\1.jpg."
     ]
+
+
+def test_reason_when_another_thread_did_the_same_before(lab: Lab) -> None:
+    """Both threads read the same files. In the bad run neither of them does."""
+
+    def app(log: Capture, *, licence: str = "SUCCESS") -> None:
+        process = log.start()
+        worker = process.thread()
+        shared = reads(12, "shared") if licence == "SUCCESS" else []
+        for thread, steps in (
+            (process.main, [*reads(5), *shared]),
+            (worker, [*reads(5, "own"), ("CreateFile", LICENCE, licence), *shared]),
+        ):
+            for step in steps:
+                thread.do(*step)
+        process.exit()
+
+    main = lab.compare(runs(app), play(app, 9, licence="ACCESS DENIED")).items[0]
+    assert main.path == LICENCE
+    assert "+14  the runs diverge from here on: 12 of 13 later steps of this thread never happen" in main.reasons
 
 
 def test_waiting_for_something_that_never_comes(lab: Lab) -> None:

@@ -47,7 +47,7 @@ class Track:
             for _ in range(_MOVES):
                 used = set(found.values())
                 a, b = [i for i in a if i not in found], [j for j in b if j not in used]
-                found = {a[i]: b[j] for i, j in align(_encode(left, a, codes), _encode(right, b, codes))}
+                found = {a[i]: b[j] for i, j in _align_moved(left, a, right, b, codes)}
                 if not found:
                     break
                 moved |= found
@@ -177,6 +177,34 @@ def _align_twice(
             filled += [(i_from + x, j_from + y) for x, y in gap]
         i_from, j_from = i + 1, j + 1
     return sorted(pairs + filled)
+
+
+def _align_moved(
+    left: View, a: Sequence[int], right: View, b: Sequence[int], codes: dict[Hashable, int]
+) -> list[tuple[int, int]]:
+    """Steps with the same result, and the ones next to them whatever their result is.
+
+    A lone step with another result proves no move: programs look for a file before they create
+    it and again before they delete it.
+    """
+    loose_a, loose_b = _encode(left, a, codes), _encode(right, b, codes)
+    shared = set(loose_a) & set(loose_b)
+    at_a, at_b = ([i for i, token in enumerate(tokens) if token in shared] for tokens in (loose_a, loose_b))
+    exact_a = _encode(left, [a[i] for i in at_a], codes, exact=True)
+    exact_b = _encode(right, [b[j] for j in at_b], codes, exact=True)
+    pairs = align(exact_a, exact_b)
+    found = dict(pairs)
+    taken = set(found.values())
+    for i, j in pairs:
+        for step in (1, -1):
+            x, y = i + step, j + step
+            while 0 <= x < len(at_a) and 0 <= y < len(at_b) and x not in found and y not in taken:
+                if loose_a[at_a[x]] != loose_b[at_b[y]]:
+                    break
+                found[x] = y
+                taken.add(y)
+                x, y = x + step, y + step
+    return [(at_a[x], at_b[y]) for x, y in sorted(found.items())]
 
 
 def _encode(view: View, events: Sequence[int], codes: dict[Hashable, int], *, exact: bool = False) -> list[int]:

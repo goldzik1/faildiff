@@ -57,7 +57,7 @@ the most points, not always the earliest one. Of two with equal points the earli
 | 40 | not_found | A file is looked for in several folders and found in none of them. |
 | 40 | pending | A request that is answered in good runs is still open when the bad log ends. |
 | 35 | partial | One outcome appeared or disappeared, the others stayed. |
-| 35 | answer | Windows returned other data: a registry value, a file size, the names in a folder. |
+| 35 | answer | Windows returned other data: a registry value, a file size, fewer bytes than usual, the names in a folder. |
 | 30 | failed | No good run makes this request, and it fails. Errors that working programs meet all the time, such as a registry key that is not there, count as *new*. |
 | 25 | order | The same outcomes, but at other moments. |
 | 25 | missing | Every good run does this and no bad run does, or good runs do it again and bad runs do not. |
@@ -112,9 +112,10 @@ false, and the report shows how many differences that were and the strongest sco
 
 It also shows what kinds of change are normal for this program: the same operation, changed in the
 same way, in the same folder or from the same place in the code. Such a kind of change is listed after
-all others, however many points it has. There is one exception, for steps that are only missing or
-new. Take the most operations that any good run loses or adds in one go, and add 10. A bad run that
-loses or adds more than 2 times that number stands out by this alone.
+all others, however many points it has. A server stands for itself: that one is down in a good run does
+not excuse the failure of another. There is one exception, for steps that are only missing or new. Take
+the most operations that any good run loses or adds in one go, and add 10. A bad run that loses or adds
+more than 2 times that number stands out by this alone.
 
 | Confidence | Meaning |
 | --- | --- |
@@ -153,7 +154,8 @@ belong to this list:
   way: another address or port is a difference.
 - **Files changed before the bad run.** The size of a file can stay the same when somebody edits it.
   If it had one time of last change in all good runs and has another in the bad run, it is listed.
-  This needs two good runs, and the same computer, account and build in all runs.
+  This needs two good runs, only PML or only CSV logs, and the same computer, account and build in all
+  runs.
 
 With only one good run, a GUID, date, hex string or long number that differs between the two runs is
 taken for noise and appears nowhere.

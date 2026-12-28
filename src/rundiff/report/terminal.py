@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from ..details import request_of
 from ..differences import Kind
 from ..model import counted
+from ..normalize import arguments
 from .content import BadRun, Item, NoiseSummary, Report, Side, Split
 from .context import Line
 
@@ -92,10 +93,15 @@ class _Writer:
 
     def _main(self, report: Report) -> Iterator[str]:
         item = report.items[0]
+        good, bad = item.good, item.bad
         yield f"{self.paint(item.kind, 'bold')}  score {item.score}/100, confidence {item.confidence}"
         yield from self._field("Process", item.process)
+        side = good or bad
+        assert side
+        line = side.command_line
+        if arguments(line):  # they say what cmd.exe was started for, and which one of several helpers this is
+            yield from self._field("Started as", self._fit(line, (self._width or 0) - _LABEL - 4, keep_end=False))
         yield from self._field("Operation", item.operation)
-        good, bad = item.good, item.bad
         if good and bad and good.path != bad.path:
             yield from self._field("Path, good", good.path)
             yield from self._field("Path, bad", bad.path)
@@ -158,17 +164,19 @@ class _Writer:
         note = ""
         if line.mark == " " and None in (line.good_result, line.bad_result):  # the other run does it at another moment
             note = f"  (here only in the {'good' if line.bad_result is None else 'bad'} run)"
+        elif line.mark == "!" and line.good_result == line.bad_result:
+            note = "  (other data)"
         if line.is_main:
             note += "   <<<"
         room = (self._width or 0) - max(len(operation), operations) - len(result) - len(note) - 6
         text = f"{line.mark} {operation:<{operations}}  {self._fit(safe(line.path), room)}  {result}".rstrip()
         return self.paint(text + note, _MARK_COLOURS.get(line.mark, ""))
 
-    def _fit(self, text: str, room: int) -> str:
-        """Shorten in the middle: the end of a path says more than its middle."""
+    def _fit(self, text: str, room: int, *, keep_end: bool = True) -> str:
+        """Shorten in the middle, because the end of a path says more than that. A command line loses its end."""
         if self._width is None or len(text) <= room or room < 12:
             return text
-        head = (room - 3) // 3
+        head = (room - 3) // 3 if keep_end else room - 3
         return f"{text[:head]}...{text[len(text) - (room - 3 - head) :]}"
 
     def _split(self, split: Split, items: list[Item]) -> Iterator[str]:
@@ -190,7 +198,7 @@ class _Writer:
         yield f"  From here on, {split.never_happen} of {split.of_later} operations of the good runs never happen."
         if not split.is_explained:
             yield "  No changed answer from Windows explains this. A log does not show everything a program can look"
-            yield "  at: CPU features, timing, its own memory and window messages leave no trace in it."
+            yield "  at: CPU features, timing, DNS answers, its own memory and window messages leave no trace in it."
         yield ""
 
     def _others(self, report: Report) -> Iterator[str]:

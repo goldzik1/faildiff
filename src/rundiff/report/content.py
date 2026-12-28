@@ -32,6 +32,7 @@ class Side:
     row: int
     time: str
     pid: int
+    command_line: str  # of the process
     tid: int | None
     operation: str
     path: str
@@ -320,11 +321,13 @@ def _side(view: View, position: int | None) -> Side | None:
     if position is None:
         return None
     event = view.run.events[position]
+    process = view.run.processes[event.process]
     return Side(
         run=view.label,
         row=event.row,
         time=_clock(event),
-        pid=view.run.processes[event.process].pid,
+        pid=process.pid,
+        command_line=process.command_line,
         tid=event.tid,
         operation=event.operation,
         path=event.path,

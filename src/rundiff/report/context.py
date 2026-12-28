@@ -11,6 +11,7 @@ from itertools import islice
 from ..align import align
 from ..compare import Analysis
 from ..details import request_of
+from ..differences import Kind
 from ..model import Event
 from ..views import View
 
@@ -49,6 +50,7 @@ class Surroundings:
 
     def __init__(self, analysis: Analysis):
         self._noise = analysis.noise
+        self._other_data = {(d.good_event, d.bad_event) for d in analysis.differences if d.kind is Kind.DETAIL_CHANGED}
         self._good = _Stream(analysis, analysis.lens.reference)
         self._bad = _Stream(analysis, analysis.lens.bad[0])
 
@@ -126,7 +128,7 @@ class Surroundings:
         operation, _ = request_of(shown.operation, shown.result)
         good, bad = (request_of(event.operation, event.result)[1] if event else None for event in (first, second))
         if first and second:
-            mark = " " if good == bad else "!"
+            mark = "!" if good != bad or (good_event, bad_event) in self._other_data else " "
         elif good_event is not None:
             mark = " " if self._good.view.key_at(good_event) in self._bad.view.facts else "-"
         else:

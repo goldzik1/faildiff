@@ -155,8 +155,8 @@ every difference gives 1, because there is nothing to rate it by.
 - It shows a correlation. The first significant difference is a good place to start looking, not a
   proven reason.
 - It sees only what Process Monitor records. When a program checks the CPU, the clock or its own
-  memory, no event is written. Then rundiff can only show where the runs diverge and which code ran
-  last.
+  memory, no event is written, and what DNS answers is not in the log either. Then rundiff can only
+  show where the runs diverge and which code ran last.
 - When good and bad runs come from different computers, accounts or builds, everything that depends on
   these differs too, and no number of good runs can filter it. rundiff lists such conditions and trusts
   early differences less, but it cannot tell them from the one you are looking for.

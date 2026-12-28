@@ -130,6 +130,16 @@ def test_step_that_the_other_run_makes_at_another_moment(lab: Lab) -> None:
     assert text.count("(here only in") == 1
 
 
+def test_context_tells_that_a_step_got_other_data(lab: Lab) -> None:
+    """The result is the same, so the line has to say why it is marked."""
+    size = "QueryStandardInformationFile"
+    good = script(*reads(5), (size, TARGET, {"EndOfFile": 812}), ("ReadFile", TARGET), *reads(15, "after"))
+    bad = script(*reads(5), (size, TARGET, {"EndOfFile": 0}), ("ReadFile", TARGET, "END OF FILE"))
+    lines = render_terminal(lab.compare(runs(good), play(bad, 9))).splitlines()
+    place = lines.index(f"! {size}  {TARGET}  SUCCESS  (other data)")
+    assert lines[place + 1] == f"! {'ReadFile':<{len(size)}}  {TARGET}  SUCCESS -> END OF FILE   <<<"
+
+
 @pytest.mark.parametrize("steps", [2, 6, 30])
 @pytest.mark.parametrize("mark", ["-", "+"])
 def test_context_marks_no_step_that_both_sides_make(lab: Lab, mark: str, steps: int) -> None:
@@ -317,6 +327,30 @@ def test_long_paths_are_shortened_in_the_middle(lab: Lab) -> None:
     assert "..." in listing
     assert "end.txt  SUCCESS -> ACCESS DENIED" in listing
     assert long in render_terminal(report)
+
+
+def test_command_line_tells_which_helper_it_is(lab: Lab) -> None:
+    """Several processes can have one name. On a terminal a long command line loses its end, in a file nothing."""
+    helper, more = r"C:\Acme\helper.exe", " ".join(f"--flag{number}" for number in range(40))
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        process = log.start()
+        for kind in ("gpu", "storage"):
+            child = log.start(helper, f"--type={kind} {more}", by=process)
+            child.main.do("CreateFile", rf"C:\Acme\{kind}.db", result if kind == "storage" else "SUCCESS")
+            child.exit()
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    start = f'  Started as   "{helper}" --type=storage --flag0 '
+    whole, short = (
+        next(line for line in render_terminal(report, width=width).splitlines() if "Started as" in line)
+        for width in (None, 100)
+    )
+    assert report.items[0].process == "app.exe > helper.exe #2"
+    assert whole.startswith(start) and whole.endswith("--flag39")
+    assert short.startswith(start) and short.endswith("...") and len(short) < 100
+    assert "Started as" not in render_terminal(lab.compare(runs(GOOD), play(BAD, 9)))  # it has no arguments
 
 
 def test_json_has_everything_and_survives_odd_names(lab: Lab) -> None:

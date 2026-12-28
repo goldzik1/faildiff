@@ -32,7 +32,9 @@ def test_other_registry_data_before_the_runs_part(lab: Lab) -> None:
     assert (main.changes[0].good, main.changes[0].bad) == (["ALASKA - 1072009"], ["VBOX - 1"])
     assert main.summary == f"RegQueryValue {BIOS}: Data is VBOX - 1 instead of ALASKA - 1072009."
     assert report.split and report.split.is_explained
-    assert "ALASKA - 1072009  ->  VBOX - 1" in render_terminal(report)
+    text = render_terminal(report)
+    assert "ALASKA - 1072009  ->  VBOX - 1" in text
+    assert f"! RegQueryValue  {BIOS}  SUCCESS  (other data)   <<<" in text
 
 
 def test_value_that_ends_with_a_full_stop(lab: Lab) -> None:

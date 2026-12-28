@@ -24,6 +24,7 @@ from .report.terminal import render_terminal, safe
 from .scope import Selection
 
 EXIT_SAME, EXIT_DIFFERENT, EXIT_ERROR = 0, 1, 2
+ISSUES = "https://github.com/goldzik1/faildiff/issues"
 
 _RECORDING = """\
 how to record:
@@ -62,8 +63,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if os.environ.get("FAILDIFF_DEBUG"):
             raise
         print(
-            f"faildiff: internal error, {_place(error)}. Please report it. FAILDIFF_DEBUG=1 shows the traceback, "
-            "which can contain names from the logs.",
+            f"faildiff: internal error, {_place(error)}. FAILDIFF_DEBUG=1 shows the traceback, which can contain "
+            f"names from the logs. Please report the error at {ISSUES}",
             file=sys.stderr,
         )
     return EXIT_ERROR

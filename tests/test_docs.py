@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
 
-from faildiff.cli import main
+from faildiff.cli import ISSUES, main
 from faildiff.differences import Weight
 from faildiff.ranking import (
     AGREEMENT,
@@ -49,6 +50,15 @@ def test_every_option_is_in_the_readme(capsys: pytest.CaptureFixture[str]) -> No
         main(["compare", "--help"])
     options = set(re.findall(r"--[a-z-]+", capsys.readouterr().out)) - {"--help"}
     assert options == set(re.findall(r"`(--[a-z-]+)`", README))
+
+
+def test_program_package_and_readme_give_the_same_address() -> None:
+    clone = re.search(r"git clone (\S+)", README)
+    assert clone
+    assert f"{clone[1]}/issues" == ISSUES
+    assert f"({ISSUES})" in README
+    package = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]
+    assert package["urls"] == {"Repository": clone[1], "Issues": ISSUES}
 
 
 def test_points_in_the_documentation_are_the_points_in_the_code() -> None:

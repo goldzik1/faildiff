@@ -75,8 +75,9 @@ a noise check follow.
 
 This is an early version. The engine runs and has tests, but only on synthetic logs. It has not yet
 been measured on real programs with known failures, so there are no success rates to quote here. If
-it points at the wrong place in your logs, please open an issue and describe what it should have
-found. An HTML report is planned.
+it points at the wrong place in your logs, please
+[open an issue](https://github.com/goldzik1/faildiff/issues) and describe what it should have found. An
+HTML report is planned.
 
 ## Try it
 

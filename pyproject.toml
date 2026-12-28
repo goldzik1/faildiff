@@ -21,6 +21,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.urls]
+Repository = "https://github.com/goldzik1/faildiff"
+Issues = "https://github.com/goldzik1/faildiff/issues"
+
 [project.scripts]
 faildiff = "faildiff.cli:main"
 

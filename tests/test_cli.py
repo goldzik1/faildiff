@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 import faildiff
-from faildiff.cli import main
+from faildiff.cli import ISSUES, main
 from programs import SETTINGS, acme
 from synth import Capture, play, runs, script
 
@@ -190,6 +190,7 @@ def test_crash_does_not_look_like_a_difference(
     output = capsys.readouterr()
     assert output.out == ""
     assert output.err.startswith("faildiff: internal error, ValueError in cli.py line ")
+    assert output.err.endswith(f" {ISSUES}\n")
     assert output.err.count("\n") == 1
     assert "kim" not in output.err
     monkeypatch.setenv("FAILDIFF_DEBUG", "1")

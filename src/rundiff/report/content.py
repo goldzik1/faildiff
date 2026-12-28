@@ -68,6 +68,7 @@ class Item:
 class Split:
     """The point where a notable part of the good behaviour stops in the bad run."""
 
+    process: str  # the one of `only_in_good`
     last_common: Side | None
     last_common_bad: Side | None  # the same step in the bad run, where it can have another result
     only_in_good: Side
@@ -292,6 +293,7 @@ def _split(comparison: Comparison) -> Split | None:
     first = _side(lens.reference, parting.first_lost)
     assert first
     return Split(
+        process=lens.roles[lens.reference.key_at(parting.first_lost).role].name,
         last_common=_side(lens.reference, common and common[0]),
         last_common_bad=_side(lens.bad[0], common and common[1]),
         only_in_good=first,

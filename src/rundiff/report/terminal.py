@@ -68,7 +68,7 @@ class _Writer:
         if report.items:
             yield from self._main(report)
         if report.split and not (report.split.is_explained and _shows(report.items, report.split)):
-            yield from self._split(report.split)
+            yield from self._split(report.split, report.items)
         yield from self._others(report)
         if not report.bad_runs_differ:
             yield from self._bad_runs(report.bad_runs)
@@ -169,8 +169,9 @@ class _Writer:
         head = (room - 3) // 3
         return f"{text[:head]}...{text[len(text) - (room - 3 - head) :]}"
 
-    def _split(self, split: Split) -> Iterator[str]:
-        yield self.paint("Where the runs diverge", "bold")
+    def _split(self, split: Split, items: list[Item]) -> Iterator[str]:
+        is_elsewhere = not items or items[0].process != split.process
+        yield self.paint(f"Where the runs diverge{safe(f' (in {split.process})') if is_elsewhere else ''}", "bold")
         for title, side, twin in (
             ("Last in common", split.last_common, split.last_common_bad),
             ("Good runs do", split.only_in_good, None),
@@ -207,7 +208,9 @@ class _Writer:
             yield self.paint(title, "bold")
             for item in items:
                 line = f"  #{item.number:<3}{item.score:>3}  {item.confidence:<8} {item.kind:<14}  {safe(item.summary)}"
-                yield line + (self.paint(f"  (+{item.followers} right after it)", "dim") if item.followers else "")
+                notes = [f"in {safe(item.process)}"] if _is_elsewhere(item, report.items[0]) else []
+                notes += [f"+{item.followers} right after it"] if item.followers else []
+                yield line + (self.paint(f"  ({', '.join(notes)})", "dim") if notes else "")
             yield ""
         if report.not_shown:
             yield f"Not listed: {counted(report.not_shown, 'weaker difference')}. Raise --top to see more."
@@ -267,6 +270,12 @@ class _Writer:
             yield self.paint("Left out", "bold")
             yield from lines
             yield ""
+
+
+def _is_elsewhere(item: Item, main: Item) -> bool:
+    """Another process than that of the main difference, and the text does not name it."""
+    is_named = item.summary.startswith(f"{item.process} ") or f" of {item.process} " in item.summary
+    return item.process != main.process and not is_named
 
 
 def _shows(items: list[Item], split: Split) -> bool:

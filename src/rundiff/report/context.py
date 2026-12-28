@@ -38,6 +38,10 @@ class _Place:
     skip: int
     in_thread: bool  # False when these are the events of the whole process
 
+    def next(self) -> _Place:
+        """The gap right after the event."""
+        return _Place(self.events, self.index + 1, 0, self.in_thread)
+
 
 class Surroundings:
     """Looks up what happened before and after an event in the reference run and in the first bad run."""
@@ -65,9 +69,14 @@ class Surroundings:
         The common step is given as it is in both runs.
         """
         good, bad = self._good, self._bad
-        place = good.place(good_event)
-        if next(good.shared(place, bad), None) is None:  # the bad run has no such thread, only the process
-            place = good.place(good_event, in_thread=False)
+        process = good.run.events[good_event].process
+        birth = None if good.view.cast[process] in bad.view.cast.values() else good.birth(process)
+        if birth is None:
+            places = [good.place(good_event), good.place(good_event, in_thread=False)]
+        else:  # the bad run has no such process, but maybe the parent that should have started it
+            places = [good.place(birth).next(), good.place(birth, in_thread=False).next()]
+        # The whole process is for a thread that the bad run lacks.
+        place = next((place for place in places if next(good.shared(place, bad), None)), places[0])
         common = ((event, twin) for event, twin in good.shared(place, bad) if good.matters(event))
         return next(common, None), next(iter(bad.after(_counterpart(good, place, bad), 1)), None)
 
@@ -144,6 +153,15 @@ class _Stream:
         events = self._siblings(self.run.events[position].process)
         return _Place(events, bisect_left(events, position), 1, in_thread=False)
 
+    def birth(self, process: int) -> int | None:
+        """The step of the parent that started a process. Procmon records it right before the first one of the child."""
+        parent, first = self.run.processes[process].parent, self._siblings(process)[0]
+        if parent is None or self.run.events[first].operation != "Process Start":
+            return None
+        events = self._siblings(parent)
+        index = bisect_left(events, first)
+        return events[index - 1] if index else None
+
     def shared(self, place: _Place, other: _Stream) -> Iterator[tuple[int, int]]:
         """The steps before a place that the other run makes too, with their twins there. The nearest comes first."""
         for event in reversed(place.events[max(0, place.index - _SEARCH_LIMIT) : place.index]):
@@ -201,8 +219,7 @@ def _counterpart(known: _Stream, place: _Place, other: _Stream) -> _Place | None
     twins = [twin for _, twin in islice(known.shared(place, other), 1 if place.in_thread else _RECENT)]
     if not twins:
         return None
-    found = other.place(max(twins), in_thread=place.in_thread)
-    return _Place(found.events, found.index + 1, 0, found.in_thread)
+    return other.place(max(twins), in_thread=place.in_thread).next()
 
 
 def _line(mark: str, good: Event | None, bad: Event | None) -> Line:

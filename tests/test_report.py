@@ -199,6 +199,32 @@ def test_parting_in_a_thread_that_never_starts(lab: Lab) -> None:
     assert paths == [r"C:\Acme\part7.bin", r"C:\Acme\worker0.bin", r"C:\Acme\error.log"]
 
 
+@pytest.mark.parametrize("csv", [False, True])
+def test_parting_in_a_child_that_windows_does_not_start(lab: Lab, csv: bool) -> None:
+    """The child has nothing in common with the bad run. Its parent has: the request to start it."""
+    helper = r"C:\Acme\helper.exe"
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        process = log.start()
+        for operation, path in reads(8):
+            process.main.do(operation, path)
+        if fails:
+            process.main.do("Process Create", helper, "ACCESS DENIED", at=0x1900, PID=0, Command_line=f'"{helper}"')
+            process.main.do("CreateFile", r"C:\Acme\error.log")
+        else:
+            child = log.start(helper, by=process)
+            for operation, path in reads(15, "child"):
+                child.main.do(operation, path)
+            child.exit()
+        process.exit()
+
+    logs = lab.save([*runs(app), play(app, 9, fails=True)], csv=csv, without=["TID"])
+    text = "\n".join(section(lab.compare(logs[:3], logs[3]), "Where the runs diverge (in app.exe > helper.exe)"))
+    assert rf"Last in common  Process Create {helper}  SUCCESS -> ACCESS DENIED" in text
+    assert rf"Good runs do    Load Image {helper}  SUCCESS" in text
+    assert r"Bad run does    CreateFile C:\Acme\error.log  SUCCESS" in text
+
+
 def test_parting_in_a_process_that_never_starts(lab: Lab) -> None:
     """The first step of the good runs that is worth a mention follows the birth of the process. Nobody shares it."""
 
@@ -343,6 +369,27 @@ def test_nothing_is_a_consequence_when_the_program_goes_on_as_before(lab: Lab) -
 
     report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
     assert [item.is_later for item in report.items] == [False, False]
+
+
+def test_other_process_of_a_listed_difference_is_named(lab: Lab) -> None:
+    def app(log: Capture, *, fails: bool = False) -> None:
+        process = log.start()
+        child = log.start(r"C:\Acme\helper.exe", by=process)
+        child.main.do("CreateFile", TARGET, "ACCESS DENIED" if fails else "SUCCESS")
+        if not fails:
+            for operation, path in reads(8, "child"):
+                child.main.do(operation, path)
+        child.exit(5 if fails else 0)
+        if not fails:
+            for operation, path in reads(8, "parent"):
+                process.main.do(operation, path)
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, fails=True))
+    assert report.items[0].process == "app.exe > helper.exe"
+    lines = section(report, "Later differences")
+    assert lines[0].endswith(r"parent0.bin never happens in the bad run.  (in app.exe, +7 right after it)")
+    assert lines[1].endswith("app.exe > helper.exe ends with exit code 5 instead of exit code 0.")
 
 
 def test_what_was_left_out_is_counted(lab: Lab) -> None:

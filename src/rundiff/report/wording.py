@@ -71,7 +71,7 @@ def _result_text(what: str, d: Difference) -> str:
     elif change.bad:
         text = f"also returns {_results(change.bad)}, which no good run gets"
     else:
-        text = f"never returns {_results(change.good)}"
+        text = f"never returns {_results(change.good)}{f', only {_results(change.same)}' if change.same else ''}"
     elsewhere = f", and it is not in {counted(len(d.searched), 'other folder')} either" if d.searched else ""
     return f"{what} {text}{elsewhere}."
 
@@ -118,28 +118,29 @@ def _new_text(result: str, d: Difference, bad_runs: str) -> str:
     return f"happens only in {bad_runs}{f' and ends with {result}' if end not in ('', 'SUCCESS') else ''}."
 
 
-def reasons_of(analysis: Analysis, entry: Entry) -> list[str]:
+def reasons_of(analysis: Analysis, entry: Entry) -> dict[str, str]:
+    """In words, what each part of the score stands for."""
     score, lead = entry.score, entry.lead
     is_repeated = lead.kind is Kind.MISSING and bool(lead.changes)
     kind = (
         "every good run does this again later and no bad run does" if is_repeated else _DIFFERENCE_REASONS[lead.weight]
     )
-    found = [(score.difference, kind)]
     lost, total, gained, in_thread = analysis.timeline.aftermath(lead)
     steps = "steps of this thread" if in_thread else "operations of the good runs"
     after = [f"{lost} of {total} {steps} never {verb('happen', lost)}"] if lost else []
     if gained:
         after.append(f"{counted(gained, 'new one' if lost else 'new operation')} {verb('happen', gained)}")
-    found.append((score.divergence, f"from here on, {' and '.join(after)}"))
-    found.append((score.agreement, "both comparisons agree, sets and thread order"))
     is_request = score.origin == OWN_REQUEST
-    origin = "code outside Windows asked for it directly" if is_request else "reached from code outside Windows"
-    found.append((score.origin, origin))
-    found.append((score.early, "early among the differences"))
     shown_by = f"{entry.shown_by} of {counted(analysis.noise.runs, 'good run')}"
     habit = f"{shown_by} {verb('differ', entry.shown_by)} from the others in the same way"
-    found.append((score.unrest, habit if entry.shown_by else "names here vary between good runs"))
-    return [f"{points:+}  {text}" for points, text in found if points]
+    return {
+        "difference": kind,
+        "divergence": f"from here on, {' and '.join(after)}",
+        "agreement": "both comparisons agree, sets and thread order",
+        "origin": "code outside Windows asked for it directly" if is_request else "reached from code outside Windows",
+        "early": "early among the differences",
+        "unrest": habit if entry.shown_by else "names here vary between good runs",
+    }
 
 
 def verb(word: str, count: int) -> str:

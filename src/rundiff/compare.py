@@ -10,7 +10,7 @@ from statistics import median
 from .conditions import Condition, find_conditions, places_of
 from .details import event_class
 from .differences import Difference, Kind
-from .endings import endings_of
+from .endings import Ending, endings_of
 from .identity import Key
 from .model import InputError, Run
 from .noise import Habit, Noise, habits_of
@@ -19,7 +19,7 @@ from .ranking import NO_BASELINE, Baseline, Entry, rank
 from .seqdiff import Sequences
 from .setdiff import SetComparison
 from .timeline import Timeline
-from .views import Lens
+from .views import Lens, View
 
 _MIN_FOLDS = 3  # with two good runs each check learns from a single run, so it proves nothing
 _ODD_FACTOR = 5
@@ -44,7 +44,7 @@ class Analysis:
     @property
     def differences(self) -> list[Difference]:
         """Everything that is ranked, one by one."""
-        return [difference for entry in self.entries for difference in (entry.lead, *entry.followers)]
+        return [difference for entry in self.entries for difference in (entry.lead, *entry.nearby)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,12 +139,12 @@ def _fold(label: str, check: Analysis) -> Fold:
 
 
 def _drop_undecoded_operations(runs: Sequence[Run]) -> tuple[list[Run], list[str]]:
-    """An operation that only some logs have in full would look missing in the others."""
+    """Leave out an operation when some logs lack more of it than others. That would look like missing steps."""
     warnings = []
     dropped = set()
     for operation in sorted(set().union(*(run.undecoded for run in runs))):
         lacking = [run.label for run in runs if operation in run.undecoded]
-        if len(lacking) < len(runs):
+        if len({run.undecoded[operation] for run in runs}) > 1:
             dropped.add(operation)
             warnings.append(
                 f"some {operation} events in {', '.join(lacking)} could not be decoded, so {operation} is not compared"
@@ -213,14 +213,18 @@ def _warnings(good: Sequence[Run], bad: Sequence[Run], analysis: Analysis, folds
         found.append(
             "only two good runs: too few to check the method, so differences are not rated. Record a third one."
         )
-    found += _odd_endings(good, bad)
+    good_ends, bad_ends = (
+        _endings(analysis.lens, *group) for group in ((analysis.lens.good, good), (analysis.lens.bad, bad))
+    )
+    found += _odd_endings(good_ends, bad_ends)
     found += _odd_folds(folds)
     if analysis.entries and analysis.entries[0].lead.kind is Kind.MISSING:
-        cut = [run.label for run in bad if not endings_of(run)[0].has_exited]
-        if cut:
-            found.append(
-                f"the program does not end in {', '.join(cut)}: missing operations may come after the end of the log"
-            )
+        found += [
+            f"{program if len(bad_ends) > 1 else 'the program'} does not end in {', '.join(cut)}: "
+            "missing operations may come after the end of the log"
+            for program, ends in bad_ends.items()
+            if (cut := [label for label, end in ends.items() if not end.has_exited])
+        ]
     if all(run.has_date for run in runs) and max(_start(run) for run in good) < min(_start(run) for run in bad):
         found.append(
             "all good runs were recorded before the bad ones. What earlier runs leave behind can look like a "
@@ -244,19 +248,29 @@ def _start(run: Run) -> int:
     return run.events[0].time
 
 
-def _odd_endings(good: Sequence[Run], bad: Sequence[Run]) -> list[str]:
+def _endings(lens: Lens, views: Sequence[View], runs: Sequence[Run]) -> dict[str, dict[str, Ending]]:
+    """Program -> run -> how it ended there. The second start of a program is compared with other second starts."""
+    found: dict[str, dict[str, Ending]] = {}
+    for view, run in zip(views, runs):
+        for target, end in zip(run.targets, endings_of(run)):
+            found.setdefault(lens.title(view.cast[target]), {})[run.label] = end
+    return found
+
+
+def _odd_endings(good: dict[str, dict[str, Ending]], bad: dict[str, dict[str, Ending]]) -> list[str]:
     """A run that was sorted into the wrong group spoils everything, and its exit code often shows it."""
-    ends = {run.label: end for run in good if (end := endings_of(run)[0]).is_known}
-    if len({end.status for end in ends.values()}) < 2:
-        return []
-    usual = Counter(end.status for end in ends.values()).most_common(1)[0][0]
-    failed = {end.status for run in bad if (end := endings_of(run)[0]).is_known}
-    return [
-        f"{label} ends differently from the other good runs{' and like a bad run' if end.status in failed else ''}: "
-        f"{end.text}. Is it really a good run?"
-        for label, end in ends.items()
-        if end.status != usual
-    ]
+    found = []
+    for program, ends in good.items():
+        known = {label: end for label, end in ends.items() if end.is_known}
+        failed = {end.status for end in bad.get(program, {}).values() if end.is_known}
+        usual = Counter(end.status for end in known.values()).most_common(1)
+        found += [
+            f"{f'{program} in ' if len(good) > 1 else ''}{label} ends differently from the other good runs"
+            f"{' and like a bad run' if end.status in failed else ''}: {end.text}. Is it really a good run?"
+            for label, end in known.items()
+            if end.status != usual[0][0]
+        ]
+    return found
 
 
 def _odd_folds(folds: Sequence[Fold]) -> list[str]:

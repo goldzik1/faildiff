@@ -51,7 +51,7 @@ def test_answer_from_windows_counts_more_than_a_choice_of_the_program(lab: Lab) 
 
     report = lab.compare(runs(script(*steps("one"))), play(script(*steps("two")), 9))
     points = {item.path: item.points["difference"] for item in report.items}
-    assert points == {BIOS: 35, BLOB: 15} or (points == {BIOS: 35} and report.items[0].followers == 1)
+    assert points == {BIOS: 35, BLOB: 15} or (points == {BIOS: 35} and report.items[0].nearby == 1)
 
 
 @pytest.mark.parametrize("constant", [[], [query(BLOB, "header")]], ids=["one answer", "one answer of two"])
@@ -127,6 +127,23 @@ def test_requests_of_one_listing_are_compared_as_one(lab: Lab, names: str, summa
     assert report.differences == 1
 
 
+def test_long_lists_are_counted_and_not_cut(lab: Lab) -> None:
+    """The terminal shows some of the new files, the JSON report all of them."""
+    good, bad = (script(*BEFORE, *listing(names), *AFTER) for names in ("ab", string.ascii_lowercase[:22]))
+    report = lab.compare(runs(good), play(bad, 9))
+    assert report.items[0].changes[0].bad == [f"{name}.dll" for name in string.ascii_lowercase[2:22]]
+    assert "c.dll, d.dll, e.dll, f.dll and 16 more" in render_terminal(report)
+
+
+def test_one_program_file_more_than_usual(lab: Lab) -> None:
+    def installer(log: Capture, *, count: int = 12) -> None:
+        files = [rf"C:\Acme\unpacked\{log.random.getrandbits(40):010x}q.exe" for _ in range(count)]
+        script(*BEFORE, *(("CreateFile", path) for path in files), *AFTER)(log)
+
+    report = lab.compare(runs(installer), play(installer, 9, count=13))
+    assert [(len(change.good), len(change.bad)) for change in report.items[0].changes] == [(12, 13)]
+
+
 def test_listings_of_one_folder_stay_apart(lab: Lab) -> None:
     """The second one has no pattern. It must not count as the rest of the first."""
 
@@ -158,7 +175,7 @@ def test_what_windows_returned_and_what_the_program_chose(
     logs = runs(script(*BEFORE, (operation, path, good), *AFTER))
     report = lab.compare(logs, play(script(*BEFORE, (operation, path, bad), status=3), 9))
     main = report.items[0]
-    assert f"{operation} {path}: {summary}" in (main.summary, *main.followed_by)
+    assert f"{operation} {path}: {summary}" in (main.summary, *main.nearby_summaries)
     assert (main.kind, main.points["difference"]) == (("DETAIL_CHANGED", 35) if is_answer else ("MISSING", 25))
     assert report.split and report.split.is_explained is is_answer
 
@@ -178,7 +195,7 @@ def test_file_that_stops_growing(lab: Lab) -> None:
         r"QueryStandardInformationFile C:\Acme\app.log is not repeated in the bad run; good runs do it again later "
         "and get EndOfFile 320."
     )
-    assert main.changes[0].good == [*(str(80 * line) for line in range(4, 12)), "... 18 more"]
+    assert main.changes[0].good == [str(80 * line) for line in range(4, 30)]
     assert main.changes[0].same == ["0", "80", "160", "240"]
 
 
@@ -194,6 +211,31 @@ def test_value_that_never_comes(lab: Lab) -> None:
     assert report.items[0].summary == f"QueryStandardInformationFile {SETTINGS}: EndOfFile is never 812, only 0."
     assert report.items[0].confidence != "low"
     assert lab.compare(good, play(app, 9, sizes=(0, 37, 812))).differences == 0
+
+
+@pytest.mark.parametrize("odd", [1, 2, 3])
+def test_value_that_only_another_good_run_got(lab: Lab, odd: int) -> None:
+    """One good run brought an old setting up to date. The report shows another run, and has to name the old one."""
+
+    def app(log: Capture, *, values: Sequence[str], stops: bool = False) -> None:
+        script(*BEFORE, *(query(BLOB, value) for value in values), *(() if stops else AFTER))(log)
+
+    good = [play(app, number, values=["old", "new"] if number == odd else ["new"]) for number in (1, 2, 3)]
+    main = lab.compare(good, play(app, 9, values=["old", "old"], stops=True)).items[0]
+    assert main.summary == f"RegQueryValue {BLOB}: Data is never new, only old."
+    assert main.changes[0].same == ["old"]
+
+
+def test_detail_that_only_one_of_several_requests_lacks(lab: Lab) -> None:
+    """Nobody knows what the second one returned, so nothing can be said about a value that did not come."""
+
+    def app(log: Capture, *, is_readable: bool = True) -> None:
+        last = query(BLOB, "slow") if is_readable else ("RegQueryValue", BLOB, {"information_class": 99})
+        script(*BEFORE, query(BLOB, "fast"), last, *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 9, is_readable=False)).differences == 0
+    good = [play(app, 1), play(app, 2, is_readable=False), play(app, 3)]
+    assert lab.compare(good, play(app, 9)).differences == 0
 
 
 def test_value_that_only_later_answers_have(lab: Lab) -> None:

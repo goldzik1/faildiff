@@ -77,7 +77,7 @@ class Entry:
     moment: Moment
     shown_by: int  # number of good runs that differ from the others in the same way
     is_usual: bool  # most of them do, so this is noise
-    followers: list[Difference] = field(default_factory=list)
+    nearby: list[Difference] = field(default_factory=list)
     confidence: str = "unrated"  # "high", "medium", "low", or "unrated" without calibration
 
     @property
@@ -105,8 +105,8 @@ def rank(
         shown_by = noise.shown_by(lead)
         # Operations come and go between good runs, too, but not that many at once.
         is_usual = 2 * shown_by > noise.runs and (lead.is_input or not stands_apart)
-        followers = [d for d in group if d is not lead]
-        entries.append(Entry(lead, scores[id(lead)], timeline.moment(lead), shown_by, is_usual, followers))
+        nearby = [d for d in group if d is not lead]
+        entries.append(Entry(lead, scores[id(lead)], timeline.moment(lead), shown_by, is_usual, nearby))
     entries.sort(key=lambda entry: (entry.moment, entry.lead.key))
     for place, entry in enumerate(entries):
         entry.score.early = round(MAX_EARLY * (1 - place / len(entries)))
@@ -134,12 +134,10 @@ def _confidence(entry: Entry, baseline: Baseline, *, stands_apart: bool) -> str:
 
 
 def _score(lens: Lens, noise: Noise, sequences: Sequences | None, timeline: Timeline, difference: Difference) -> Score:
-    if sequences and not difference.in_sequence:
-        difference.in_sequence = sequences.confirms(difference)
     return Score(
         difference=POINTS[difference.weight],
         divergence=round(MAX_DIVERGENCE * timeline.divergence(difference)),
-        agreement=AGREEMENT if difference.in_sets and difference.in_sequence else 0,
+        agreement=AGREEMENT if difference.in_sets and sequences and sequences.confirms(difference) else 0,
         origin=_origin(lens, difference),
         unrest=_unrest(noise, difference),
     )

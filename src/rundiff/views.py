@@ -102,10 +102,6 @@ class View:
         for entry in text.split(ENTRY_SEPARATOR) if name == ENTRIES else (text,):
             yield lens.value(mask(entry, is_value=True), folder), entry
 
-    def recorded(self, name: str, value: str, position: int, lens: Lens) -> str:
-        """The text in the log behind a normalized value of a Detail field."""
-        return next((text for form, text in self.data(position, name, lens) if form == value), value)
-
     def _collect(self, lens: Lens) -> dict[Key, Facts]:
         facts: dict[Key, Facts] = {}
         for key, spot in zip(self.keys, self.prepared.spots):
@@ -122,6 +118,8 @@ class View:
                 values[value] = min(position, values.get(value, position))
             found.callers |= spot.callers
         for key, spot in zip(self.keys, self.prepared.spots):
+            if spot.is_blank:
+                facts[key].fields.clear()
             for name in spot.crowded:
                 facts[key].fields.pop(name, None)
         return facts

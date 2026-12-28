@@ -14,7 +14,7 @@ from conftest import Lab
 from programs import SETTINGS, acme
 from rundiff.details import compared_fields
 from rundiff.endings import endings_of
-from rundiff.loading import load_run
+from rundiff.loading import load_runs
 from rundiff.loading.csvlog import parse_detail
 from rundiff.model import InputError, Run
 from rundiff.scope import Selection
@@ -40,7 +40,7 @@ def only(columns: tuple[str, ...]) -> Callable[[list[Row]], list[Row]]:
 
 
 def load(path: Path) -> Run:
-    return load_run(path, Selection(("app.exe",)))
+    return load_runs([path], Selection(("app.exe",)))[0]
 
 
 def test_csv_and_pml_of_one_log_agree(lab: Lab) -> None:
@@ -128,7 +128,7 @@ def test_parent_is_the_owner_of_the_pid_at_that_time(tmp_path: Path, rows: list[
         lines.append(f"{name},{pid},{parent_pid},{operation},C:\\a,SUCCESS")
     path = tmp_path / "log.csv"
     path.write_text("\n".join(lines))
-    processes = load_run(path, Selection(("*",))).processes
+    processes = load_runs([path], Selection(("*",)))[0].processes
     helper = next(process for process in processes if process.name == "helper")
     assert (None if helper.parent is None else processes[helper.parent].name) == parent
 
@@ -178,6 +178,22 @@ def test_other_computer(lab: Lab) -> None:
         ("Computer", ["SYNTH-PC"], ["SYNTH-VM"]),
         ("User", [r"SYNTH-PC\kim"], [r"SYNTH-VM\lee"]),
     ]
+
+
+@pytest.mark.parametrize(("csv", "name"), [(False, "Program build"), (True, "Program version")])
+def test_old_version_against_a_new_one(lab: Lab, csv: bool, name: str) -> None:
+    """The new version may not read the theme, which is no news. A CSV log can tell the version, but not the build."""
+
+    def app(log: Capture, *, version: str = "1.4.0.0", works: bool = True) -> None:
+        theme = ("RegQueryValue", r"HKCU\Software\Acme\Theme", "SUCCESS" if works else "ACCESS DENIED")
+        server = ("RegQueryValue", r"HKCU\Software\Acme\Server", "SUCCESS" if works else "NAME NOT FOUND")
+        script(theme, *reads(60), server, *(reads(30, "after") if works else ()), version=version)(log)
+
+    *good, bad = lab.save([*runs(app), play(app, 9, version="2.0.0.0", works=False)], csv=csv)
+    report = lab.compare(good, bad)
+    assert [condition.name for condition in report.conditions] == [name]
+    assert report.items[0].path == r"HKCU\Software\Acme\Server"
+    assert lab.compare(runs(app), good[-1]).conditions == []
 
 
 def test_listing_that_procmon_cut_is_not_compared(lab: Lab) -> None:

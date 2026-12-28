@@ -33,11 +33,6 @@ def load_runs(paths: Sequence[Path], selection: Selection) -> list[Run]:
     return runs
 
 
-def load_run(path: Path, selection: Selection) -> Run:
-    """Read one log and keep the events of the selected processes."""
-    return _loader(path)(path, selection)
-
-
 def _loader(path: Path) -> Callable[[Path, Selection], Run]:
     """The function that reads this kind of file."""
     if path.is_dir():

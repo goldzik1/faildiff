@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import mmap
 import struct
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import suppress
 from enum import Enum
@@ -66,12 +67,13 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
     processes = [_process(p) for p in listed]
     numbers = _link_parents(path, data, header.process_table_offset, processes)
     scope = select(processes, selection)
+    kept: list[Event] = []
     run = Run(
         label=path.name,
         source=path,
         format="PML",
         processes=processes,
-        events=[],
+        events=kept,
         targets=scope.targets,
         included=scope.included,
         host=Host(
@@ -109,7 +111,7 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
             )
             process.build = maps[position].image_build
             process.modules = maps[position].builds
-        run.events.append(
+        kept.append(
             Event(
                 row=row,
                 process=position,
@@ -125,9 +127,8 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
         )
     run.end_time = events.end_time
     run.event_classes = frozenset(events.classes)
-    run.has_stacks = any(event.caller.frames for event in run.events)
-    run.undecoded = frozenset(events.undecoded)
-    if not run.has_stacks:
+    run.undecoded = events.undecoded
+    if not any(event.caller.frames for event in run.events):
         run.warnings.append("no usable stack traces, so call sites are not shown")
     if events.unreadable:
         run.warnings.append(f"skipped {counted(events.unreadable, 'event')} that could not be decoded")
@@ -251,7 +252,7 @@ class _Events:
         self._pointer = 8 if reader.header.is_64bit else 4
         self._computer: str = reader.header.computer_name.lower()
         self.unreadable = 0
-        self.undecoded: set[str] = set()  # operations of unreadable events, as far as they are known
+        self.undecoded: Counter[str] = Counter()  # operations of unreadable events, as far as they are known
         self.without_detail = 0
         self.end_time = 0
         self.classes: set[str] = set()
@@ -329,7 +330,7 @@ class _Events:
         except _DECODE_ERRORS:
             return None
         if needs_detail(operation := _operation(event)):
-            self.undecoded.add(operation)
+            self.undecoded[operation] += 1
             return None
         self.without_detail += 1
         return event
@@ -363,7 +364,6 @@ def _process(raw: Any) -> Process:
         version=raw.version,
         is_64bit=bool(raw.is_process_64bit),
         start_time=raw.start_time or 0,
-        end_time=raw.end_time or 0,
     )
 
 

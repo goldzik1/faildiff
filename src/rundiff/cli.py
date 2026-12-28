@@ -90,10 +90,12 @@ def _parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     command.add_argument(
-        "--good", nargs="+", required=True, metavar="LOG",
+        "--good", nargs="+", action="extend", required=True, metavar="LOG",
         help="logs of good runs, three or more if possible; * and ? allowed",
     )  # fmt: skip
-    command.add_argument("--bad", nargs="+", required=True, metavar="LOG", help="logs of bad runs; * and ? allowed")
+    command.add_argument(
+        "--bad", nargs="+", action="extend", required=True, metavar="LOG", help="logs of bad runs; * and ? allowed"
+    )
     command.add_argument(
         "--process", action="append", required=True, metavar="NAME",
         help="program to compare, with its child processes: name, full path or command line, * and ? allowed; "
@@ -184,11 +186,11 @@ def _expand(patterns: Sequence[str]) -> list[Path]:
 
 
 def _label(runs: Sequence[Run]) -> None:
-    """File names are enough to tell runs apart, unless they repeat in different folders."""
-    names = [run.source.name for run in runs]
-    for run in runs:
-        if names.count(run.source.name) > 1:
-            run.label = f"{run.source.parent.name}/{run.source.name}"
+    """The file name, with as many folders before it as it takes to tell all runs apart."""
+    paths = [run.source.resolve().parts for run in runs]
+    depth = next(n for n in range(1, max(map(len, paths)) + 1) if len({path[-n:] for path in paths}) == len(paths))
+    for run, path in zip(runs, paths):
+        run.label = Path(*path[-depth:]).as_posix()
 
 
 def _supports_colour() -> bool:

@@ -44,6 +44,7 @@ class Spot:
     turns: list[int] = field(default_factory=list)  # the request that began each of the outcomes
     fields: dict[str, dict[Masked, int]] = field(default_factory=dict)  # field -> value -> first request with it
     crowded: set[str] = field(default_factory=set)  # fields with too many values
+    is_blank: bool = False  # the log lacks the Detail of a request that succeeded, so nobody knows all the values
     callers: set[str] = field(default_factory=set)
 
     @property
@@ -183,6 +184,7 @@ class Prepared:
             self.spot_of.append(number)
             spot = self.spots[number]
             spot.add(position, result)
+            spot.is_blank |= not event.detail and outcome(result) == "SUCCESS"
             if spot.is_bookkeeping:
                 spot.is_bookkeeping = is_bookkeeping(event.path, event.caller)
             if event.caller.key:
@@ -226,7 +228,7 @@ class Prepared:
         event = self.run.events[position]
         if process not in main:
             return False
-        return event.operation == "Process Start" or _created_thread(event.operation, event.detail) == main[process]
+        return event.operation == "Process Start" or _created_thread(event) == main[process]
 
     def _main_threads(self) -> dict[int, int]:
         """TID of the first thread of each process, or of the first one that did something in the log."""
@@ -237,11 +239,11 @@ class Prepared:
                 born.add(event.process)
             elif event.process not in main:
                 is_birth = event.operation == "Thread Create" and event.process in born
-                if tid := _created_thread(event.operation, event.detail) if is_birth else event.tid:
+                if tid := _created_thread(event) if is_birth else event.tid:
                     main[event.process] = tid
         return main
 
 
-def _created_thread(operation: str, detail: object) -> int:
-    text = detail.get("Thread ID", "") if operation == "Thread Create" and isinstance(detail, dict) else ""
+def _created_thread(event: Event) -> int:
+    text = (event.detail or {}).get("Thread ID", "") if event.operation == "Thread Create" else ""
     return whole_number(text) or 0

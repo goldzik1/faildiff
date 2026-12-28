@@ -108,7 +108,7 @@ Procmon.exe /Terminate
 Always end it this way. A backing file that was not closed cannot be read.
 
 A CSV export works too, but it has no call stacks. It needs the columns Process Name, PID, Operation,
-Path and Result, and should also have Detail, TID, Parent PID and Command Line
+Path and Result, and should also have Detail, TID, Parent PID, Command Line and Version
 (*Options > Select Columns*). Do not sort it: the order of the rows counts.
 
 **Record at least three good runs and, if you can, two bad ones, alternating: good, bad, good, bad,

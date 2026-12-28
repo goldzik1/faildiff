@@ -79,8 +79,8 @@ tries again, the event is called TCP Reconnect instead of TCP Connect. rundiff t
 result of TCP Connect, unless a later attempt of the same connection succeeds. If the log has no
 attempt at all, the connection counts as missing.
 
-A program that stops early also stops asking. If good runs had to ask more often than the bad run did
-before they got the answer that it lacks, nothing shows that Windows would have answered differently.
+A program that stops early also stops asking. If every good run had to ask more often than the bad run
+did before it got the answer in question, nothing shows that Windows would have answered differently.
 Such a request *is not repeated*: it counts as missing, not as a changed answer.
 
 ### What follows from it: 0 to 25
@@ -115,7 +115,9 @@ basic system DLLs such as `ntdll.dll` and `kernel32.dll` lie between.
 
 What a program does differently is mostly a reaction. A missing or new operation joins the
 difference before it when at most three unchanged operations of the same thread lie between them,
-like the hunks of a unified diff. A changed answer from Windows always stays an entry of its own.
+like the hunks of a unified diff. A changed answer from Windows always stays an entry of its own. In a
+group without one, the difference with the most points stands for all of them. The report lists the
+others under *Next to it*, and some of them can come before it.
 
 ## Calibration and confidence
 

@@ -104,7 +104,6 @@ class Sequences:
                 changes=[FieldChange("Result", [before], sorted(set(after)))],
                 seen_in_good=len(self._lens.good),
                 in_sets=False,
-                in_sequence=True,
             )
         return found
 
@@ -125,7 +124,7 @@ class Sequences:
             difference = Difference(Kind.MISSING, Weight.MISSING, view.key_at(cut[0]), good_event=cut[0])
             difference.changes = [FieldChange(STEPS, [str(len(steps))], [str(len(steps) - len(cut))])]
             difference.seen_in_good = len(self._lens.good)
-            difference.in_sets, difference.in_sequence = False, True
+            difference.in_sets = False
             found.append(difference)
         return found
 

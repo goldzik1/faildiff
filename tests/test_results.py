@@ -79,7 +79,7 @@ def test_intermediate_statuses_are_shown_but_never_significant(
     report = compare(lab, operation, path, [good] * 3, bad)
     assert [item.points["difference"] for item in report.items] == [5]
     assert report.items[0].confidence != "high"
-    assert "intermediate status" in report.items[0].reasons[0]
+    assert "intermediate status" in report.items[0].reasons["difference"]
 
 
 def test_file_that_disappears_again(lab: Lab) -> None:
@@ -110,7 +110,7 @@ def test_early_end_is_no_other_answer(lab: Lab) -> None:
     )
     assert (main.kind, main.confidence, main.bad) == ("MISSING", "medium", None)
     assert main.good and main.good.result == "NAME NOT FOUND"
-    assert main.reasons[0] == "+25  every good run does this again later and no bad run does"
+    assert main.reasons["difference"] == "every good run does this again later and no bad run does"
     assert report.split and not report.split.is_explained
     text = render_terminal(report)
     assert "  Bad          does not happen again\n" in text
@@ -133,6 +133,24 @@ def test_early_end_among_files_with_invented_names(lab: Lab, files: int) -> None
     assert report.split and not report.split.is_explained
 
 
+@pytest.mark.parametrize("odd", [1, 2, 3])
+@pytest.mark.parametrize("stops", [True, False])
+def test_answer_that_one_good_run_got_only_at_its_second_request(lab: Lab, odd: int, stops: bool) -> None:
+    """It created the missing file. The other good runs found it at once, so for them Windows did answer differently."""
+
+    def app(log: Capture, *, results: Outcomes) -> None:
+        found = results[-1] == "SUCCESS"
+        opened = [("ReadFile", FILE)] if found else []
+        end = AFTER if found or not stops else []
+        script(*BEFORE, *(("CreateFile", FILE, result) for result in results), *opened, *end)(log)
+
+    missing = "NAME NOT FOUND"
+    good = [play(app, n, results=[missing, "SUCCESS"] if n == odd else ["SUCCESS"]) for n in (1, 2, 3)]
+    report = lab.compare(good, play(app, 9, results=[missing]))
+    assert report.items[0].summary == f"CreateFile {FILE} never returns SUCCESS, only {missing}."
+    assert report.is_significant
+
+
 def test_answer_that_comes_too_early_counts(lab: Lab) -> None:
     """The bad run asks less often as well, but already its first answer is not what good runs get."""
     start = [*BEFORE, ("CreateFile", FILE, "NAME NOT FOUND")]
@@ -140,7 +158,7 @@ def test_answer_that_comes_too_early_counts(lab: Lab) -> None:
     bad = script(*BEFORE, ("CreateFile", FILE), *AFTER[:3])
     report = lab.compare(runs(good), play(bad, 9))
     main = report.items[0]
-    assert main.summary == rf"CreateFile {FILE} never returns NAME NOT FOUND."
+    assert main.summary == rf"CreateFile {FILE} never returns NAME NOT FOUND, only SUCCESS."
     assert main.kind == "RESULT_CHANGED"
 
 

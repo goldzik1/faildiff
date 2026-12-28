@@ -57,8 +57,7 @@ class Difference:
     seen_in_good: int = 0  # number of good runs with this event
     folded: int = 0  # operations of a whole process that this difference stands for
     searched: list[str] = field(default_factory=list)  # folders in which the bad run looked for the file in vain
-    in_sets: bool = True
-    in_sequence: bool = False
+    in_sets: bool = True  # False when only the comparison of threads found it
 
     @property
     def is_new_failure(self) -> bool:

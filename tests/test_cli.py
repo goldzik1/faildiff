@@ -44,6 +44,17 @@ def test_exit_code_tells_whether_something_was_found(
     assert capsys.readouterr().out.startswith("No difference found.")
 
 
+def test_options_can_be_repeated(good: list[str], bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """--process has to be repeated, so why not the others? No log may be ignored without a word."""
+    works = save(tmp_path, play(acme, 8))[0]
+    each = [text for path in good for text in ("--good", path)]
+    main(["compare", *each, "--bad", bad, "--bad", works, "--process", "app.exe"])
+    text = capsys.readouterr().out
+    assert "All good runs: exit code 0" in text
+    assert "Bad run run9.pml: exit code 5" in text
+    assert "Bad run run8.pml: exit code 0" in text
+
+
 @pytest.mark.parametrize("count", [1, 2])
 def test_difference_that_cannot_be_rated_counts_for_the_exit_code(good: list[str], bad: str, count: int) -> None:
     """Fewer than three good runs do not show what is noise. That is no reason to call the runs equal."""
@@ -236,6 +247,18 @@ def test_equal_file_names_are_told_apart_by_their_folder(tmp_path: Path, capsys:
     assert "run0/log.pml: none" in text
     main(["compare", "--good", *paths[:3], "--bad", paths[3], "--process", "other.exe"])
     assert capsys.readouterr().err.startswith(f"rundiff: {paths[0]}: no process matches other.exe")
+
+
+def test_equal_folder_names_are_told_apart_as_well(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    logs = [play(acme, seed, label="log.pml", failure="config" if seed == 9 else "") for seed in (1, 2, 3, 9)]
+    folders = [tmp_path / name for name in ("good/1", "good/2", "good/3", "bad/1")]
+    for folder in folders:
+        folder.parent.mkdir(exist_ok=True)
+    paths = [save(folder, log)[0] for folder, log in zip(folders, logs)]
+    main(["compare", "--good", *paths[:3], "--bad", paths[3], "--process", "app.exe"])
+    text = capsys.readouterr().out
+    assert "\n--- good/1/log.pml  PID " in text
+    assert "\n+++ bad/1/log.pml  PID " in text
 
 
 @pytest.mark.parametrize(

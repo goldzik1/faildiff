@@ -9,6 +9,7 @@ import pytest
 
 from conftest import Lab
 from rundiff.model import InputError
+from rundiff.report.terminal import render_terminal
 from synth import SECOND, Capture, Program, play, reads, runs, script
 
 HELPER = r"C:\Acme\helper.exe"
@@ -91,7 +92,7 @@ def test_child_with_other_work_is_another_program(lab: Lab) -> None:
         parent.exit()
 
     report = lab.compare(runs(app), play(app, 9, name="upload"))
-    text = " ".join(line for item in report.items for line in (item.summary, *item.followed_by))
+    text = " ".join(line for item in report.items for line in (item.summary, *item.nearby_summaries))
     assert report.differences == 2
     assert "The whole process is missing" in text
     assert "The whole process is new" in text
@@ -249,10 +250,25 @@ def test_program_that_is_started_twice(lab: Lab) -> None:
         script(*reads(10), *([] if status else reads(10, "more")), status=status)(log)
 
     report = lab.compare(runs(app), play(app, 9, status=7))
-    endings = {end.run: end.text for end in report.endings}
-    assert (endings["run9.pml, start 1"], endings["run9.pml, start 2"]) == ("exit code 0", "exit code 7")
+    endings = {end.process: end.text for end in report.endings if end.run == "run9.pml"}
+    assert endings == {"app.exe #1": "exit code 0", "app.exe #2": "exit code 7"}
     assert report.other_ending == "exit code 7 instead of exit code 0"
     assert report.items[0].process == "app.exe #2"
+    assert "Bad run run9.pml, app.exe #2: exit code 7\n" in render_terminal(report)
+
+
+def test_warnings_look_at_the_second_start_too(lab: Lab) -> None:
+    """The first start always works. The second one failed in a run that was taken for a good one."""
+
+    def app(log: Capture, *, status: int | None = 0, last: int = 25) -> None:
+        script(*reads(10, "launcher"))(log)
+        script(*reads(last), status=status)(log)
+
+    report = lab.compare([*runs(app), play(app, 4, status=7, last=20)], play(app, 9, status=7, last=20))
+    odd = "app.exe #2 in run4.pml ends differently from the other good runs and like a bad run: exit code 7. "
+    assert any(warning.startswith(odd) for warning in report.warnings)
+    report = lab.compare(runs(app), play(app, 9, status=None, last=5))
+    assert any(warning.startswith("app.exe #2 does not end in run9.pml: ") for warning in report.warnings)
 
 
 SERVER, CLIENT = r"C:\Acme\server.exe", r"C:\Acme\client.exe"
@@ -267,7 +283,7 @@ def two_programs(log: Capture, *, starts: Sequence[str] = (SERVER, CLIENT), pipe
             program.main.do("CreateFile", r"\Device\NamedPipe\acme", pipe)
             for operation, path in reads(20, "answer") if pipe == "SUCCESS" else ():
                 program.main.do(operation, path)
-        program.exit(0 if pipe == "SUCCESS" else 2)
+        program.exit(0 if pipe == "SUCCESS" or image == SERVER else 2)
 
 
 def test_two_programs_that_start_in_another_order(lab: Lab) -> None:
@@ -285,6 +301,15 @@ def test_one_of_two_programs_does_not_start(lab: Lab, starts: tuple[str, ...]) -
     assert report.items[0].process == ("client.exe" if len(starts) == 1 else "client.exe #1")
     assert (report.program, report.conditions) == ("client.exe", [])
     assert any(item.summary.startswith("Process Start of server.exe never happens") for item in report.items)
+
+
+def test_ending_says_which_of_two_programs_it_was(lab: Lab) -> None:
+    report = lab.compare(
+        runs(two_programs), play(two_programs, 9, pipe="ACCESS DENIED"), process=("client.exe", "server.exe")
+    )
+    text = render_terminal(report)
+    assert "All good runs: exit code 0\n" in text
+    assert "Bad run run9.pml, client.exe: exit code 2\n" in text
 
 
 def test_program_whose_parent_is_not_in_the_log(lab: Lab) -> None:

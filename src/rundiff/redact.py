@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from copy import copy
 from dataclasses import replace
-from typing import cast
+from typing import overload
 
 from .compare import Analysis, Comparison
 from .conditions import Condition
@@ -184,7 +184,7 @@ class Redactor:
         run.label = self.names(run.label)
         run.host = replace(run.host, computer=self.names(run.host.computer))
         run.processes = [self._process(process) for process in run.processes]
-        run.events = cast("list[Event]", _ShownEvents(run.events, self._event))
+        run.events = _ShownEvents(run.events, self._event)
 
     def _process(self, process: Process) -> Process:
         return replace(
@@ -223,7 +223,7 @@ class Redactor:
         return HIDDEN if value and any(map(names_secret, names)) else self.command_line(value)
 
 
-class _ShownEvents:
+class _ShownEvents(Sequence[Event]):
     """Stands in for the events of a run. A report shows a few of maybe a million, and only those cost time."""
 
     def __init__(self, events: Sequence[Event], redacted: Callable[[Event], Event]):
@@ -234,7 +234,13 @@ class _ShownEvents:
     def __len__(self) -> int:
         return len(self._events)
 
-    def __getitem__(self, position: int) -> Event:
+    @overload
+    def __getitem__(self, position: int) -> Event: ...
+    @overload
+    def __getitem__(self, position: slice) -> list[Event]: ...
+    def __getitem__(self, position: int | slice) -> Event | list[Event]:
+        if isinstance(position, slice):
+            return [self[number] for number in range(len(self))[position]]
         if position not in self._shown:
             self._shown[position] = self._redacted(self._events[position])
         return self._shown[position]

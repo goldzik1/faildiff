@@ -220,18 +220,18 @@ def load_csv(path: Path, selection: Selection) -> Run:
     table.link_parents()
     scope = select(table.processes, selection)
     computers = (table.processes[index].environment.get("COMPUTERNAME", "") for index in scope.targets)
+    events: list[Event] = []
     run = Run(
         label=path.name,
         source=path,
         format="CSV",
         processes=table.processes,
-        events=[],
+        events=events,
         targets=scope.targets,
         included=scope.included,
         host=Host(computer=next(filter(None, computers), "")),
         has_threads=bool(tid_column),
         has_details="detail" in columns,
-        has_stacks=False,
         end_time=_ticks(last_clock) or 0,
         event_classes=frozenset(classes),
     )
@@ -248,7 +248,7 @@ def load_csv(path: Path, selection: Selection) -> Run:
             continue
         if _LAST_ENTRY in detail:
             cut_listings.add((owner, listed_folder(target, detail)))
-        run.events.append(
+        events.append(
             Event(
                 row=number,
                 process=owner,

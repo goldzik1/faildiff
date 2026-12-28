@@ -54,6 +54,21 @@ def test_terminal_report_from_top_to_bottom(lab: Lab) -> None:
     assert positions == sorted(positions)
 
 
+def test_listing_names_the_run_that_its_lines_come_from(lab: Lab) -> None:
+    """The first good run did more than the others, so the lines come from another one, also for a new step."""
+
+    def app(log: Capture, *, extra: int = 0, crashes: bool = False) -> None:
+        own = ("CreateFile", rf"C:\Acme\{log.random.getrandbits(16):04X}.tmp")
+        end = [("CreateFile", r"C:\Acme\crash.dmp", "ACCESS DENIED")] if crashes else reads(3, "after")
+        script(*reads(extra, "first"), *reads(20), own, *end)(log)
+
+    good = [play(app, 1, extra=6), play(app, 2), play(app, 3)]
+    report = lab.compare(good, play(app, 9, crashes=True))
+    assert report.items[0].good is None
+    header = next(line for line in render_terminal(report).splitlines() if line.startswith("--- "))
+    assert header == f"--- {report.reference}" != "--- run1.pml"
+
+
 def test_both_sides_are_printed_when_they_differ(lab: Lab) -> None:
     """The file has another name in every run, and another place in the code asks for it."""
 
@@ -347,7 +362,7 @@ def test_answer_that_the_section_shows_is_not_denied(lab: Lab, case: str) -> Non
 def test_points_add_up_and_are_explained(lab: Lab) -> None:
     for item in lab.compare(runs(acme), play(acme, 9, failure="dll")).items:
         assert item.score == sum(item.points.values())
-        assert [int(reason.split()[0]) for reason in item.reasons] == list(item.points.values())
+        assert item.reasons.keys() == item.points.keys()
 
 
 def test_control_characters_never_reach_the_terminal(lab: Lab) -> None:
@@ -523,8 +538,39 @@ def test_other_process_of_a_listed_difference_is_named(lab: Lab) -> None:
     report = lab.compare(runs(app), play(app, 9, fails=True))
     assert report.items[0].process == "app.exe > helper.exe"
     lines = section(report, "Later differences")
-    assert lines[0].endswith(r"parent0.bin never happens in the bad run.  (in app.exe, +7 right after it)")
+    assert lines[0].endswith(r"parent0.bin never happens in the bad run.  (in app.exe, +7 next to it)")
     assert lines[1].endswith("app.exe > helper.exe ends with exit code 5 instead of exit code 0.")
+
+
+def test_neighbours_before_and_after_a_difference(lab: Lab) -> None:
+    """The first lost step says less than the ones after it, because only Windows itself asked for it."""
+
+    def app(log: Capture, *, stops: bool = False) -> None:
+        first = [("RegOpenKey", r"HKLM\System\CurrentControlSet\Control\Nls\Sorting", {"at": None})]
+        script(*reads(10), *([] if stops else [*first, *reads(30, "item")]))(log)
+
+    report = lab.compare(runs(app), play(app, 9, stops=True))
+    assert report.items[0].path == r"C:\Acme\item0.bin"
+    before, after, *_ = section(report, "Next to it (30 more differences)")
+    assert before.endswith(r"Nls\Sorting never happens in the bad run.")
+    assert after.endswith(r"item1.bin never happens in the bad run.")
+
+
+def test_name_of_a_process_in_a_path_is_not_taken_for_it(lab: Lab) -> None:
+    def app(log: Capture, *, works: bool = True) -> None:
+        process = log.start()
+        child = log.start(r"C:\Acme\helper.exe", by=process)
+        result = "SUCCESS" if works else "NAME NOT FOUND"
+        child.main.do("CreateFile", TARGET, result)
+        for operation, path in reads(20) if works else ():
+            child.main.do(operation, path)
+        child.exit()
+        process.main.do("CreateFile", r"C:\Acme\Copy of app.exe", result)
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, works=False))
+    line = next(line for line in render_terminal(report).splitlines() if line.startswith("  #2 "))
+    assert line.endswith(r"C:\Acme\Copy of app.exe returns NAME NOT FOUND instead of SUCCESS.  (in app.exe)")
 
 
 def test_what_was_left_out_is_counted(lab: Lab) -> None:

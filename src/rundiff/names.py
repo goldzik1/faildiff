@@ -97,8 +97,6 @@ class NamePatterns:
     def _merge(self, runs: list[list[Tree]], where: str) -> _Node:
         """`runs` holds, for each good run that has this directory, all its subtrees of it."""
         node = _Node()
-        if len(runs) < 2:
-            return node
         entries = [_by_name(trees) for trees in runs]
         names = [sorted(group) for group in entries]
         seen = Counter(name for group in names for name in group)

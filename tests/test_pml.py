@@ -12,7 +12,7 @@ import pytest
 
 from conftest import Lab
 from rundiff.details import REMOTE_THREAD
-from rundiff.loading import load_run
+from rundiff.loading import load_runs
 from rundiff.model import InputError, Run
 from rundiff.scope import Selection
 from synth import Capture, play, reads, runs, script
@@ -24,7 +24,7 @@ COUNT_AT, EVENTS_AT, OFFSETS_AT, PROCESSES_AT, STRINGS_AT = 0x234, 0x240, 0x248,
 def load(data: bytes, folder: Path) -> Run:
     path = folder / "log.pml"
     path.write_bytes(data)
-    return load_run(path, Selection(("app.exe",)))
+    return load_runs([path], Selection(("app.exe",)))[0]
 
 
 def patched(log: Capture, position: int, value: bytes) -> bytes:
@@ -105,12 +105,34 @@ def test_unknown_information_class_costs_one_event(lab: Lab, tmp_path: Path) -> 
     ]
 
 
+def test_listings_that_only_the_bad_log_lacks(lab: Lab, tmp_path: Path) -> None:
+    """One listing is unreadable in every log. That must not hide that the bad log has many more of them."""
+
+    def save(log: Capture, *unreadable: str) -> Path:
+        data = bytearray(log.to_bytes())
+        for row, event in enumerate(log.writer.events, 1):
+            if event.op == "QueryDirectory" and event.path.startswith(unreadable):
+                start = event_offset(data, row)
+                depth = struct.unpack_from("<H", data, start + 40)[0]
+                struct.pack_into("<I", data, start + 52 + depth * 8 + 0x20, 78)
+        path = tmp_path / log.label
+        path.write_bytes(data)
+        return path
+
+    folders = [r"C:\Acme\cache\*", *(rf"C:\Acme\plugins\{number}\*" for number in range(12))]
+    app = script(*(("QueryDirectory", folder, {"names": ("a", "b")}) for folder in folders), *reads(20))
+    good = [save(log, r"C:\Acme\cache") for log in runs(app)]
+    report = lab.compare(good, save(play(app, 9), r"C:\Acme"))
+    assert report.differences == 0
+    assert any("so QueryDirectory is not compared" in warning for warning in report.warnings)
+
+
 def test_event_that_is_unclear_without_its_detail_is_left_out(tmp_path: Path) -> None:
     """RegQueryKey asks for one of many things. RegQueryValue is the same operation whatever Detail says."""
     unknown = {"information_class": 99}
     app = script(("RegQueryKey", r"HKCU\Acme", unknown), ("RegQueryValue", r"HKCU\Acme\Key", unknown))
     run = load(play(app, 1).to_bytes(), tmp_path)
-    assert run.undecoded == {"RegQueryKey"}
+    assert run.undecoded == {"RegQueryKey": 1}
     assert [(event.operation, event.detail) for event in run.events if event.operation.startswith("Reg")] == [
         ("RegQueryValue", None)
     ]
@@ -297,6 +319,6 @@ def test_file_that_is_no_log(tmp_path: Path) -> None:
         with pytest.raises(InputError, match=text):
             load(content, tmp_path)
     with pytest.raises(InputError, match=r"missing\.pml"):
-        load_run(tmp_path / "missing.pml", Selection(("app.exe",)))
+        load_runs([tmp_path / "missing.pml"], Selection(("app.exe",)))
     with pytest.raises(InputError):
-        load_run(tmp_path, Selection(("app.exe",)))
+        load_runs([tmp_path], Selection(("app.exe",)))

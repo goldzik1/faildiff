@@ -49,7 +49,7 @@ def test_reason_says_what_follows(lab: Lab, lost: int, new: int, text: str) -> N
     good = script(*BEFORE, ("CreateFile", FILE), *reads(lost), *AFTER)
     bad = script(*BEFORE, ("CreateFile", FILE, "ACCESS DENIED"), *REPAIR[:new], *AFTER)
     reasons = lab.compare(runs(good), play(bad, 9)).items[0].reasons
-    assert [reason.partition("on, ")[2] for reason in reasons if "from here on" in reason] == [text]
+    assert reasons["divergence"] == f"from here on, {text}"
 
 
 def test_one_thread_that_stops_is_enough(lab: Lab) -> None:

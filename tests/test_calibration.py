@@ -11,7 +11,7 @@ import pytest
 from conftest import Lab
 from programs import acme
 from rundiff.compare import compare
-from rundiff.loading import load_run
+from rundiff.loading import load_runs
 from rundiff.ranking import HIGH
 from rundiff.report.content import build_report
 from rundiff.report.terminal import render_terminal
@@ -38,7 +38,7 @@ def test_good_runs_that_differ_raise_the_bar(lab: Lab) -> None:
     strongest = max(fold.strongest for fold in report.calibration)
     main = report.items[0]
     assert (main.score, main.points["unrest"], main.confidence) == (strongest - 10, -10, "low")
-    assert main.reasons[-1] == "-10  3 of 3 good runs differ from the others in the same way"
+    assert main.reasons["unrest"] == "3 of 3 good runs differ from the others in the same way"
     assert not report.is_significant
     assert report.headline == (
         "No significant difference found. Good runs differ from each other in the same way as in the strongest "
@@ -96,7 +96,7 @@ def test_known_kind_of_change_can_be_the_one_that_matters(lab: Lab) -> None:
 
     main = lab.compare(runs(app), play(app, 9, mode="demo")).items[0]
     assert (main.path, main.confidence) == (r"HKCU\Software\Acme\Mode", "medium")
-    assert main.reasons[-1] == "-10  1 of 3 good runs differs from the others in the same way"
+    assert main.reasons["unrest"] == "1 of 3 good runs differs from the others in the same way"
 
 
 @pytest.mark.parametrize(("good", "confidence"), [(4, "medium"), (3, "low")])
@@ -196,8 +196,7 @@ def test_high_needs_more_than_a_changed_result() -> None:
 def test_one_changed_result_is_found_wherever_it_is(tmp_path: Path) -> None:
     """Take a good run, change the result of one random operation, and compare it with three others."""
     selection = Selection(("app.exe",))
-    good = [load_run(log.save(tmp_path), selection) for log in runs(acme)]
-    other = load_run(play(acme, 9).save(tmp_path), selection)
+    *good, other = load_runs([log.save(tmp_path) for log in (*runs(acme), play(acme, 9))], selection)
     common = {(event.operation, event.path) for event in good[0].events}
     candidates = [
         position

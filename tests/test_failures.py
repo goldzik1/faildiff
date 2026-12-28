@@ -54,7 +54,7 @@ def test_dll_that_is_found_in_the_next_folder(lab: Lab) -> None:
 
 def test_what_follows_is_grouped_and_marked_as_later(lab: Lab) -> None:
     report = lab.compare(runs(acme), play(acme, 9, failure="config"))
-    assert report.items[0].followers > 10
+    assert report.items[0].nearby > 10
     assert len(report.items) < 10 < report.differences
     assert all(item.is_later for item in report.items[1:])
 

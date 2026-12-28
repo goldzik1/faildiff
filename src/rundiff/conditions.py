@@ -19,7 +19,7 @@ from .prepare import Prepared
 from .views import Lens
 
 _NAMED_FILES = 5
-_BROAD = frozenset({"Computer", "Windows", "User", "Integrity", "Program build", "Architecture"})
+_BROAD = frozenset({"Computer", "Windows", "User", "Integrity", "Program version", "Program build", "Architecture"})
 _UNSET = "\0"
 _OF_WINDOWS = "<windir>\\"
 _END_OF_CALENDAR = 2_650_000_000_000_000_000  # ticks from 1601 to the year 9998
@@ -63,6 +63,8 @@ def find_conditions(lens: Lens) -> list[Condition]:
         _differs_in_text(name, [_text(p, read) for p in good], [_text(p, read) for p in bad]) for name, read in _TEXTS
     ]
     known = [condition for condition in found if condition]
+    if any(condition.name == "Program build" for condition in known):  # a PML log has more than the version
+        known = [condition for condition in known if condition.name != "Program version"]
     known += [Condition(f"Name in {counted(alias.names, 'path')}", [alias.good], [alias.bad]) for alias in lens.aliases]
     formats = {prepared.run.format for prepared in (*good, *bad)}  # PML and CSV do not write a time alike
     if len(good) > 1 and len(formats) == 1 and not any(condition.is_broad for condition in known):
@@ -117,6 +119,7 @@ _ATTRIBUTES: tuple[tuple[str, Callable[[Run], str]], ...] = (
     ("Memory", lambda run: f"{run.host.memory / 2**30:.0f} GiB" if run.host.memory else ""),
     ("User", lambda run: _target(run).user),
     ("Integrity", lambda run: _target(run).integrity),
+    ("Program version", lambda run: _target(run).version),
     ("Program build", _build_name),
     ("Architecture", _architecture),
     ("Date", _date),

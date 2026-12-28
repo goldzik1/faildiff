@@ -7,7 +7,6 @@ from collections.abc import Iterator
 
 from ..differences import Kind
 from ..model import counted
-from ..normalize import arguments
 from .content import BadRun, Item, NoiseSummary, Report, Side, Split
 from .context import Line
 from .wording import verb
@@ -70,7 +69,7 @@ class _Writer:
             yield ""
         if report.items:
             yield from self._main(report)
-        if report.split and _adds_something(report.split, report.items):
+        if report.split and not report.split.is_shown_above:
             yield from self._split(report.split, report.items)
         yield from self._others(report)
         if not report.bad_runs_differ:
@@ -84,12 +83,15 @@ class _Writer:
             yield ""
 
     def _endings(self, report: Report) -> Iterator[str]:
+        has_several = len({end.process for end in report.endings}) > 1
         for is_good, title in ((True, "good"), (False, "bad")):
             ends = [end for end in report.endings if end.is_good is is_good]
             if len(ends) > 1 and len({end.text for end in ends}) == 1:
                 yield f"All {title} runs: {safe(ends[0].text)}"
             else:
-                yield from (f"{title.capitalize()} run {safe(end.run)}: {safe(end.text)}" for end in ends)
+                for end in ends:
+                    program = f", {end.process}" if has_several else ""
+                    yield f"{title.capitalize()} run {safe(end.run + program)}: {safe(end.text)}"
         yield ""
 
     def _main(self, report: Report) -> Iterator[str]:
@@ -97,10 +99,10 @@ class _Writer:
         good, bad = item.good, item.bad
         yield f"{self.paint(item.kind, 'bold')}  score {item.score}/100, confidence {item.confidence}"
         yield from self._field("Process", item.process)
-        if any(map(arguments, item.started_as)):  # what cmd.exe was started for, or which one of several helpers it is
-            titles = ("Start, good", "Start, bad") if len(item.started_as) > 1 else ("Started as",)
-            for title, line in zip(titles, item.started_as):
-                yield from self._field(title, self._fit(line, (self._width or 0) - _LABEL - 4, keep_end=False))
+        # What cmd.exe was started for, or which one of several helpers it is.
+        titles = ("Start, good", "Start, bad") if len(item.started_as) > 1 else ("Started as",)
+        for title, line in zip(titles, item.started_as):
+            yield from self._field(title, self._fit(line, (self._width or 0) - _LABEL - 4, keep_end=False))
         yield from self._field("Operation", item.operation)
         if good and bad and good.path != bad.path:
             yield from self._field("Path, good", good.path)
@@ -121,7 +123,7 @@ class _Writer:
         yield ""
         yield from self._context(report, item)
         yield "Why it ranks first"
-        yield from (f"  {safe(reason)}" for reason in item.reasons)
+        yield from (f"  {item.points[name]:+}  {safe(reason)}" for name, reason in item.reasons.items())
         yield ""
 
     @staticmethod
@@ -151,7 +153,7 @@ class _Writer:
             yield from self._field("Called from", shown[0])
 
     def _context(self, report: Report, item: Item) -> Iterator[str]:
-        yield self.paint(f"--- {safe(_source(item.good, report.good[0]))}", "red")
+        yield self.paint(f"--- {safe(_source(item.good, report.reference))}", "red")
         yield self.paint(f"+++ {safe(_source(item.bad, report.bad[0]))}", "green")
         operations = min(30, max((len(safe(line.operation)) for line in item.context), default=0))
         for line in item.context:
@@ -202,11 +204,11 @@ class _Writer:
         yield ""
 
     def _others(self, report: Report) -> Iterator[str]:
-        if report.items and report.items[0].followers:
+        if report.items and report.items[0].nearby:
             main = report.items[0]
-            yield self.paint(f"Directly after it ({counted(main.followers, 'difference')})", "bold")
-            yield from (self.paint(f"  {safe(text)}", "dim") for text in main.followed_by)
-            if more := main.followers - len(main.followed_by):
+            yield self.paint(f"Next to it ({counted(main.nearby, 'more difference')})", "bold")
+            yield from (self.paint(f"  {safe(text)}", "dim") for text in main.nearby_summaries)
+            if more := main.nearby - len(main.nearby_summaries):
                 yield self.paint(f"  ... and {more} more", "dim")
             yield ""
         rest = report.items[1:]
@@ -220,7 +222,7 @@ class _Writer:
             for item in items:
                 line = f"  #{item.number:<3}{item.score:>3}  {item.confidence:<8} {item.kind:<14}  {safe(item.summary)}"
                 notes = [f"in {safe(item.process)}"] if _is_elsewhere(item, report.items[0]) else []
-                notes += [f"+{item.followers} right after it"] if item.followers else []
+                notes += [f"+{item.nearby} next to it"] if item.nearby else []
                 if count := item.shown_by:
                     notes.append(f"{counted(count, 'good run')} {verb('differ', count)} in the same way")
                 yield line + (self.paint(f"  ({', '.join(notes)})", "dim") if notes else "")
@@ -287,22 +289,8 @@ class _Writer:
 
 
 def _is_elsewhere(item: Item, main: Item) -> bool:
-    """Another process than that of the main difference, and the text does not name it."""
-    is_named = item.summary.startswith(f"{item.process} ") or f" of {item.process} " in item.summary
-    return item.process != main.process and not is_named
-
-
-def _adds_something(split: Split, items: list[Item]) -> bool:
-    """False when the main difference shows where the runs part, in its listing or as a process that is gone."""
-    if not split.last_common and not split.instead:
-        return False
-    return not (split.is_explained and _shows(items, split))
-
-
-def _shows(items: list[Item], split: Split) -> bool:
-    first = split.only_in_good
-    step = first.compared_as[0], first.path
-    return bool(items) and any(line.mark == "-" and (line.operation, line.path) == step for line in items[0].context)
+    """Another process than that of the main difference, and the text does not name it as it does for want of a path."""
+    return item.process != main.process and bool(item.path)
 
 
 def _results(good: str | None, bad: str | None) -> str:

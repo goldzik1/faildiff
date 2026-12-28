@@ -14,6 +14,7 @@ from ..details import is_failure
 from ..differences import FieldChange, Kind
 from ..endings import Ending, endings_of, other_ending
 from ..model import TICKS_PER_SECOND, Event
+from ..normalize import arguments
 from ..ranking import Entry
 from ..redact import Redactor
 from ..views import Lens, View
@@ -21,7 +22,7 @@ from .context import Line, Surroundings
 from .wording import reasons_of, summary_of
 
 CONTEXT = 5
-_SHOWN_FOLLOWERS = 5
+_SHOWN_NEARBY = 5
 _NOTICEABLE = 5  # points for divergence from which later differences may be consequences
 
 
@@ -51,10 +52,12 @@ class Item:
     summary: str
     score: int
     points: dict[str, int]
-    reasons: list[str]
+    reasons: dict[str, str]  # in words, for each of the points
     confidence: str
     process: str
-    started_as: list[str]  # command line of the process; the good and the bad one if they really differ
+    started_as: list[
+        str
+    ]  # command line of the process if it has arguments; the good and the bad one if they really differ
     operation: str
     path: str
     changes: list[FieldChange]
@@ -64,8 +67,8 @@ class Item:
     seen_in_good: int
     shown_by: int = 0  # number of good runs that differ from the others in the same way
     is_later: bool = False  # after the main difference, so possibly a consequence of it
-    followed_by: list[str] = field(default_factory=list)
-    followers: int = 0
+    nearby_summaries: list[str] = field(default_factory=list)
+    nearby: int = 0
     context: list[Line] = field(default_factory=list)
 
 
@@ -81,6 +84,7 @@ class Split:
     never_happen: int
     of_later: int
     is_explained: bool  # some answer of Windows is another one at a place that fits
+    is_shown_above: bool  # by the main difference: in its listing, or as a process that is gone
     context: list[Line]
 
 
@@ -98,6 +102,7 @@ class BadRun:
 @dataclass(slots=True)
 class RunEnd:
     run: str
+    process: str
     is_good: bool
     text: str
 
@@ -120,6 +125,7 @@ class Report:
     program: str
     good: list[str]
     bad: list[str]
+    reference: str  # the good run whose events are shown, the most typical one; of the bad runs it is the first
     endings: list[RunEnd]
     other_ending: str  # how the bad runs end and how the good ones do, "" when that is no difference
     differences: int  # including the ones folded into an item
@@ -157,17 +163,18 @@ def build_report(comparison: Comparison, *, top: int, redactor: Redactor | None 
         program=lens.reference.run.processes[lens.reference.run.targets[0]].name,
         good=[view.label for view in lens.good],
         bad=[view.label for view in lens.bad],
+        reference=lens.reference.label,
         endings=[
             end
             for views, endings in ((lens.good, good_ends), (lens.bad, bad_ends))
             for view, ends in zip(views, endings)
-            for end in _run_ends(view, ends, is_good=endings is good_ends)
+            for end in _run_ends(lens, view, ends, is_good=endings is good_ends)
         ],
         other_ending=ending,
         differences=len(analysis.differences),
         items=items,
         not_shown=len(entries) - len(items),
-        split=_split(comparison),
+        split=_split(comparison, items),
         bad_runs=bad_runs,
         bad_runs_differ=_fail_differently(items, bad_runs),
         conditions=analysis.conditions,
@@ -184,14 +191,13 @@ def build_report(comparison: Comparison, *, top: int, redactor: Redactor | None 
     )
 
 
-def _run_ends(view: View, endings: Sequence[Ending], *, is_good: bool) -> Iterator[RunEnd]:
-    for number, ending in enumerate(endings, 1):
-        label = view.label if len(endings) == 1 else f"{view.label}, start {number}"
+def _run_ends(lens: Lens, view: View, endings: Sequence[Ending], *, is_good: bool) -> Iterator[RunEnd]:
+    for target, ending in zip(view.run.targets, endings):
         text = ending.text
         if ending.waiting is not None:
             event = view.run.events[ending.waiting]
             text += f", still waiting for {event.operation} {event.path}"
-        yield RunEnd(label, is_good, text)
+        yield RunEnd(view.label, lens.title(view.cast[target]), is_good, text)
 
 
 def _is_rated(items: Sequence[Item]) -> bool:
@@ -261,21 +267,14 @@ def _item(analysis: Analysis, surroundings: Surroundings, entry: Entry, number: 
     good, bad = _side(lens.reference, good_event), _side(lens.bad[0], bad_event)
     shown = good or bad
     assert shown
-    points = {
-        "difference": score.difference,
-        "divergence": score.divergence,
-        "agreement": score.agreement,
-        "origin": score.origin,
-        "early": score.early,
-        "unrest": score.unrest,
-    }
+    reasons = {name: text for name, text in reasons_of(analysis, entry).items() if getattr(score, name)}
     return Item(
         number=number,
         kind=lead.kind.value,
         summary=summary_of(analysis, lead),
         score=score.total,
-        points={name: value for name, value in points.items() if value},
-        reasons=reasons_of(analysis, entry),
+        points={name: getattr(score, name) for name in reasons},
+        reasons=reasons,
         confidence=entry.confidence,
         process=lens.title(lead.key.role),
         started_as=_command_lines(lens, lead.key.role, good_event, bad_event),
@@ -287,8 +286,8 @@ def _item(analysis: Analysis, surroundings: Surroundings, entry: Entry, number: 
         bad=bad,
         seen_in_good=lead.seen_in_good,
         shown_by=entry.shown_by,
-        followed_by=[summary_of(analysis, difference) for difference in entry.followers[:_SHOWN_FOLLOWERS]],
-        followers=len(entry.followers),
+        nearby_summaries=[summary_of(analysis, difference) for difference in entry.nearby[:_SHOWN_NEARBY]],
+        nearby=len(entry.nearby),
         context=surroundings.around(good_event, bad_event, CONTEXT),
     )
 
@@ -304,34 +303,38 @@ def _command_lines(lens: Lens, role: int, good_event: int | None, bad_event: int
         if process is not None:
             form = lens.general_form(view.prepared.arguments.get(process, ()))
             found.setdefault(form, view.run.processes[process].command_line)
-    return list(found.values())
+    return list(found.values()) if any(map(arguments, found.values())) else []
 
 
-def _split(comparison: Comparison) -> Split | None:
+def _split(comparison: Comparison, items: Sequence[Item]) -> Split | None:
     analysis = comparison.analysis
-    parting = analysis.timeline.parting()
-    if not parting:
+    first_lost = analysis.timeline.parting()
+    if first_lost is None:
         return None
     lens, surroundings = analysis.lens, Surroundings(analysis)
-    common, instead = surroundings.neighbours(parting.first_lost)
-    lost, total = analysis.timeline.lost.lost_from(parting.first_lost)
-    first = _side(lens.reference, parting.first_lost)
+    common, instead = surroundings.neighbours(first_lost)
+    lost, total = analysis.timeline.lost.lost_from(first_lost)
+    first = _side(lens.reference, first_lost)
     assert first
+    step = first.compared_as[0], first.path
+    listing = items[0].context if items else []
+    is_listed = any(line.mark == "-" and (line.operation, line.path) == step for line in listing)
+    is_explained = _has_other_answer(lens, common, instead) or any(
+        entry.lead.is_input and entry.score.divergence >= _NOTICEABLE
+        for one in (analysis, *comparison.alone)  # two bad runs can fail for different reasons
+        for entry in one.entries
+    )
     return Split(
-        process=lens.title(lens.reference.key_at(parting.first_lost).role),
+        process=lens.title(lens.reference.key_at(first_lost).role),
         last_common=_side(lens.reference, common and common[0]),
         last_common_bad=_side(lens.bad[0], common and common[1]),
         only_in_good=first,
         instead=_side(lens.bad[0], instead),
         never_happen=lost,
         of_later=total,
-        is_explained=_has_other_answer(lens, common, instead)
-        or any(
-            entry.lead.is_input and entry.score.divergence >= _NOTICEABLE
-            for one in (analysis, *comparison.alone)  # two bad runs can fail for different reasons
-            for entry in one.entries
-        ),
-        context=surroundings.around(parting.first_lost, None, CONTEXT),
+        is_explained=is_explained,
+        is_shown_above=(common is None and instead is None) or (is_explained and is_listed),
+        context=surroundings.around(first_lost, None, CONTEXT),
     )
 
 

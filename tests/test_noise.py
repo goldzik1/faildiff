@@ -159,7 +159,7 @@ def test_new_name_from_the_code_that_invents_names(lab: Lab) -> None:
     more = lab.compare(good, play(temporary, 9, names=["job-LfZ6fD", "job-out-of-order"]))
     assert [(item.kind, item.path) for item in more.items] == [("NEW", rf"{TEMP}\job-out-of-order.tmp")]
     other = lab.compare(good, play(temporary, 9, names=["crash"]))
-    texts = [text for item in other.items for text in (item.summary, *item.followed_by)]
+    texts = [text for item in other.items for text in (item.summary, *item.nearby_summaries)]
     assert any(r"\crash.tmp happens only in the bad run" in text for text in texts)
 
 
@@ -183,7 +183,7 @@ def test_new_name_is_noise_only_if_the_request_succeeds(lab: Lab) -> None:
     text = (
         r"CreateFile C:\Users\kim\Documents\offer.docx happens only in the bad run and is still waiting when the log "
     )
-    assert f"{text}ends." in (report.items[0].summary, *report.items[0].followed_by)
+    assert f"{text}ends." in (report.items[0].summary, *report.items[0].nearby_summaries)
 
 
 def test_new_names_do_not_make_a_harmless_step_significant(lab: Lab) -> None:
@@ -232,7 +232,7 @@ def test_payload_with_a_random_name_is_missed(lab: Lab) -> None:
 
     assert lab.compare(runs(dropper), play(dropper, 9)).differences == 0
     report = lab.compare(runs(dropper), play(dropper, 9, drops=False))
-    found = [report.items[0].summary, *report.items[0].followed_by]
+    found = [report.items[0].summary, *report.items[0].nearby_summaries]
     assert any("Process Create" in text and "The whole process is missing" in text for text in found)
 
 

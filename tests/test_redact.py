@@ -94,7 +94,7 @@ def test_program_named_after_its_user(lab: Lab) -> None:
     plain, report = (lab.compare(good, bad, process="kim.exe", redact=redact) for redact in (False, True))
     assert (report.program, report.items[0].process) == ("<user>.exe", "<user>.exe")
     assert report.items[0].reasons == plain.items[0].reasons
-    assert report.items[0].reasons[-1] == "-10  3 of 3 good runs differ from the others in the same way"
+    assert report.items[0].reasons["unrest"] == "3 of 3 good runs differ from the others in the same way"
 
 
 def test_two_people_and_two_computers_stay_apart(lab: Lab) -> None:
@@ -469,6 +469,16 @@ def test_user_name_inside_another_word_stays(lab: Lab) -> None:
     bad = script(*reads(3), ("CreateFile", r"C:\Acme\kimono.txt", "ACCESS DENIED"))
     report = lab.compare(runs(good, on=PC), play(bad, 9, on=PC), redact=True)
     assert report.items[0].path == r"C:\Acme\kimono.txt"
+
+
+def test_events_are_a_list_with_and_without_redaction(lab: Lab) -> None:
+    """A report may ask for several at once."""
+    app = script(("CreateFile", r"C:\Users\kim\a"), ("CreateFile", r"C:\Users\kim\b"))
+    lab.compare(runs(app), play(app, 9), redact=True)
+    assert lab.comparison
+    events = lab.comparison.analysis.lens.good[0].run.events
+    first = next(number for number, event in enumerate(events) if event.path.endswith("a"))
+    assert [event.path for event in events[first : first + 2]] == [r"C:\Users\<user>\a", r"C:\Users\<user>\b"]
 
 
 def test_only_what_is_shown_costs_time(lab: Lab) -> None:

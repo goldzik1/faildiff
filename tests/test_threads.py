@@ -34,7 +34,7 @@ def test_thread_that_dies_early_is_still_paired(lab: Lab) -> None:
     report = lab.compare(runs(app), play(app, 9, fails=True))
     assert report.items[0].path == LICENCE
     assert report.items[0].points["agreement"] == 10
-    assert report.items[0].followers == 180
+    assert report.items[0].nearby == 180
 
 
 @pytest.mark.parametrize("lacks", ["Detail", "start"])
@@ -305,7 +305,33 @@ def test_reason_when_another_thread_did_the_same_before(lab: Lab) -> None:
 
     main = lab.compare(runs(app), play(app, 9, licence="ACCESS DENIED")).items[0]
     assert main.path == LICENCE
-    assert "+14  from here on, 12 of 12 steps of this thread never happen" in main.reasons
+    assert main.points["divergence"] == 14
+    assert main.reasons["divergence"] == "from here on, 12 of 12 steps of this thread never happen"
+
+
+def test_changed_result_that_only_the_thread_shows(lab: Lab) -> None:
+    """Two workers get the same file sooner or later, so the results of the whole process mean nothing."""
+    shared = r"C:\Acme\shared.db"
+
+    def app(log: Capture, *, refused: bool = False) -> None:
+        process = log.start()
+        for operation, path in reads(6):
+            process.main.do(operation, path)
+        workers = [process.thread(at=0x1500), process.thread(at=0x1510)]
+        luck = log.random.sample([["SUCCESS"], ["SHARING VIOLATION", "SUCCESS"]], 2)
+        for number, (worker, results) in enumerate(zip(workers, luck)):
+            for operation, path in reads(5, f"worker{number}"):
+                worker.do(operation, path, at=0x1600)
+            for result in results:
+                worker.do("CreateFile", shared, result, at=0x1700)
+        process.main.do("CreateFile", shared, "SHARING VIOLATION" if refused else "SUCCESS", at=0x1200)
+        for operation, path in () if refused else reads(20, "item"):
+            process.main.do(operation, path)
+        process.exit()
+
+    for seed in range(9, 14):
+        main = lab.compare(runs(app, 5), play(app, seed, refused=True)).items[0]
+        assert main.summary == f"CreateFile {shared} returns SHARING VIOLATION instead of SUCCESS.", seed
 
 
 def test_waiting_for_something_that_never_comes(lab: Lab) -> None:
@@ -315,7 +341,7 @@ def test_waiting_for_something_that_never_comes(lab: Lab) -> None:
     bad = script(*reads(20), *[ask] * 500, status=None)
     report = lab.compare(runs(good), play(bad, 9))
     main = report.items[0]
-    assert main.summary == r"QueryOpen C:\Acme\ready.flag never returns SUCCESS."
+    assert main.summary == r"QueryOpen C:\Acme\ready.flag never returns SUCCESS, only NAME NOT FOUND."
     assert main.confidence == "high"
 
 

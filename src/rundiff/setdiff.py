@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
-from itertools import islice
 
 from .details import NAME_LISTS, NOT_THERE, is_answer, is_failure, outcome
 from .differences import Difference, FieldChange, Kind, Weight
@@ -13,7 +12,6 @@ from .normalize import in_known_form
 from .seqdiff import Sequences
 from .views import Facts, Lens, View
 
-_SHOWN_VALUES = 8
 _STRENGTH = {weight: place for place, weight in enumerate(Weight)}
 _PROGRAM_FILES = (".exe", ".dll", ".sys", ".ps1", ".bat", ".cmd", ".vbs", ".js", ".hta", ".scr", ".com", ".msi", ".lnk")
 
@@ -80,7 +78,7 @@ class SetComparison:
             return None
         difference = self._difference(Kind.NEW, Weight.NEW, key)
         good = self._lens.reference.facts.get(key)
-        names = [list(facts.names)[:_SHOWN_VALUES] if facts else [] for facts in (good, bad[0])]
+        names = [list(facts.names) if facts else [] for facts in (good, bad[0])]
         difference.changes = [FieldChange("Names", *names)]
         return difference
 
@@ -219,30 +217,28 @@ class SetComparison:
         _, ever = self._noise.values(key, name)
         got = in_known_form(set().union(*(view.facts[key].fields[name] for view in bad)), ever)
         same = set() if (name, key.operation) in NAME_LISTS else got & ever
-        texts = [(lost, [reference]), (got - ever, bad), (same, [reference])]
+        texts = [(lost, [reference]), (got - ever, bad), (same, [reference, *bad, *self._lens.good])]
         return FieldChange(name, *(self._recorded(key, name, wanted, views) for wanted, views in texts))
 
     def _recorded(self, key: Key, name: str, wanted: Set[str], views: Sequence[View]) -> list[str]:
         """The text in the logs behind normalized values of a Detail field, in log order."""
-        found: dict[str, tuple[int, View]] = {}
+        found: dict[str, str] = {}
         for view in views:
             values = view.facts[key].fields[name]
-            for value in sorted(wanted & values.keys(), key=lambda value: (values[value], value)):
-                found.setdefault(value, (values[value], view))
-        texts = [
-            view.recorded(name, value, position, self._lens)
-            for value, (position, view) in islice(found.items(), _SHOWN_VALUES)
-        ]
-        return texts + ([f"... {len(found) - _SHOWN_VALUES} more"] if len(found) > _SHOWN_VALUES else [])
+            for position in sorted({values[value] for value in wanted & values.keys()}):
+                for value, text in view.data(position, name, self._lens):
+                    if value in wanted:
+                        found.setdefault(value, text)
+        return list(found.values())
 
     def _stops_asking(self, key: Key, bad: list[Facts], firsts: Sequence[int]) -> bool:
-        """The good runs had to ask more often than any bad run before they got the lost answer.
+        """Every good run had to ask more often than any bad run before it got the lost answer.
 
         So nothing shows that Windows would have answered differently. `firsts` are the requests
         that got it, one for each good run.
         """
         needed = [facts.turn_of(first) for facts, first in zip(self._noise.facts(key), firsts)]
-        return any(all(facts.asked(times) < paths for facts in bad) for times, paths in needed)
+        return all(facts.asked(times) < paths for times, paths in needed for facts in bad)
 
     def _not_repeated(self, key: Key, firsts: Sequence[int], name: str, lost: Set[str]) -> Difference | None:
         if not self._noise.is_stable(key):

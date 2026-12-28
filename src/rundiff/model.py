@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -91,7 +91,6 @@ class Process:
     is_64bit: bool | None = None
     build: Build | None = None
     start_time: int = 0
-    end_time: int = 0
     current_directory: str = ""
     environment: dict[str, str] = field(default_factory=dict)
     modules: dict[str, Build] = field(default_factory=dict)  # path -> build, PML only
@@ -126,16 +125,15 @@ class Run:
     source: Path
     format: str  # "PML" or "CSV"
     processes: list[Process]
-    events: list[Event]  # only processes in scope, in log order
+    events: Sequence[Event]  # only processes in scope, in log order
     targets: list[int]  # processes named by the user, oldest first; compare() puts one first that all runs have
     included: frozenset[int] = frozenset()  # processes added with --include-process
     host: Host = field(default_factory=Host)
     has_threads: bool = True
     has_details: bool = True
-    has_stacks: bool = True
     has_date: bool = False  # event times are absolute, not only a time of day
     end_time: int = 0  # time of the last event of the whole log
     event_classes: frozenset[str] = frozenset()  # recorded anywhere in the log, by any process
     dropped: Counter[str] = field(default_factory=Counter)
-    undecoded: frozenset[str] = frozenset()  # operations of which some events are missing, their Detail was unreadable
+    undecoded: Counter[str] = field(default_factory=Counter)  # events left out because their Detail was unreadable
     warnings: list[str] = field(default_factory=list)  # about this log, without its name

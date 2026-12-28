@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
-from dataclasses import dataclass
 from itertools import accumulate
 from statistics import median_low
 from typing import NamedTuple
@@ -73,14 +72,6 @@ class Ahead:
         return max(0, (b - a) - (self._lost[b] - self._lost[a])) if b > a else 0
 
 
-@dataclass(frozen=True, slots=True)
-class Parting:
-    """The point after which the bad run no longer does what the good runs do."""
-
-    first_lost: int  # event of the reference run
-    lost: int  # number of operations lost in one go
-
-
 class Aftermath(NamedTuple):
     """What becomes of the runs from a difference on."""
 
@@ -147,8 +138,8 @@ class Timeline:
         in_thread = thread[0] > process[0]
         return Aftermath(*(thread if in_thread else process), gained, in_thread)
 
-    def parting(self) -> Parting | None:
-        """The earliest point where a notable part of the good behaviour stops.
+    def parting(self) -> int | None:
+        """The earliest point where a notable part of the good behaviour stops: the first lost event of the reference.
 
         One thread failing often makes other threads stop later, so the first one counts,
         not the largest.
@@ -159,12 +150,8 @@ class Timeline:
             events = (self._reference.prepared.threads[number].events[0] for number in sorted(partnered))
             lanes += [steps for event in events if (steps := self._thread(event))]
         largest = max(lane.peak for lane in lanes)
-        starts = [
-            Parting(lane.start, lane.peak)
-            for lane in lanes
-            if lane.start is not None and lane.peak >= max(_MIN_PART, _NOTABLE_PART * largest)
-        ]
-        return min(starts, key=lambda parting: parting.first_lost, default=None)
+        notable = [lane.start for lane in lanes if lane.peak >= max(_MIN_PART, _NOTABLE_PART * largest)]
+        return min((start for start in notable if start is not None), default=None)
 
     def lane(self, difference: Difference) -> tuple[int, int]:
         """Differences are grouped only within one lane: a thread, or a process when TIDs are missing."""

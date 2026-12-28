@@ -94,6 +94,21 @@ faildiff is developed on Windows. Other systems are not tested.
 
 ## Record your own runs
 
+[scripts/record.ps1](scripts/record.ps1) records one run. It starts Process Monitor, runs the program,
+waits for its end and closes the log properly. Open PowerShell as administrator in the folder of this
+repository:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\record.ps1 -Procmon C:\Tools\ProcessMonitor -Log g1.pml -Program C:\Acme\app.exe
+```
+
+`-Procmon` is the folder where you have unpacked Process Monitor. A program that the script starts gets
+administrator rights, too. If it should not have them, leave out `-Program` and start it yourself while
+the script waits. The script is new and has been tried only with a stand-in for Process Monitor so far.
+
+By hand it goes like this:
+
 1. Start Process Monitor as administrator. It captures at once.
 2. Run the program until it works or fails.
 3. Stop the capture (Ctrl+E) and save it, with a new file name for each run: *File > Save*,
@@ -103,15 +118,8 @@ faildiff is developed on Windows. Other systems are not tested.
 
 The name for `--process` is the one in the column *Process Name*.
 
-Process Monitor can also write to a file from the start. Run these commands in a terminal with
-administrator rights, and the program between them:
-
-```console
-Procmon.exe /AcceptEula /Quiet /Minimized /BackingFile g1.pml
-Procmon.exe /Terminate
-```
-
-Always end it this way. A backing file that was not closed cannot be read.
+Process Monitor leaves its driver in memory, and some games refuse to start until it is gone. *Restart*
+Windows for that: after shutting down, Fast Startup can bring the driver back.
 
 A CSV export works too, but it has no call stacks. It needs the columns Process Name, PID, Operation,
 Path and Result, and should also have Detail, TID, Parent PID, Command Line and Version
@@ -213,7 +221,7 @@ python -m venv .venv
 pip install -e . pytest mypy ruff
 pytest
 mypy
-ruff check src tests
+ruff check
 ```
 
 Tests use only synthetic logs, which `tests/synth.py` writes. Please never commit a real one.

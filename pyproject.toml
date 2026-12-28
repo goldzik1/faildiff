@@ -35,7 +35,7 @@ dev = ["pytest>=8", "mypy>=1.13", "ruff>=0.8"]
 path = "src/faildiff/__init__.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "docs", "README.md", "LICENSE"]
+include = ["src", "tests", "docs", "scripts", "README.md", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

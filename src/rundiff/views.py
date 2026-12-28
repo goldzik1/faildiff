@@ -7,13 +7,15 @@ from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 
 from .aliases import Alias, Renamer, find_aliases
-from .details import ENTRIES, ENTRY_SEPARATOR, NAME_LISTS, is_compared, is_network
+from .details import ENTRIES, ENTRY_SEPARATOR, NAME_LISTS, is_compared, is_network, listed_folder
 from .identity import Key, Role, RoleTable
 from .invented import InventedNames
 from .names import NamePatterns
 from .normalize import Masked, constants, render
 from .pools import Pools
 from .prepare import Prepared, Spot
+
+_LEVELS = 5  # of folders with invented names
 
 
 @dataclass(slots=True)
@@ -76,7 +78,7 @@ class View:
 
     def rename(self, names: Mapping[str, str], lens: Lens) -> None:
         """Use the names of the other runs for paths, and also where Windows or the program tells such a name."""
-        renamer = Renamer(names)
+        renamer = Renamer(names, lens.patterns)
         self._renamers.append(renamer)
         self.rewrite(lambda key: key._replace(path=renamer(key.path)), lens)
 
@@ -121,17 +123,28 @@ class View:
     def data(self, position: int, name: str, lens: Lens) -> Iterator[tuple[str, str]]:
         """A Detail field of one request: normalized values with the text in the log. Only a listing has several."""
         text = (self._recorded[position].detail or {}).get(name, "")
-        folder, mask = _listed_folder(self.key_at(position), name), self.prepared.normalizer.mask
+        spot, mask = self.prepared.spots[self.prepared.spot_of[position]], self.prepared.normalizer.mask
+        folder = self._listed_folder(self.key_at(position), name, spot, position)
         for entry in text.split(ENTRY_SEPARATOR) if name == ENTRIES else (text,):
             yield self._value(mask(entry, is_value=True), folder, lens), entry
 
     def _value(self, masked: Masked, folder: str, lens: Lens) -> str:
         """A Detail value in the vocabulary of the comparison. `folder` is where it is the name of a file or key."""
-        start = f"{folder}\\" if folder else ""
+        start = folder.removesuffix("\\") + "\\" if folder else ""
         text = lens.general_form((start, *masked) if folder else masked)
         for renamer in self._renamers:
             text = renamer(text) if folder else renamer.in_text(text)
         return text[len(start) :]
+
+    def _listed_folder(self, key: Key, name: str, spot: Spot, position: int) -> str:
+        """The folder whose names a Detail field lists, "" for all other fields."""
+        if (name, key.operation) not in NAME_LISTS:
+            return ""
+        event = self._recorded[position]
+        listed, path = listed_folder(event.path, event.detail), self._recorded[spot.first].path
+        if listed.rstrip("\\").count("\\") < path.rstrip("\\").count("\\"):  # it ends with what is looked for
+            return key.path.rpartition("\\")[0]
+        return key.path
 
     def _collect(self, lens: Lens) -> dict[Key, Facts]:
         facts: dict[Key, Facts] = {}
@@ -146,8 +159,10 @@ class View:
             for result, position in spot.results.items():
                 found.results[result] = min(position, found.results.get(result, position))
             for name, recorded in spot.fields.items():
-                values, folder = found.fields.setdefault(name, {}), _listed_folder(key, name)
+                values, folder, last = found.fields.setdefault(name, {}), "", -1
                 for masked, position in recorded.items():
+                    if position != last:
+                        folder, last = self._listed_folder(key, name, spot, position), position
                     value = self._value(masked, folder, lens)
                     values[value] = min(position, values.get(value, position))
             found.callers |= spot.callers
@@ -157,14 +172,6 @@ class View:
             for name in spot.crowded:
                 facts[key].fields.pop(name, None)
         return facts
-
-
-def _listed_folder(key: Key, name: str) -> str:
-    """The folder whose names this Detail field lists, "" for all other fields."""
-    if (name, key.operation) not in NAME_LISTS:
-        return ""
-    parent, _, last = key.path.rpartition("\\")
-    return parent if "*" in last or "?" in last else key.path
 
 
 class Lens:
@@ -187,13 +194,11 @@ class Lens:
                 view.share_work(pools, self)
         self.unseen = set().union(*(self._unseen_in(view, pools) for view in views))
         self.invented: dict[str, str] = {}  # new name that belongs to a pattern without fitting it -> as recorded
-        known = InventedNames([view.facts for view in self.good])
-        for view in views:
-            if names := known.find(view.facts):
-                self.invented |= view.recorded_paths({name for name in names if not known.seen[name]})
-                view.rename(names, self)
         self.aliases: list[Alias] = []  # as recorded
+        self._join_invented_names()
         self._apply_aliases()
+        if self.aliases:
+            self._join_invented_names()  # in the folders that have been paired just now
         self._bookkeeping = {key for view in views for key, facts in view.facts.items() if facts.is_bookkeeping}
         self.seen = Counter(key for view in self.good for key in view.facts)
         self.reference = max(self.good, key=self._typicality)
@@ -246,6 +251,18 @@ class Lens:
 
     def _typicality(self, view: View) -> float:
         return sum(self.seen[key] for key in view.facts) / max(1, len(view.facts))
+
+    def _join_invented_names(self) -> None:
+        """Level by level, because in a folder with an invented name there can be files with such names, too."""
+        views = (*self.good, *self.bad)
+        for _ in range(_LEVELS):
+            known = InventedNames([view.facts for view in self.good])
+            found = [known.find(view.facts) for view in views]
+            if not any(found):
+                break
+            for view, names in zip(views, found):
+                self.invented |= view.recorded_paths({name for name in names if not known.seen[name]})
+                view.rename(names, self)
 
     def _apply_aliases(self) -> None:
         always = set.intersection(*(view.names for view in self.good))

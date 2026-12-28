@@ -346,6 +346,23 @@ def test_number_behind_a_date_that_all_runs_have(lab: Lab) -> None:
     assert [(item.kind, item.path) for item in report.items] == [("MISSING", parts[2])]
 
 
+@pytest.mark.parametrize("folder", ["1.3.0", "2026-12-28"], ids=["version", "day"])
+@pytest.mark.parametrize("length", [8, 14], ids=["usual", "unusual"])
+def test_random_names_below_a_folder_with_another_name(lab: Lab, folder: str, length: int) -> None:
+    """The names of the good runs have a pattern. It holds for the same folder of the other version as well."""
+
+    def app(log: Capture, *, folder: str, length: int = 8) -> None:
+        home = rf"C:\Program Files\Acme\{folder}"
+        name = "".join(log.random.choices("ABCDEF0123456789", k=length)) + "X7.tmp"
+        files = [("CreateFile", rf"{home}\{letter}.dll") for letter in "abcd"]
+        cache = ("QueryDirectory", rf"{home}\cache", {"names": ["index.db", name]})
+        script(*BEFORE, *files, ("CreateFile", rf"{home}\cache\{name}", {"at": 0x1700}), cache, *AFTER)(log)
+
+    good = runs(app, folder={"1.3.0": "1.2.0"}.get(folder, "2026-12-27"))
+    report = lab.compare(good, play(app, 9, folder=folder, length=length))
+    assert (report.differences, list(conditions(report))) == (0, ["Name in 5 paths"])
+
+
 def test_another_class_id_is_another_object(lab: Lab) -> None:
     """Under CLSID a GUID names a public class. Pairing two of them would hide the difference."""
 

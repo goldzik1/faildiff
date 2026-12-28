@@ -62,6 +62,7 @@ class _Node:
     forms: set[tuple[bool, ...]] = field(default_factory=set)  # which of these pieces are the same in all names
 
     def add(self, pattern: NamePattern, below: _Node) -> None:
+        self.names.setdefault(pattern.text, below)  # for a path that has its general form up to here
         self.by_pieces.setdefault(pattern.pieces, []).append(len(self.patterns))
         self.forms.add(tuple(piece is not None for piece in pattern.pieces))
         self.patterns.append((pattern, below))

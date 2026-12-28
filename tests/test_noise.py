@@ -313,6 +313,56 @@ def test_word_next_to_invented_names(lab: Lab, known: tuple[str, ...], word: str
     assert any(rf"\{word}.tmp happens only in the bad run" in text for text in texts)
 
 
+@pytest.mark.parametrize("csv", [False, True], ids=["PML", "CSV"])
+def test_random_names_in_a_folder_with_a_random_name(lab: Lab, csv: bool) -> None:
+    """Installers work like this. The files occur in paths, in the listing of the folder and in the registry."""
+
+    def app(log: Capture, *, goes_on: bool = True, length: int = 8) -> None:
+        part, name = (letters(log.random, count).upper() + "7" for count in (length - 3, length))
+        folder = rf"{TEMP}\is-{part}.tmp"
+        steps = [
+            ("CreateFile", folder, {"at": 0x1700}),
+            ("CreateFile", rf"{folder}\{name}.dat", {"at": 0x1710}),
+            ("QueryDirectory", folder, {"names": [f"{name}.dat", "setup.dll"]}),
+            ("QueryDirectory", folder, {"Filter": f"{name}.dat", "names": [f"{name}.dat"]}),
+            ("RegSetValue", r"HKCU\Acme\Unpacked", {"Type": "REG_SZ", "Data": rf"{folder}\{name}.dat"}),
+        ]
+        script(*BEFORE, *steps, *(AFTER if goes_on else ()))(log)
+
+    logs = lab.save([*runs(app), play(app, 8), play(app, 9, goes_on=False)], csv=csv)
+    assert lab.compare(logs[:3], logs[3]).differences == 0
+    assert lab.compare(logs[:3], logs[4]).items[0].path == AFTER[0][1]
+    unusual = lab.save([play(app, 7, length=14)], csv=csv)
+    assert (lab.compare(logs[:3], unusual).differences == 0) is not csv, "only a PML log tells who invented a name"
+
+
+@pytest.mark.parametrize("names", [("812", "5120", "7344", "95"), ("5120", "7344", "812", "95")])
+def test_search_for_one_file_with_a_number_in_its_name(lab: Lab, names: tuple[str, ...]) -> None:
+    """The path of such a request ends with the name, and Windows answers with the same one."""
+
+    def app(log: Capture, *, name: str) -> None:
+        find = ("QueryDirectory", r"C:\Acme\jobs", {"Filter": f"job-{name}.log", "names": [f"job-{name}.log"]})
+        script(*BEFORE, find, *AFTER)(log)
+
+    logs = [play(app, seed, name=name) for seed, name in enumerate(names, 1)]
+    assert lab.compare(logs[:3], logs[3]).differences == 0
+
+
+def test_folder_that_is_searched_for_and_then_listed(lab: Lab) -> None:
+    """Both requests have the same path. The first one gets the name of the folder, the second one what is in it."""
+
+    def app(log: Capture) -> None:
+        folder, name = f"is-{letters(log.random, 5).upper()}7.tmp", f"{letters(log.random, 8)}7.dat"
+        steps = [
+            ("QueryDirectory", TEMP, {"Filter": folder, "names": [folder]}),
+            ("QueryDirectory", rf"{TEMP}\{folder}", {"names": [name, "setup.dll"]}),
+            ("ReadFile", rf"{TEMP}\{folder}\{name}"),
+        ]
+        script(*BEFORE, *steps, *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 9)).differences == 0
+
+
 def test_new_name_is_noise_only_if_the_request_succeeds(lab: Lab) -> None:
     """The same code opens another document in every run. In the bad run it may not."""
     names = {"run1": "letter.docx", "run2": "plan.docx", "run3": "taxes 2026.docx", "run9": "offer.docx"}

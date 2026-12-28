@@ -12,7 +12,7 @@ place. The report lists every such pair, because the change itself can be the re
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from .names import Tree, tree_of
@@ -64,15 +64,17 @@ def find_aliases(always: Iterable[str], ever: Iterable[str], bad: Iterable[str])
 class Renamer:
     """Rewrites paths of one run, and all paths below them, with the names of the other runs."""
 
-    def __init__(self, names: Mapping[str, str]):
+    def __init__(self, names: Mapping[str, str], patterns: Callable[[str], str]):
+        """`patterns` find the general form of what lies below. Under its own name the folder was unknown to them."""
         self._names = names
+        self._patterns = patterns
         self._longest = max(map(len, names), default=0)
 
     def __call__(self, path: str) -> str:
         head = path
         while head:
             if (known := self._names.get(head)) is not None:
-                return known + path[len(head) :]
+                return self._patterns(known + path[len(head) :])
             head = head.rpartition("\\")[0]
         return path
 
@@ -87,7 +89,7 @@ class Renamer:
                     parts += [text[done:start], known]
                     done = end
                     break
-        return "".join((*parts, text[done:]))
+        return self._patterns("".join((*parts, text[done:]))) if parts else text
 
 
 def _pair(lost: Tree, gained: Tree) -> list[tuple[str, str]]:

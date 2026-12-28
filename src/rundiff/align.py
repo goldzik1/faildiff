@@ -91,23 +91,36 @@ def longest_increasing(pairs: Sequence[Pair]) -> list[Pair]:
 
 
 def _exact(a: Sequence[int], a_lo: int, a_hi: int, b: Sequence[int], b_lo: int, b_hi: int) -> list[Pair]:
+    """Longest common subsequence of two short windows.
+
+    The usual table with one number per row: a bit is 0 where the length grows by one from one
+    column to the next (Hyyrö, "Bit-parallel LCS-length computation revisited", 2004). Both
+    sequences are read from the end, so the pairs can be collected from the start.
+    """
     rows, cols = a_hi - a_lo, b_hi - b_lo
-    best = [[0] * (cols + 1) for _ in range(rows + 1)]
+    places: dict[int, int] = {}
+    for bit, token in enumerate(reversed(b[b_lo:b_hi])):
+        places[token] = places.get(token, 0) | 1 << bit
+    everything = (1 << cols) - 1
+    table = [everything] * (rows + 1)
     for i in range(rows - 1, -1, -1):
-        row, below, token = best[i], best[i + 1], a[a_lo + i]
-        for j in range(cols - 1, -1, -1):
-            row[j] = below[j + 1] + 1 if token == b[b_lo + j] else max(below[j], row[j + 1])
+        below = table[i + 1]
+        found = below & places.get(a[a_lo + i], 0)
+        table[i] = (below + found | below - found) & everything
     pairs: list[Pair] = []
-    i = j = 0
-    while i < rows and j < cols:
-        if a[a_lo + i] == b[b_lo + j]:
-            pairs.append((a_lo + i, b_lo + j))
-            i += 1
-            j += 1
-        elif best[i + 1][j] >= best[i][j + 1]:
-            i += 1
-        else:
-            j += 1
+    j, left = 0, cols - table[0].bit_count()  # `left` pairs are still to come
+    for i in range(rows):
+        if not left:
+            break
+        token = a[a_lo + i]
+        if token != b[b_lo + j]:
+            ahead = cols - j
+            if ahead - (table[i + 1] & (1 << ahead) - 1).bit_count() == left:
+                continue  # as many without this row
+            while token != b[b_lo + j]:
+                j += 1
+        pairs.append((a_lo + i, b_lo + j))
+        j, left = j + 1, left - 1
     return pairs
 
 

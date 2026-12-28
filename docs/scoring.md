@@ -182,11 +182,10 @@ log began and goes on after its end does not count here.
 The report also lists what is the same in all good runs and different in every bad run: computer,
 processors, memory, Windows version, account, integrity level, architecture, program build and path,
 arguments, current directory, environment variables, date, the builds of the loaded DLLs and the
-number of copies of the program that were already running. Nothing
-can be learned about these from good runs that share them, so they are named and not ranked. Computer,
-Windows version, account, integrity level, architecture and program build are listed even when the good
-runs differ in them, because two computers do not teach what a third one changes. Two more things
-belong to this list:
+number of copies of the program that were already running. Nothing can be learned about these from
+good runs that share them, so they are named and not ranked. Computer, Windows version, account,
+integrity level, architecture and program build are listed even when the good runs differ in them,
+because two computers do not teach what a third one changes. Two more things belong to this list:
 
 - **Names of the same form.** The name of a file, folder or registry key can be the same in all good
   runs and have another date, GUID, hex string or number of four or more digits in the bad run:

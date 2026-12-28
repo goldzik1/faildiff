@@ -9,7 +9,20 @@ import pytest
 
 from programs import record_example
 from rundiff.cli import main
-from rundiff.ranking import AGREEMENT, HIGH, MAX_DIVERGENCE, MAX_EARLY, MAX_UNREST, OWN_CODE, OWN_REQUEST, POINTS
+from rundiff.differences import Weight
+from rundiff.ranking import (
+    AGREEMENT,
+    FAR,
+    HIGH,
+    MAX_DIVERGENCE,
+    MAX_EARLY,
+    MAX_UNREST,
+    OWN_CODE,
+    OWN_REQUEST,
+    POINTS,
+    VISIBLE_EFFECT,
+)
+from rundiff.timeline import CAUTION
 
 ROOT = Path(__file__).parents[1]
 README = (ROOT / "README.md").read_text("utf-8")
@@ -48,3 +61,13 @@ def test_points_in_the_documentation_are_the_points_in_the_code() -> None:
     highest = max(POINTS.values()) + AGREEMENT + OWN_REQUEST + MAX_EARLY
     assert f"reaches at most {highest}." in SCORING
     assert highest + MAX_DIVERGENCE == 100
+    text = " ".join(SCORING.split())
+    assert f"fewer than {VISIBLE_EFFECT} points for what follows from it" in text
+    assert f"the highest such value in the whole run plus {CAUTION}," in text
+    assert f"in one go, and add {CAUTION}. A bad run that loses or adds more than {FAR} times that number" in text
+
+
+def test_weights_are_ordered_by_their_points() -> None:
+    """When one operation differs in several ways, the first of them in this order is reported."""
+    points = [POINTS[weight] for weight in Weight]
+    assert points == sorted(points, reverse=True)

@@ -46,18 +46,32 @@ It is meant for questions like these:
 - **Bug bounty:** user against administrator, old version against new. Where does the behaviour change?
 - **Development and support:** it works on my machine.
 
-`Called from` is module+RVA, so you can go straight to the place in IDA or Ghidra, whatever ASLR did.
+## How to read the report
+
+The example shows only the first part of the output. The reasons for the score, weaker differences and
+a noise check follow.
+
+- **First** means first in the ranking: the difference with the most points. An earlier one with fewer
+  points can matter too. It is listed further down.
+- **Score** is a sum of points, not a probability. **Confidence** (high, medium or low) compares it
+  with the false differences that rundiff finds between your good runs.
+- **Called from** is the code that asked for the operation, as module+RVA, innermost call first. Add
+  the image base and you are at the place in IDA or Ghidra, whatever ASLR did. It is a return address,
+  so the call is the instruction before it.
+- `-` marks a step that the bad run never makes, `+` one that no good run makes, and `!` a step with
+  another result.
+- **Row** is the position in the log, counted without a filter.
 
 ## State of the project
 
-This is an early version. The engine works and is covered by tests on synthetic logs. It has not yet
+This is an early version. The engine runs and has tests, but only on synthetic logs. It has not yet
 been measured on real programs with known failures, so there are no success rates to quote here. If
 it points at the wrong place in your logs, please open an issue and describe what it should have
 found. An HTML report is planned.
 
 ## Try it
 
-You need Python 3.11 or newer. The package is not on PyPI yet.
+You need Git, Python 3.11 or newer and [pipx](https://pipx.pypa.io). The package is not on PyPI yet.
 
 ```console
 git clone <this repository>
@@ -73,14 +87,26 @@ elsewhere, but nobody has tested that.
 
 1. Start Process Monitor as administrator. It captures at once.
 2. Run the program until it works or fails.
-3. Stop the capture (Ctrl+E) and save it: *File > Save*, "All events", format PML. A CSV export works
-   too, but has no call stacks. Add the columns TID, Parent PID and Command Line before you export
-   (*Options > Select Columns*).
-4. Clear the list (Ctrl+X) before you record the next run.
+3. Stop the capture (Ctrl+E) and save it, with a new file name for each run: *File > Save*,
+   "All events", format PML. Until then the events are only in memory. If you exit without saving,
+   they are gone.
+4. Clear the list (Ctrl+X) and start the capture again (Ctrl+E) for the next run.
 
-From a script: `Procmon.exe /AcceptEula /Quiet /Minimized /BackingFile g1.pml` starts a capture and
-`Procmon.exe /Terminate` ends it. Always end it this way. A backing file that was not closed cannot be
-read.
+The name for `--process` is the one in the column *Process Name*.
+
+Process Monitor can also write to a file from the start. Run these commands in a terminal with
+administrator rights, and the program between them:
+
+```console
+Procmon.exe /AcceptEula /Quiet /Minimized /BackingFile g1.pml
+Procmon.exe /Terminate
+```
+
+Always end it this way. A backing file that was not closed cannot be read.
+
+A CSV export works too, but it has no call stacks. It needs the columns Process Name, PID, Operation,
+Path and Result, and should also have Detail, TID, Parent PID and Command Line
+(*Options > Select Columns*).
 
 **Record at least three good runs and, if you can, two bad ones, alternating: good, bad, good, bad,
 good.** Start each of them from the same state. The good runs teach rundiff what is noise, and the
@@ -96,41 +122,50 @@ rundiff compare --good g1.pml g2.pml g3.pml --bad b1.pml b2.pml --process app.ex
 | `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. |
 | `--include-process` | Another process to take in, such as a service that works for the program. |
 | `--json` | Also write the report as JSON, with all recorded fields of the events it names. |
-| `--top` | How many differences to list. The default is 20. |
+| `--top` | How many differences to list, on the screen and in JSON. The default is 20. |
 | `--redact` | Hide user names, computer names, account IDs and secrets. |
 
-The exit code is 0 without a significant difference, 1 with one and 2 after an error.
+The exit code is 0 without a significant difference, 1 with one and 2 after an error. A bad run that
+ends in another way than the good ones counts as a difference, too. With fewer than three good runs
+every difference gives 1, because there is nothing to rate it by.
 
 ## How it works
 
 1. It takes the named process and its descendants and pairs them between the logs without using PIDs.
-2. It replaces what belongs to the environment (profile, TEMP, computer, SIDs) and learns the form of
-   random names from the good runs. Results are never touched, and the report shows the recorded text.
+2. To match events, it replaces what belongs to the environment (profile, TEMP, computer, SIDs) and
+   learns the form of random names from the good runs. Results are never touched, and the report shows
+   the recorded text.
 3. It compares the runs twice: as sets of operations, which thread scheduling cannot disturb, and as
    sequences inside each thread.
-4. It scores each difference. A changed result right before the runs part ranks highest. What the
-   program does differently after that is grouped as a possible consequence.
+4. It scores each difference. A changed result after which the runs diverge ranks highest. What the
+   program does differently after that is listed as a possible consequence.
 5. It checks itself: each good run is compared with the others as if it were bad. A difference that
    does not beat this false alarm level is not called significant.
 
-[docs/scoring.md](docs/scoring.md) has all rules and points.
+[docs/scoring.md](docs/scoring.md) explains the rules and lists all points.
 
 ## Limits
 
 - It shows a correlation. The first significant difference is a good place to start looking, not a
   proven reason.
-- It sees only what Process Monitor records. A check of the CPU, the clock or its own memory leaves no
-  event. Then rundiff can only show where the runs part and which code ran last.
+- It sees only what Process Monitor records. When a program checks the CPU, the clock or its own
+  memory, no event is written. Then rundiff can only show where the runs diverge and which code ran
+  last.
 - When good and bad runs come from different computers, accounts or builds, everything that depends on
   these differs too, and no number of good runs can filter it. rundiff lists such conditions and trusts
   early differences less, but it cannot tell them from the one you are looking for.
-- With fewer than three good runs nothing is rated.
+- A name that has only another number, date or GUID in the bad run, such as another port or version
+  folder, counts as the same place. It is listed as a condition and not ranked.
+- With fewer than three good runs nothing is rated. With only one, changed GUIDs, dates, hex strings
+  and numbers with four or more digits are not seen at all.
 - Work that a service or a scheduled task does for the program is invisible without
-  `--include-process`. Threads created in other processes are reported.
-- Process Monitor keeps only the first 16 bytes of binary registry data, and its network events have no
-  result.
-- Logs of 4 GB and more cannot be read. Speed and memory have not been measured on very large logs.
-- A CSV log has no call sites, and without the TID column threads are not compared.
+  `--include-process`. The same goes for threads that the program starts in another process. In PML
+  logs rundiff reports that they were started.
+- Process Monitor keeps only the first 16 bytes of binary registry data. It writes SUCCESS for every
+  network event, even when nobody answered.
+- PML files of 4 GB and more cannot be read. Speed and memory have not been measured on very large
+  logs.
+- Without the TID column in a CSV log, threads are not compared.
 
 ## Privacy
 

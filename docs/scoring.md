@@ -5,26 +5,46 @@ judgement. They are not fitted to data, and a score is not a probability.
 
 ## From logs to differences
 
-1. **Scope.** The process named with `--process` and all its descendants. Parents come from the
-   process table of the log, never from the parent PID, because PIDs are used again.
+1. **Scope.** The process named with `--process` and all its descendants. In a PML log the parents
+   come from the process table, never from the parent PID, because PIDs are used again. A CSV log has
+   no such table, so there the parent PID and rows such as *Process Create* have to do.
 2. **Pairing processes.** By image name, arguments, role of the parent and order of start. When
-   several processes look the same, the work they did decides before the order does.
-3. **Names.** Profile, TEMP, computer name, account name and account SID are always replaced.
-   GUIDs, dates, hex strings and long numbers are replaced only when the good runs do not agree on
-   them, so a CLSID that every good run opens stays a CLSID. Random names such as `is-K3F9A.tmp`
-   become a pattern when good runs invent different ones. The Result column is never changed, and
-   the report always shows the recorded text.
+   several processes look the same, the work they did decides before the order does. If they share
+   work like the members of a pool, and jobs move between them from run to run, they are compared as
+   one: *worker.exe (any of them)*. Only what each of them does in every good run stays separate.
+3. **Names.** Profile, TEMP, Windows folder, computer name, account name and account SID are always
+   replaced. An account name of one or two characters, or one that is also a common word such as
+   `admin` or `user`, is replaced only in the path of the profile. GUIDs, dates, hex strings and
+   numbers with four or more digits are replaced only when the good runs do not agree on them, so a
+   CLSID that every good run opens stays a CLSID. Random names such as `is-K3F9A.tmp` become a pattern
+   when good runs invent different ones. All of this only decides what belongs together. The Result
+   column is never changed, and the report shows the recorded text.
 4. **Noise.** Whatever differs between the good runs is noise. An operation is *stable* when every
-   good run performs it.
+   good run performs it. Where the code makes up another name in every good run, a new name in the
+   bad run is noise too, as long as the request ends as it usually does there.
 5. **Two comparisons.** The first one compares sets of operations and ignores order, so thread
    scheduling cannot disturb it. The second one pairs threads by the work they do and aligns their
-   steps on operations that occur only once. It needs thread IDs.
+   steps on operations that occur only once. It needs thread IDs. It also finds threads that repeat
+   their work less often: at least 10 steps and a tenth of all steps are missing, and the whole
+   process performs these operations less often than in any good run.
 6. **Several bad runs.** A difference has to occur in all of them. Each bad run is also compared by
-   itself, because two runs can fail for different reasons.
+   itself, because two runs can fail for different reasons. The events that the report shows come from
+   the first bad run and from the most typical good run.
+
+Some things are left out on purpose:
+
+- Events that only repeat an earlier one (`CloseFile`, `RegCloseKey`), and details that change by
+  nature, such as times, offsets and process IDs.
+- Records that Windows keeps for itself around every program start (Prefetch, application
+  compatibility). They are counted but not ranked.
+- Whatever one of the logs cannot tell: file, registry or process events that a capture filter kept
+  out of it, operations whose details could not be decoded, and all details when PML and CSV logs are
+  mixed. The report has a warning for each of them.
 
 ## Points
 
-A score is the sum of the following, at most 100.
+A score is the sum of the following, at most 100. The *first significant difference* is the one with
+the most points, not always the earliest one. Of two with equal points the earlier comes first.
 
 ### What changed
 
@@ -35,26 +55,31 @@ A score is the sum of the following, at most 100.
 | 40 | pending | A request that is answered in good runs is still open when the bad log ends. |
 | 35 | partial | One outcome appeared or disappeared, the others stayed. |
 | 35 | answer | Windows returned other data: a registry value, a file size, the names in a folder. |
-| 30 | failed | No good run makes this request, and it fails. |
+| 30 | failed | No good run makes this request, and it fails. Errors that working programs meet all the time, such as a registry key that is not there, count as *new*. |
 | 25 | order | The same outcomes, but at other moments. |
-| 25 | missing | Every good run does this and no bad run does. |
+| 25 | missing | Every good run does this and no bad run does, or good runs do it again and bad runs do not. |
 | 20 | unstable | A new result, but not every good run performs the operation. |
 | 15 | new | No good run does this. |
 | 15 | request | The program asked for something else, for example it wrote other data. |
 | 5 | status | Only an intermediate status such as `BUFFER OVERFLOW` or `REPARSE` changed. |
 
+A program that stops early also stops asking. If good runs had to ask more often than the bad run did
+before they got the answer that it lacks, nothing shows that Windows would have answered differently.
+Such a request *is not repeated*: it counts as missing, not as a changed answer.
+
 ### What follows from it: 0 to 25
 
-The most important question about a difference is whether the runs part after it. Walk on from the
+The most important question about a difference is whether the runs diverge after it. Walk on from the
 difference through the operations of the good runs: every one that the bad run never performs
 counts +1, every common one counts -1. The highest sum on the way is what gets lost from there on.
 It is divided by the highest such value in the whole run plus 10, so a handful of lost operations
 never gives many points. The same is done for operations that are new in the bad run and for the
 steps of the thread in which the difference occurred. The largest of the three counts.
 
-When computer, Windows version, account, privileges and program build are the same in all runs, a
-change long before the runs part gets as many points as one right before it. When they are not, such
-changes are expected, and the common operations in between count against them.
+When computer, Windows version, account, integrity level (administrator rights), architecture and
+program build are the same in all runs, a change long before the runs diverge gets as many points as
+one right before it. When they are not, such changes are expected, and the common operations in
+between count against them.
 
 ### Other points
 
@@ -64,10 +89,7 @@ changes are expected, and the common operations in between count against them.
 | 15 | The program's own code asked for it directly, and the answer changed. |
 | 5 | The program's own code is on the call stack, but it did not ask directly, or the difference is something the program did. |
 | 0 to 5 | Early among the differences. |
-| -10 to 0 | Names in this folder come and go between good runs. -10 also applies when calibration found good runs that differ in the same way: the same operation and result in the same folder or from the same place in the code. |
-
-Records that Windows keeps for itself around every program start (Prefetch, application
-compatibility) are counted but not ranked.
+| -10 to 0 | Names in this folder come and go between good runs. A new request that fails is exempt. -10 also applies to a kind of change that good runs show among themselves, see below. |
 
 ## Groups
 
@@ -80,12 +102,18 @@ like the hunks of a unified diff. A changed answer from Windows always stays an 
 Each good run is compared with the other good runs as if it were bad. Everything this finds is
 false, and the report shows how many differences that were and the strongest score among them.
 
+It also shows what kinds of change are normal for this program: the same operation, changed in the
+same way, in the same folder or from the same place in the code. Such a kind of change is listed after
+all others, however many points it has. There is one exception, for steps that are only missing or
+new. Take the most operations that any good run loses or adds in one go, and add 10. A bad run that
+loses or adds more than 2 times that number stands out by this alone.
+
 | Confidence | Meaning |
 | --- | --- |
 | unrated | Fewer than three good runs, so there is no usable calibration. |
-| low | The score is not above the strongest false one, or something is only missing or new and everything goes on as before. Harmless variation looks like that. |
-| medium | Above all false differences. |
-| high | At least 80 points, and not a kind of change that good runs show among themselves. Without a visible effect on the rest of the run a difference reaches at most 75. |
+| low | One of these: good runs differ from each other in the same way. The score is not above the strongest false one. Something is only missing, new or requested differently, and gets fewer than 10 points for what follows from it. The last one is always so when at most 6 operations are lost or new, even if they are the last ones. Harmless variation looks like that. |
+| medium | Above all false differences, or in a run that stands out as described above. |
+| high | At least 80 points, above all false differences, and not a kind of change that good runs show among themselves. Without a visible effect on the rest of the run a difference reaches at most 75. |
 
 A CSV log without thread IDs and call sites lacks the evidence for 25 of the points, so its
 differences are never rated high.
@@ -94,13 +122,42 @@ A calibration with zero false differences does not mean that there are no false 
 the result. It only says that these good runs agree with each other. Good runs from one computer,
 recorded one after another, cannot show what another computer, another day or a full cache changes.
 
+## How the runs end
+
+If all good runs end in the same way and no bad run ends like them, this is a significant difference
+of its own, without a score: another exit code, or no exit in the log. It is named in the first
+sentence only when nothing else stands out, because an exit code says that something went wrong but
+not where.
+
+## Conditions
+
+The report also lists in what else the bad runs differ from all good ones: computer, processors,
+memory, Windows version, account, integrity level, architecture, program build and path, arguments,
+current directory, environment variables, date and the builds of the loaded DLLs. Nothing can be
+learned about these from good runs that share them, so they are named and not ranked. Two more things
+belong to this list:
+
+- **Names of the same form.** A name can be the same in all good runs and have another number, date,
+  GUID or hex string in the bad run: port 8443 and port 9443, `report-2024.xlsx` and
+  `report-2025.xlsx`, or the folders `1.2.0` and `1.3.0` with much the same content. If there is
+  exactly one such pair in a folder, both names count as the same place.
+- **Files changed before the bad run.** The size of a file can stay the same when somebody edits it.
+  If it had one time of last change in all good runs and has another in the bad run, it is listed.
+  This needs two good runs, and the same computer, account and build in all runs.
+
+With only one good run, a GUID, date, hex string or long number that differs between the two runs is
+taken for noise and appears nowhere.
+
 ## What is known so far
 
 - All automated tests use synthetic logs. They show that the code does what this page says, not
   that the method works on real programs.
-- One public log contains 30 starts of notepad.exe. Taking three of them as good runs and a fourth
-  as the bad one, 1000 times at random, gave no difference in 881 cases and only differences with
-  low confidence in the other 119. The rule for low confidence was written with this log at hand,
-  so this is no independent test. The log is `LogFileUTC64Process` from the test files of
+- One public log contains 30 starts of notepad.exe within 44 seconds on one PC. It has process events
+  only, 54 to 63 for each start, and no file, registry or network operation. So the following test
+  compares only which DLLs were loaded. Taking three starts as good runs and a fourth as the bad one,
+  1000 times at random, gave no difference in 878 cases and only differences with low confidence in
+  the other 122. This says nothing about noise in files and in the registry. The rule for low
+  confidence was written with this log at hand, so it is no independent test either. The log is
+  `LogFileUTC64Process` from the test files of
   [procmon-parser](https://github.com/eronnen/procmon-parser).
 - Runs with known failures of real programs have not been measured yet.

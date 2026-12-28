@@ -61,7 +61,9 @@ class RoleTable:
         ]
         while todo:
             group, parent, kind = todo.pop()
-            group = sorted((i for i in group if i not in cast), key=lambda i: (processes[i].start_time, i))
+            group = [index for index in group if index not in cast]
+            if kind != "target":  # they have an order of their own
+                group.sort(key=lambda index: (processes[index].start_time, index))
             for index, role in self._pair(prepared, group, parent, kind).items():
                 cast[index] = role.number
                 if kind != "service" and index in prepared.children:

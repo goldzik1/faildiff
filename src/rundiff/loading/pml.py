@@ -135,7 +135,7 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
         run.warnings.append(f"skipped {counted(events.unreadable, 'event')} that could not be decoded")
     if events.without_detail:
         run.warnings.append(f"Detail could not be decoded for {counted(events.without_detail, 'event')}")
-    return finish(run, selection, scope.members)
+    return finish(run, selection)
 
 
 def _open(path: Path, data: mmap.mmap) -> PMLStreamReader:

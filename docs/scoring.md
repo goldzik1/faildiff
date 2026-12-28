@@ -8,7 +8,8 @@ judgement. They are not fitted to data, and a score is not a probability.
 1. **Scope.** The process named with `--process` and all its descendants. In a PML log the parents
    come from the process table, never from the parent PID, because PIDs are used again. A CSV log has
    only the PID of the parent, so there the parent is the process that had this PID when the child
-   started.
+   started. A second copy of the program that was already running when the log began and does nothing
+   in it is left out.
 2. **Pairing processes.** By image name, arguments, role of the parent and order of start. When
    several processes look the same, the work they did decides before the order does. If they share
    work like the members of a pool, and jobs move between them from run to run, they are compared as
@@ -173,13 +174,15 @@ If all good runs end in the same way and no bad run ends like one of them, this 
 difference of its own, without a score: another exit code, or no exit in the log. It is named in the
 first sentence only when nothing else stands out, because an exit code says that something went wrong
 but not where. A good log that stops before the program does, or that has no process events, cannot
-tell how the program ends, so the other good runs decide.
+tell how the program ends, so the other good runs decide. A copy of the program that ran before the
+log began and goes on after its end does not count here.
 
 ## Conditions
 
 The report also lists what is the same in all good runs and different in every bad run: computer,
 processors, memory, Windows version, account, integrity level, architecture, program build and path,
-arguments, current directory, environment variables, date and the builds of the loaded DLLs. Nothing
+arguments, current directory, environment variables, date, the builds of the loaded DLLs and the
+number of copies of the program that were already running. Nothing
 can be learned about these from good runs that share them, so they are named and not ranked. Computer,
 Windows version, account, integrity level, architecture and program build are listed even when the good
 runs differ in them, because two computers do not teach what a third one changes. Two more things

@@ -171,6 +171,11 @@ class Capture:
             program.main.do("Load Image", module.path, at=None, Image_Base=module.base, Image_Size=module.size)
         return program
 
+    def running(self, image: str = "C:\\Acme\\app.exe", arguments: str = "", *, by: Program | None = None) -> Program:
+        """A program that was started before the capture. The log lists it, but does not show its start."""
+        line = f'"{image}" {arguments}'.strip()
+        return self._add(image, line, by or self.desktop, self.machine, "1.0.0.0", 0x40000, True)
+
     def _add(self, image: str, line: str, parent: Program | None, on: Machine, version: str, size: int,
              is_64bit: bool, timestamp: int = 0x66000000) -> Program:  # fmt: skip
         program = Program(self, len(self.programs), self.new_id(), image)

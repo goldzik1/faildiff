@@ -532,7 +532,9 @@ def test_elevation_prompt_leaves_a_stub(lab: Lab) -> None:
     report = lab.compare(runs(app), play(app, 9, asks=True, result="ACCESS DENIED"))
     assert report.differences == 1
     assert report.items[0].path == r"C:\Windows\acme.sys"
-    assert "run9.pml: the program asked for administrator rights (UAC) before this start" in report.warnings
+    assert [warning for warning in report.warnings if warning.startswith("run9.pml")] == [
+        "run9.pml: the program asked for administrator rights (UAC) before this start"
+    ]
 
 
 def test_thread_created_inside_another_process(lab: Lab) -> None:

@@ -66,6 +66,48 @@ def test_good_log_that_ends_before_the_program_does(lab: Lab) -> None:
     assert lab.compare(good, play(script(*STEPS, status=None), 9)).other_ending == ""
 
 
+@pytest.mark.parametrize("csv", [False, True], ids=["PML", "CSV"])
+@pytest.mark.parametrize("is_busy", [False, True], ids=["idle", "busy"])
+@pytest.mark.parametrize("where", ["run9", "run2", "run1 run2 run3", "run1 run2 run3 run8 run9"])
+def test_copy_of_the_program_in_the_background(lab: Lab, where: str, is_busy: bool, csv: bool) -> None:
+    """It was already running when the log began and goes on afterwards. That is not how the program ends."""
+
+    def app(log: Capture, *, status: int = 0) -> None:
+        if log.label[:4] in where:
+            copy = log.running(arguments="--tray")
+            log.running(r"C:\Acme\helper.exe", by=copy)
+            for number in range(5 if is_busy else 0):
+                copy.main.do("RegOpenKey", rf"HKCU\Software\Acme\Tray{number}")
+        script(*STEPS, status=status)(log)
+
+    logs = lab.save([*runs(app), play(app, 8), play(app, 9), play(app, 7, label="run9 crash.pml", status=3)], csv=csv)
+    calm = lab.compare(logs[:3], logs[4 if "run9" in where else 3])
+    assert (calm.other_ending, calm.is_significant) == ("", False)
+    assert calm.differences == (is_busy and where in ("run9", "run1 run2 run3")), "what the copy does"
+    crash = lab.compare(logs[:3], logs[5])
+    assert crash.other_ending == "exit code 3 instead of exit code 0"
+    notes = [warning for warning in crash.warnings if "already running" in warning or "no events of" in warning]
+    assert len(notes) == is_busy, "nothing is said about a process that does nothing in the background"
+    is_told = is_busy or not csv  # an export has only what does something
+    changed = {"run9": ("0", "1"), "run1 run2 run3": ("1", "0")}.get(where) if is_told else None
+    copies = [(c.good[0], c.bad[0]) for c in crash.conditions if c.name == "Copies already running"]
+    assert copies == ([changed] if changed else [])
+
+
+def test_copy_in_the_background_whose_child_does_the_work(lab: Lab) -> None:
+    """A browser that is already open: its first process has nothing to do, but the others have."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        child = log.running(r"C:\Acme\tab.exe", by=log.running())
+        script(*STEPS)(log)
+        child.main.do("CreateFile", r"C:\Acme\page.db", result)
+        for operation, path in reads(30, "page") if result == "SUCCESS" else ():
+            child.main.do(operation, path)
+
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    assert (report.items[0].path, report.items[0].confidence) == (r"C:\Acme\page.db", "high")
+
+
 def without_process_events(log: Capture) -> Capture:
     """Recorded with the button for process events switched off."""
     hidden = ("Process ", "Thread ", "Load Image")

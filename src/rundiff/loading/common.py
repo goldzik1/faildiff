@@ -68,23 +68,68 @@ def tidy_detail(fields: Mapping[str, str]) -> dict[str, str] | None:
     return tidy
 
 
-def finish(run: Run, selection: Selection, members: Set[int]) -> Run:
-    """Checks that need the events of the finished run. `members` are the processes in scope."""
-    run.unseen = frozenset(members - {event.process for event in run.events} - set(run.targets) - run.included)
-    if run.unseen:
-        names = listed(run.processes[index] for index in run.unseen)
+def finish(run: Run, selection: Selection) -> Run:
+    """Checks that need the events of the finished run."""
+    _drop_elevation_requests(run)
+    started = {event.process for event in run.events if event.operation == "Process Start"}
+    busy = {event.process for event in run.events}
+    families = _families(run)
+    _find_copies(run, started)
+    _drop_idle_targets(run, families, busy)
+    run.unseen = frozenset().union(*(families[index] for index in run.targets)) - busy - set(run.targets)
+    if unseen := run.unseen.difference(*(families[index] for index in run.copies)):
+        names = listed(run.processes[index] for index in unseen)
         run.warnings.append(
             f"the log has no events of processes that the program started: {names}. They are not compared. "
             "Was a capture filter active?"
         )
-    _drop_elevation_requests(run)
-    started = {event.process for event in run.events if event.operation == "Process Start"}
-    late = [run.processes[i] for i in run.targets if i not in started]
-    if late:
+    if late := [run.processes[i] for i in run.targets if i not in started and i not in run.copies]:
         run.warnings.append(f"the start of {describe(late[0])} is not in the log, so its first events may be missing")
+    if copies := [run.processes[i].name for i in run.targets if i in run.copies]:
+        run.warnings.append(
+            f"another {copies[0]} was already running when the log began, and what it does is compared as well"
+        )
     if not run.events:
         raise InputError(f"{run.source}: the log has no usable events of {', '.join(selection.targets)}")
     return run
+
+
+def _families(run: Run) -> dict[int, set[int]]:
+    """Each process that the user named with all its descendants. Parents can form a circle, see select()."""
+    children: dict[int, list[int]] = {}
+    for index, process in enumerate(run.processes):
+        if process.parent is not None:
+            children.setdefault(process.parent, []).append(index)
+    families = {target: {target} for target in run.targets}
+    for target, family in families.items():
+        todo = [target]
+        while todo:
+            new = [child for child in children.get(todo.pop(), ()) if child not in family]
+            family.update(new)
+            todo += new
+    return families
+
+
+def _find_copies(run: Run, started: Set[int]) -> None:
+    """The program can already be running when the log shows how it starts. The start is what the user means."""
+    names = {run.processes[index].name.lower() for index in run.targets if index in started}
+    run.copies = frozenset(
+        index for index in run.targets if index not in started and run.processes[index].name.lower() in names
+    )
+    run.targets.sort(key=lambda index: index in run.copies)
+
+
+def _drop_idle_targets(run: Run, families: Mapping[int, Set[int]], busy: Set[int]) -> None:
+    """Forget copies of a program that do nothing in the whole log, just like their descendants.
+
+    A PML log lists all processes of the computer. One that is idle in the background is no part of the run.
+    """
+    names = {run.processes[index].name.lower() for index in run.targets if index in busy}
+    run.targets = [
+        index
+        for index in run.targets
+        if run.processes[index].name.lower() not in names or not families[index].isdisjoint(busy)
+    ]
 
 
 def _drop_elevation_requests(run: Run) -> None:

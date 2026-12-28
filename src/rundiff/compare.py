@@ -268,7 +268,8 @@ def _endings(lens: Lens, views: Sequence[View], runs: Sequence[Run]) -> dict[str
     found: dict[str, dict[str, Ending]] = {}
     for view, run in zip(views, runs):
         for target, end in zip(run.targets, endings_of(run)):
-            found.setdefault(lens.title(view.cast[target]), {})[run.label] = end
+            if not end.is_background:
+                found.setdefault(lens.title(view.cast[target]), {})[run.label] = end
     return found
 
 

@@ -126,9 +126,10 @@ class Run:
     format: str  # "PML" or "CSV"
     processes: list[Process]
     events: Sequence[Event]  # only processes in scope, in log order
-    targets: list[int]  # processes named by the user, oldest first; compare() puts one first that all runs have
+    targets: list[int]  # processes named by the user, see finish(); compare() puts one first that all runs have
     included: frozenset[int] = frozenset()  # processes added with --include-process
     unseen: frozenset[int] = frozenset()  # processes that the program started and that have no event in the log
+    copies: frozenset[int] = frozenset()  # of a program that starts in the log, but these ran before it began
     host: Host = field(default_factory=Host)
     has_threads: bool = True
     has_details: bool = True

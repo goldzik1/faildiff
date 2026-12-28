@@ -126,6 +126,7 @@ _ATTRIBUTES: tuple[tuple[str, Callable[[Run], str]], ...] = (
     ("Program build", _build_name),
     ("Architecture", _architecture),
     ("Date", _date),
+    ("Copies already running", lambda run: str(len(run.copies)) if _target(run).environment else ""),
 )
 _TEXTS: tuple[tuple[str, Callable[[Process], str]], ...] = (
     ("Arguments", _arguments),

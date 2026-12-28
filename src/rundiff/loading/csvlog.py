@@ -280,7 +280,7 @@ def load_csv(path: Path, selection: Selection) -> Run:
         run.warnings.append(
             "no Parent PID column, so child processes are found only through Process Create and Process Start rows"
         )
-    return finish(run, selection, scope.members)
+    return finish(run, selection)
 
 
 def _forget_listings(run: Run, cut: set[tuple[int, str]]) -> None:

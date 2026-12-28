@@ -39,6 +39,7 @@ class Ending:
     status: str  # as recorded, "" when unknown
     text: str
     waiting: int | None = None  # position of the request that a program without an exit still waits for
+    is_background: bool = False  # a copy of the program that was already running and did not end either
 
     @property
     def is_known(self) -> bool:
@@ -67,7 +68,8 @@ def endings_of(run: Run) -> list[Ending]:
             found.append(Ending(None, "", "unknown, the log has no process events", waiting.get(target)))
         else:
             silence = run.end_time - last.get(target, run.end_time)
-            found.append(Ending(False, "", f"no exit in the log, {_last_sign(silence)}", waiting.get(target)))
+            text = f"no exit in the log, {_last_sign(silence)}"
+            found.append(Ending(False, "", text, waiting.get(target), is_background=target in run.copies))
     return found
 
 
@@ -77,6 +79,7 @@ def other_ending(good: Sequence[Sequence[Ending]], bad: Sequence[Sequence[Ending
     A good log that ends before the program does cannot tell how the program ends, and one without process events
     tells nothing at all.
     """
+    good, bad = ([[end for end in ends if not end.is_background] for ends in runs] for runs in (good, bad))
     good = [ends for ends in good if all(end.has_exited is not None for end in ends)]
     if not good or any(end.has_exited is None for ends in bad for end in ends):
         return ""

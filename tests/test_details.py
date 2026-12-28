@@ -35,6 +35,12 @@ def test_other_registry_data_before_the_runs_part(lab: Lab) -> None:
     assert "ALASKA - 1072009  ->  VBOX - 1" in render_terminal(report)
 
 
+def test_value_that_ends_with_a_full_stop(lab: Lab) -> None:
+    good, bad = (script(*BEFORE, query(BIOS, maker), *AFTER) for maker in ("Dell Inc.", "VMware, Inc."))
+    summary = lab.compare(runs(good), play(bad, 9)).items[0].summary
+    assert summary == f"RegQueryValue {BIOS}: Data is VMware, Inc. instead of Dell Inc."
+
+
 def test_answer_from_windows_counts_more_than_a_choice_of_the_program(lab: Lab) -> None:
     def steps(value: str) -> list[tuple[Any, ...]]:
         return [*BEFORE, query(BIOS, value), ("RegSetValue", BLOB, {"Type": "REG_SZ", "Data": value}), *AFTER]

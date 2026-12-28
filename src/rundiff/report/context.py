@@ -10,6 +10,7 @@ from itertools import islice
 
 from ..align import align
 from ..compare import Analysis
+from ..details import request_of
 from ..model import Event
 from ..views import View
 
@@ -120,14 +121,18 @@ class Surroundings:
 
     def _step(self, good_event: int | None, bad_event: int | None) -> Line:
         first, second = self._good.event(good_event), self._bad.event(bad_event)
+        shown = first or second
+        assert shown
+        operation, _ = request_of(shown.operation, shown.result)
+        good, bad = (request_of(event.operation, event.result)[1] if event else None for event in (first, second))
         if first and second:
-            mark = " " if first.result == second.result else "!"
+            mark = " " if good == bad else "!"
         elif good_event is not None:
             mark = " " if self._good.view.key_at(good_event) in self._bad.view.facts else "-"
         else:
             assert bad_event is not None
             mark = " " if self._noise.seen_in(self._bad.view.key_at(bad_event)) else "+"
-        return _line(mark, first, second)
+        return Line(mark, operation, shown.path, good, bad)
 
 
 class _Stream:
@@ -220,9 +225,3 @@ def _counterpart(known: _Stream, place: _Place, other: _Stream) -> _Place | None
     if not twins:
         return None
     return other.place(max(twins), in_thread=place.in_thread).next()
-
-
-def _line(mark: str, good: Event | None, bad: Event | None) -> Line:
-    shown = good or bad
-    assert shown
-    return Line(mark, shown.operation, shown.path, good.result if good else None, bad.result if bad else None)

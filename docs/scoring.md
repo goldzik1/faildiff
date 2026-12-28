@@ -66,6 +66,11 @@ the most points, not always the earliest one. Of two with equal points the earli
 | 15 | request | The program asked for something else, for example it wrote other data. |
 | 5 | status | Only an intermediate status such as `BUFFER OVERFLOW` or `REPARSE` changed. |
 
+Process Monitor writes SUCCESS for every network event. When an attempt to connect fails and Windows
+tries again, the event is called TCP Reconnect instead of TCP Connect. rundiff takes it as another
+result of TCP Connect, unless a later attempt of the same connection succeeds. If the log has no
+attempt at all, the connection counts as missing.
+
 A program that stops early also stops asking. If good runs had to ask more often than the bad run did
 before they got the answer that it lacks, nothing shows that Windows would have answered differently.
 Such a request *is not repeated*: it counts as missing, not as a changed answer.
@@ -119,7 +124,8 @@ loses or adds more than 2 times that number stands out by this alone.
 | high | At least 80 points, above all false differences, and not a kind of change that good runs show among themselves. Without a visible effect on the rest of the run a difference reaches at most 75. |
 
 A CSV log without thread IDs and call sites lacks the evidence for 25 of the points, so its
-differences are never rated high.
+differences are never rated high. The same holds for network events in every log, because Process
+Monitor records them without a thread and without a call stack.
 
 A calibration with zero false differences does not mean that there are no false differences in
 the result. It only says that these good runs agree with each other. Good runs from one computer,

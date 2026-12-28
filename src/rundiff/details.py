@@ -64,6 +64,15 @@ def operation_of(event: Event) -> str:
     return f"{event.operation} ({value})" if value else event.operation
 
 
+def request_of(operation: str, result: str) -> tuple[str, str]:
+    """What was asked for, and how it ended.
+
+    Procmon writes SUCCESS for every network event. An attempt to connect that failed has another
+    name instead, TCP Reconnect, because Windows tries again.
+    """
+    return ("TCP Connect", operation) if operation == "TCP Reconnect" else (operation, result)
+
+
 def listed_folder(path: str, detail: Mapping[str, str] | None) -> str:
     """The folder of a QueryDirectory event, in lower case. The path can end with the search pattern."""
     return path.lower().removesuffix("\\" + (detail or {}).get("Filter", "").lower())
@@ -171,8 +180,6 @@ def outcome(result: str) -> str:
 
 def is_failure(operation: str, path: str, results: Collection[str]) -> bool:
     """A request that never succeeded, for a reason that working programs do not meet all the time."""
-    if operation == "TCP Reconnect":  # nobody answered the first attempt; Procmon still says SUCCESS
-        return True
     ends = {outcome(result) for result in results}
     if not ends or ends & {"", "SUCCESS"} or ends <= _ROUTINE_ERRORS:
         return False

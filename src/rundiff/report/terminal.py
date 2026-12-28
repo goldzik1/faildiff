@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from ..details import request_of
 from ..differences import Kind
 from ..model import counted
 from .content import BadRun, Item, NoiseSummary, Report, Side, Split
@@ -128,7 +129,8 @@ class _Writer:
             return "does not happen again" if item.kind == Kind.MISSING and item.changes else "does not happen"
         change = next((change for change in item.changes if change.field == "Result"), None)
         results = [*(change.good if is_good else change.bad), *change.same] if change else []
-        text = " or ".join(result or "(no result)" for result in results or ([side.result] if side else []))
+        results = results or ([request_of(side.operation, side.result)[1]] if side else [])
+        text = " or ".join(result or "(no result)" for result in results)
         count = f"{item.seen_in_good if is_good else runs} of {runs} runs"
         # An operation that only some good runs perform can be absent from the one that is shown.
         where = f"; {side.run} row {side.row}, PID {side.pid}" if side else ""
@@ -178,8 +180,9 @@ class _Writer:
             ("Bad run does", split.instead, None),
         ):
             if side:
-                result = _results(side.result, twin.result if twin else None)
-                yield f"  {title:<15} {safe(f'{side.operation} {side.path}'.strip())}  {result}"
+                operation, result = request_of(side.operation, side.result)
+                other = request_of(twin.operation, twin.result)[1] if twin else None
+                yield f"  {title:<15} {safe(f'{operation} {side.path}'.strip())}  {_results(result, other)}"
                 if side.called_from:
                     yield f"  {'':<15} {self.paint(safe(f'called from {_callers(side)}'), 'dim')}"
             else:
@@ -281,9 +284,8 @@ def _is_elsewhere(item: Item, main: Item) -> bool:
 def _shows(items: list[Item], split: Split) -> bool:
     """The listing of the main difference already contains the point where the runs part."""
     first = split.only_in_good
-    return bool(items) and any(
-        line.mark == "-" and (line.operation, line.path) == (first.operation, first.path) for line in items[0].context
-    )
+    step = request_of(first.operation, first.result)[0], first.path
+    return bool(items) and any(line.mark == "-" and (line.operation, line.path) == step for line in items[0].context)
 
 
 def _results(good: str | None, bad: str | None) -> str:

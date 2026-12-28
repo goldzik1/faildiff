@@ -172,7 +172,8 @@ every difference gives 1, because there is nothing to rate it by.
   (REG_QWORD). Servers sometimes appear by name and sometimes by address, so one can look like two. PML
   logs are compared by address.
 - Process Monitor keeps only the first 16 bytes of binary registry data. It writes SUCCESS for every
-  network event, even when nobody answered.
+  network event. Only the operation TCP Reconnect tells that an attempt to connect failed, so rundiff
+  takes it as another result of TCP Connect.
 - PML files of 4 GB and more cannot be read. Speed and memory have not been measured on very large
   logs.
 

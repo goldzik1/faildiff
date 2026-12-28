@@ -19,6 +19,7 @@ from .details import (
     listed_folder,
     operation_of,
     outcome,
+    request_of,
 )
 from .model import Event, Run, whole_number
 from .normalize import Masked, Normalizer, Places, arguments, shape
@@ -147,9 +148,13 @@ class Prepared:
         mask = self.normalizer.mask
         numbers: dict[tuple[int, str, str], int] = {}
         listings = _Listings()
+        connected = {(e.process, e.address or e.path) for e in self.run.events if e.operation == "TCP Connect"}
         for position, event in enumerate(self.run.events):
-            operation, path = event.operation, event.path
-            if self._with_details:
+            (operation, result), path = request_of(event.operation, event.result), event.path
+            if is_network(operation):
+                if (event.process, event.address or path) in connected:
+                    result = event.result  # the server was only slow, a later attempt succeeded
+            elif self._with_details:
                 operation, path = operation_of(event), listings.path_of(event)
             text = event.address or path  # not every log has the names, and one name can have several addresses
             key = (event.process, operation, text.lower())
@@ -160,7 +165,7 @@ class Prepared:
                 self.spots.append(Spot(event.process, operation, masked, is_bookkeeping(event.path, event.caller)))
             self.spot_of.append(number)
             spot = self.spots[number]
-            spot.add(position, event.result)
+            spot.add(position, result)
             if spot.is_bookkeeping:
                 spot.is_bookkeeping = is_bookkeeping(event.path, event.caller)
             if event.caller.key:

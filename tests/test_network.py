@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 
 import pytest
 
 from conftest import Lab
+from rundiff.report.terminal import render_terminal
 from synth import PC, VM, Capture, Machine, play, reads, runs, script
 
 SERVER = "203.0.113.7:443"
@@ -22,9 +24,6 @@ def client(log: Capture, *, reaches: str = "answer") -> None:
         process.main.do("TCP Connect", f"{local} -> {SERVER}")
         process.main.do("TCP Send", f"{local} -> {SERVER}", Length=log.random.randrange(100, 900))
         process.main.do("TCP Receive", f"{local} -> {SERVER}", Length=log.random.randrange(100, 9000))
-    elif reaches == "no answer":
-        for _ in range(3):
-            process.main.do("TCP Reconnect", f"{local} -> {SERVER}")
     process.exit(0 if reaches == "answer" else 1)
 
 
@@ -42,13 +41,68 @@ def test_connection_that_is_never_made(lab: Lab) -> None:
     assert main.good and main.good.tid == 0
 
 
-def test_server_that_does_not_answer(lab: Lab) -> None:
-    """Procmon records SUCCESS for the attempt too. TCP Reconnect is the only sign."""
-    report = lab.compare(runs(client), play(client, 9, reaches="no answer"))
-    everything = [item.summary for item in report.items] + [text for item in report.items for text in item.followed_by]
-    assert any(text.startswith("TCP Reconnect") for text in everything)
-    assert any(text.startswith("TCP Connect") and "never happens" in text for text in everything)
-    assert report.items[0].operation.startswith("TCP ")
+def download(log: Capture, *, attempts: Sequence[str] = ("TCP Connect",)) -> None:
+    """The work after the connection needs the server. `attempts` are the events of one connection."""
+    process = log.start()
+    for operation, path in reads(20):
+        process.main.do(operation, path)
+    link = f"192.0.2.10:{log.random.randrange(49152, 65535)} -> {SERVER}"
+    for attempt in attempts:
+        process.main.do(attempt, link)
+    for operation, path in reads(15, "page") if "TCP Connect" in attempts else ():
+        process.main.do(operation, path)
+    process.exit()
+
+
+@pytest.mark.parametrize("csv", [False, True])
+def test_server_that_does_not_answer(lab: Lab, csv: bool) -> None:
+    """Procmon records SUCCESS for the attempt too. Another name of the event is the only sign."""
+    logs = lab.save([*runs(download), play(download, 9, attempts=["TCP Reconnect"] * 2)], csv=csv)
+    report = lab.compare(logs[:3], logs[3])
+    main = report.items[0]
+    assert (main.kind, main.operation) == ("RESULT_CHANGED", "TCP Connect")
+    assert main.summary.endswith(f" -> {SERVER} returns TCP Reconnect instead of SUCCESS.")
+    assert main.bad and (main.bad.operation, main.bad.result) == ("TCP Reconnect", "SUCCESS")  # as recorded
+    text = render_terminal(report)
+    assert re.search(r"^  Bad +TCP Reconnect +\[1 of 1 runs", text, re.MULTILINE)
+    assert re.search(r"^! TCP Connect .* SUCCESS -> TCP Reconnect   <<<$", text, re.MULTILINE)
+    assert "No changed answer from Windows explains this" not in text
+
+
+def test_server_that_answers_the_second_attempt(lab: Lab) -> None:
+    assert lab.compare(runs(download), play(download, 9, attempts=["TCP Reconnect", "TCP Connect"])).differences == 0
+
+
+def test_last_common_step_is_an_attempt_to_connect(lab: Lab) -> None:
+    """An error comes long before the runs part. Without TIDs a connection is a step among all others."""
+    early = r"C:\Acme\settings.json"
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        log_in = [("TCP Reconnect" if fails else "TCP Connect", f"192.0.2.10:50123 -> {SERVER}")]
+        start = [("CreateFile", early, "ACCESS DENIED" if fails else "SUCCESS"), *reads(20)]
+        script(*start, *log_in, *([] if fails else reads(15, "page")))(log)
+
+    logs = lab.save([*runs(app), play(app, 9, fails=True)], csv=True, without=["TID"])
+    lines = render_terminal(lab.compare(logs[:3], logs[3])).splitlines()
+    assert f"  Last in common  TCP Connect 192.0.2.10:50123 -> {SERVER}  SUCCESS -> TCP Reconnect" in lines
+
+
+def test_attempt_to_connect_that_the_bad_run_does_not_make(lab: Lab) -> None:
+    """No server answers in the good runs either. The listing shows that the runs part there, and once is enough."""
+    first = r"C:\Acme\settings.json"
+    good = script(("CreateFile", first), ("TCP Reconnect", f"192.0.2.10:50123 -> {SERVER}"), *reads(15))
+    bad = script(("CreateFile", first, "ACCESS DENIED"))
+    logs = lab.save([*runs(good), play(bad, 9)], csv=True, without=["TID"])
+    text = render_terminal(lab.compare(logs[:3], logs[3]))
+    assert re.search(r"^- TCP Connect .*  TCP Reconnect$", text, re.MULTILINE)
+    assert "Where the runs diverge" not in text
+
+
+def test_other_server_that_does_not_answer(lab: Lab) -> None:
+    other = "TCP Reconnect", "192.0.2.10:50123 -> 203.0.113.99:443"
+    report = lab.compare(runs(script(*reads(5))), play(script(*reads(5), other), 9))
+    assert report.items[0].summary == f"TCP Connect {other[1]} fails with TCP Reconnect; no good run tries it."
+    assert re.search(r"^  Bad +TCP Reconnect +\[1 of 1 runs", render_terminal(report), re.MULTILINE)
 
 
 IP_4, IP_6 = "203.0.113.7", "2001:db8:0:0:0:0:0:7"

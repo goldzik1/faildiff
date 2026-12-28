@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from ..compare import Analysis
-from ..details import EXIT_STATUS, NAME_LISTS, is_answer, outcome
+from ..details import EXIT_STATUS, NAME_LISTS, is_answer, outcome, request_of
 from ..differences import STEPS, Difference, FieldChange, Kind, Weight
 from ..endings import describe_exit
 from ..model import counted
@@ -45,7 +45,8 @@ def summary_of(analysis: Analysis, d: Difference) -> str:
         change = d.changes[0]
         if change.field == EXIT_STATUS:
             return f"{lens.roles[d.key.role].name} {_exit_text(change)}."
-        return f"{what}: {change.field} {_values_text(change, is_list=(change.field, d.key.operation) in NAME_LISTS)}."
+        text = _values_text(change, is_list=(change.field, d.key.operation) in NAME_LISTS)
+        return f"{what}: {change.field} {text.removesuffix('.')}."  # a value can end with a full stop itself
     if d.kind is Kind.MISSING:
         whole = f" The whole process is missing, {counted(d.folded, 'operation')}." if d.folded else ""
         if d.changes:
@@ -54,7 +55,8 @@ def summary_of(analysis: Analysis, d: Difference) -> str:
     if d.changes:
         return f"{what}: more names of this form than in any good run, {_listed(d.changes[0].bad)}."
     whole = f" The whole process is new, {counted(d.folded, 'operation')}." if d.folded else ""
-    return f"{what} {_new_text(lens.bad[0].run.events[position].result, d, bad_runs)}{whole}"
+    event = lens.bad[0].run.events[position]
+    return f"{what} {_new_text(request_of(event.operation, event.result)[1], d, bad_runs)}{whole}"
 
 
 def _result_text(what: str, d: Difference) -> str:

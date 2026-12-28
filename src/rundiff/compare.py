@@ -110,7 +110,6 @@ def _merge(found: list[Difference], in_threads: dict[Key, Difference]) -> list[D
     for difference in found:
         aligned = in_threads.pop(difference.key, None)
         if aligned and difference.kind is aligned.kind:
-            difference.in_sequence = True
             difference.good_event, difference.bad_event = aligned.good_event, aligned.bad_event
     return found + list(in_threads.values())
 

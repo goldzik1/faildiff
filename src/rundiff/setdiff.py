@@ -150,8 +150,7 @@ class SetComparison:
             firsts = [facts.spot.turns[same] for facts in self._noise.facts(key) if facts.spot]
             if self._stops_asking(key, bad, firsts):
                 return self._not_repeated(key, firsts, "Result", {reference.run.events[good.turns[same]].result})
-        weight = Weight.PARTIAL if story[-1] != expected[-1] else Weight.ORDER
-        difference = self._difference(Kind.RESULT_CHANGED, weight, key)
+        difference = self._difference(Kind.RESULT_CHANGED, Weight.ORDER, key)
         difference.good_event = good.turns[min(same, len(expected) - 1)]
         difference.bad_event = other.turns[min(same, len(story) - 1)]
         difference.changes = [FieldChange("Results in order", list(expected), list(story))]

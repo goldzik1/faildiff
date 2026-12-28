@@ -45,6 +45,29 @@ def test_new_random_name_is_no_difference(lab: Lab, kind: str) -> None:
     assert [fold.differences for fold in report.calibration] == [0, 0, 0]
 
 
+@pytest.mark.parametrize(
+    "names",
+    [("3f2a", "a91b", "77ce", "4821"), ("3f2a", "4821", "77ce", "a91b"), ("812", "9144", "77", "640")],
+    ids=["bad run", "good run", "process ID"],
+)
+def test_random_name_that_looks_like_a_number(lab: Lab, names: tuple[str, ...]) -> None:
+    """One of seven random names with four hex digits has no letter."""
+    steps = [("CreateFile", rf"{TEMP}\log_{name}.txt") for name in names]
+    logs = [play(script(*BEFORE, step, *AFTER), seed) for seed, step in enumerate(steps, 1)]
+    assert lab.compare(logs[:3], logs[3]).differences == 0
+
+
+@pytest.mark.parametrize("kind", ["GUID", "time stamp", "hash"])
+def test_form_that_marks_an_invented_name_needs_one_good_run(lab: Lab, kind: str) -> None:
+    """One run cannot show which names change. For these forms the bad run is enough to tell."""
+
+    def app(log: Capture) -> None:
+        script(*BEFORE, ("CreateFile", rf"{TEMP}\{NAMES[kind](log.random)}"), *AFTER)(log)
+
+    report = lab.compare(runs(app, 1), play(app, 9))
+    assert (report.differences, report.conditions) == (0, [])
+
+
 @pytest.mark.parametrize("kind", NAMES)
 def test_changed_result_behind_a_random_name_is_found(lab: Lab, kind: str) -> None:
     """The name is noise, the file is not. The report shows the real names of both runs."""

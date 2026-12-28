@@ -179,7 +179,9 @@ def _changed_files(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Co
         if condition := _differs(f"Last change of {name}", *times):
             found.append(condition)
     if (rest := len(found) - _NAMED_FILES) > 0:
-        found[_NAMED_FILES:] = [Condition("Last change of other files", [f"{rest} more files"], ["at another time"])]
+        found[_NAMED_FILES:] = [
+            Condition("Last change of other files", [counted(rest, "more file")], ["at another time"])
+        ]
     return found
 
 
@@ -207,9 +209,9 @@ def _modules(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Conditio
             own.append((path, groups[0][0][path], groups[1][0][path]))
     found = [Condition(f"Build of {path}", [_describe(a)], [_describe(b)]) for path, a, b in own[:_NAMED_FILES]]
     if (rest := len(own) - _NAMED_FILES) > 0:
-        found.append(Condition("Builds of other DLLs", [f"{rest} more files"], ["all in another build"]))
+        found.append(Condition("Builds of other DLLs", [counted(rest, "more file")], ["in another build"]))
     if of_windows:
-        found.append(Condition("Windows DLLs", [f"{of_windows} files"], ["the same files in another build"]))
+        found.append(Condition("Windows DLLs", [counted(of_windows, "file")], ["in another build"]))
     return found
 
 

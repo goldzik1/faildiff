@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from conftest import Lab
 from rundiff.report.content import Report
 from synth import PC, VM, Capture, Machine, play, reads, runs, script
@@ -48,6 +50,18 @@ def test_other_integrity_level_is_named(lab: Lab) -> None:
     report = lab.compare(runs(app), play(app, 9, on=replace(PC, integrity="Low")))
     assert conditions(report)["Integrity"] == (["Medium"], ["Low"])
     assert report.items[0].path == r"C:\Acme\db.sqlite"
+
+
+@pytest.mark.parametrize(
+    ("good", "bad"),
+    [(["--fast", "--fast", "--safe"], ["--debug"]), (["--fast"] * 3, ["--debug", "--fast"])],
+    ids=["good runs do not agree", "a bad run has it too"],
+)
+def test_condition_that_does_not_separate_the_runs_is_not_listed(lab: Lab, good: list[str], bad: list[str]) -> None:
+    def logs(arguments: list[str], first: int) -> list[Capture]:
+        return [play(script(*BEFORE, arguments=text), seed) for seed, text in enumerate(arguments, first)]
+
+    assert "Arguments" not in conditions(lab.compare(logs(good, 1), logs(bad, 8)))
 
 
 def test_early_changes_lose_their_bonus_when_machines_differ(lab: Lab) -> None:
@@ -171,6 +185,26 @@ def test_another_class_id_is_another_object(lab: Lab) -> None:
     assert lab.compare(good, bad).differences == 2
 
 
+@pytest.mark.parametrize(
+    ("good", "bad"),
+    [
+        (["build1001"], ["build1002", "build1003"]),
+        ([r"disk1\red.txt", r"disk1\green.txt"], [r"disk2\salt.txt", r"disk2\sugar.txt"]),
+        ([r"4711001\red.txt", r"4711001\green.txt"], [r"4711002\salt.txt", r"4711002\sugar.txt"]),
+    ],
+    ids=["two candidates", "other files, any number", "other files, a number like an ID"],
+)
+def test_names_of_one_form_can_be_different_things(lab: Lab, good: list[str], bad: list[str]) -> None:
+    """Taking them for one place would hide what is missing and new there."""
+
+    def app(log: Capture, *, names: list[str]) -> None:
+        script(*BEFORE, *(("CreateFile", rf"C:\Data\{name}") for name in names), *AFTER)(log)
+
+    report = lab.compare(runs(app, names=good), play(app, 9, names=bad))
+    assert report.differences == len(good) + len(bad)
+    assert conditions(report) == {}
+
+
 def test_common_word_as_account_name(lab: Lab) -> None:
     """An account called "test" must not turn every other "test" into a placeholder."""
 
@@ -191,3 +225,40 @@ def test_other_build_is_named_and_call_sites_are_not_mixed_up(lab: Lab) -> None:
     report = lab.compare(runs(app), play(app, 9, shift=0x40, size=0xCC000))
     assert report.differences == 0
     assert "Program build" in conditions(report)
+
+
+def test_32_bit_build_does_the_same_in_other_folders(lab: Lab) -> None:
+    """Windows redirects it. The report names the architecture instead of three differences."""
+
+    def app(log: Capture, *, is_64bit: bool = True) -> None:
+        system, node, programs = (
+            ("System32", "", "Program Files") if is_64bit else ("SysWOW64", r"\WOW6432Node", "Program Files (x86)")
+        )
+        steps = [
+            ("CreateFile", rf"C:\Windows\{system}\acme.dll"),
+            ("RegOpenKey", rf"HKLM\Software{node}\Acme"),
+            ("CreateFile", rf"C:\{programs}\Acme\data.bin"),
+        ]
+        script(*BEFORE, *steps, *AFTER, is_64bit=is_64bit)(log)
+
+    report = lab.compare(runs(app), play(app, 9, is_64bit=False))
+    assert report.differences == 0
+    assert conditions(report) == {"Architecture": (["64-bit"], ["32-bit"])}
+
+
+def test_dll_of_another_build_is_named(lab: Lab) -> None:
+    """An update between the runs. Its own DLLs are listed, those of Windows only counted."""
+
+    def app(log: Capture, *, version: str = "2.0") -> None:
+        process = log.start()
+        for path in (r"C:\Acme\engine.dll", *(rf"C:\Windows\System32\{name}.dll" for name in ("gdi32", "user32"))):
+            module = process.load(path, version=version)
+            process.main.do("Load Image", path, Image_Base=module.base, Image_Size=module.size)
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, version="3.0"))
+    assert report.differences == 0
+    good, bad = conditions(report)[r"Build of c:\acme\engine.dll"]
+    assert "version 2.0" in good[0]
+    assert "version 3.0" in bad[0]
+    assert conditions(report)["Windows DLLs"][0] == ["2 files"]

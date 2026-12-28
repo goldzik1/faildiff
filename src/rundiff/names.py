@@ -27,6 +27,7 @@ _RANDOM_8_3 = re.compile(
 )
 _PYTHON = re.compile(r"tmp[a-z0-9_]{8}(?P<suffix>(?:[^a-z0-9_].*)?)")  # tempfile, "_" is not a separator here
 _WILDCARD = re.compile(r"[*?]")
+_NUMBER = "<n>"  # normalize.py writes this for four to seven digits that stand alone
 _MAX_DEPTH = 48
 _CERTAIN = 12  # with fewer sample characters, hex digits can look like a decimal number by accident
 
@@ -182,7 +183,9 @@ def _pattern(key: Sequence[str | None], runs: list[dict[str, list[str]]], *, is_
             expression += re.escape(piece)
             fixed += len(piece)
             continue
-        prefix, rest = _split_prefix([pieces[i] for group in runs for pieces in group.values()])
+        prefix, rest = _split_prefix(
+            [pieces[i].replace(_NUMBER, "0000") for group in runs for pieces in group.values()]
+        )
         wild = _wild(rest, len(runs), is_temporary)
         if not wild:
             return None
@@ -211,12 +214,16 @@ def _wild(samples: list[str], runs: int, is_temporary: bool) -> str:
     """Expression for the varying part, or "" when the examples do not justify one."""
     shortest, longest = min(map(len, samples)), max(map(len, samples))
     text = "".join(samples)
-    if text.isdigit():
-        return f"[0-9{'' if len(text) >= _CERTAIN else 'a-f'}]{{1,{longest + 3}}}"  # counters and PIDs gain digits
     if text.isalpha():
         return f"[a-z]{{{shortest},{longest}}}" if runs > 2 and shortest > 4 else ""
-    if longest < 4 and not is_temporary:
+    if text.isdigit():
+        characters = "0-9" if len(text) >= _CERTAIN else "0-9a-f"
+        shortest, longest = 1, longest + 3  # counters and PIDs gain digits
+    elif longest < 4 and not is_temporary:
         return ""
-    characters = "0-9a-f" if re.fullmatch(r"[0-9a-f]+", text) and len(text) >= _CERTAIN else "0-9a-z"
-    # GetTempFileName writes one to four hex digits.
-    return f"[{characters}]{{{1 if is_temporary and longest < 6 else max(1, shortest - 1)},{longest + 1}}}"
+    else:
+        characters = "0-9a-f" if re.fullmatch(r"[0-9a-f]+", text) and len(text) >= _CERTAIN else "0-9a-z"
+        # GetTempFileName writes one to four hex digits.
+        shortest, longest = 1 if is_temporary and longest < 6 else max(1, shortest - 1), longest + 1
+    number = f"|{_NUMBER}" if shortest <= 7 and longest >= 4 else ""
+    return f"(?:[{characters}]{{{shortest},{longest}}}{number})"

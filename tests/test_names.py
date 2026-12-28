@@ -54,7 +54,8 @@ def test_next_random_name_fits_the_pattern(name: str) -> None:
     misses = 0
     for seed in range(1000):
         patterns, source = learn(GENERATORS[name], seed)
-        misses += "*" not in patterns(rf"<temp>\{GENERATORS[name](source).lower()}") and name != "GetRandomFileName"
+        path = rf"<temp>\{GENERATORS[name](source).lower()}"
+        misses += patterns(path) == path
         misses += patterns(r"<temp>\constant.txt") != r"<temp>\constant.txt"
     assert misses <= 20
 
@@ -82,9 +83,13 @@ def test_letters_need_three_good_runs() -> None:
 
 
 def test_folder_and_everything_below_it_are_merged() -> None:
-    runs = [[rf"<temp>\is-{name}.tmp\{file}" for file in ("setup.exe", "unzip.dll")] for name in ("k3f9a", "7qz1b")]
+    runs = [
+        [rf"<temp>\is-{name}.tmp\{file}" for file in ("setup.exe", "unzip.dll", f"part-{part}.dat")]
+        for name, part in (("k3f9a", 401), ("7qz1b", 77))
+    ]
     patterns = NamePatterns(runs)
     assert patterns(r"<temp>\is-m8n2c.tmp\setup.exe") == r"<temp>\is-*.tmp\setup.exe"
+    assert patterns(r"<temp>\is-m8n2c.tmp\part-9.dat") == r"<temp>\is-*.tmp\part-*.dat"
     assert patterns(r"<temp>\is-m8n2c.tmp\virus.exe") == r"<temp>\is-*.tmp\virus.exe"
 
 

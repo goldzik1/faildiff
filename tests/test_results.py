@@ -6,7 +6,7 @@ import pytest
 
 from conftest import Lab
 from rundiff.report.terminal import render_terminal
-from synth import play, reads, runs, script
+from synth import Capture, play, reads, runs, script
 
 KEY = r"HKLM\Software\Acme\Value"
 FILE = r"C:\Acme\file.dat"
@@ -23,6 +23,36 @@ def compare(lab: Lab, operation: str, path: str, good: list[Outcomes], bad: Outc
 
     logs = [play(script(*steps(results)), seed) for seed, results in enumerate(good, 1)]
     return lab.compare(logs, play(script(*steps(bad)), 9))
+
+
+@pytest.mark.parametrize(
+    ("good", "bad", "points"),
+    [
+        (["SUCCESS"], ["ACCESS DENIED"], 45),
+        (["SUCCESS"], ["SUCCESS", "ACCESS DENIED"], 35),
+        (["NAME NOT FOUND", "SUCCESS"], ["NAME NOT FOUND", "NAME NOT FOUND"], 35),
+        (["NAME NOT FOUND", "SUCCESS"], ["NAME NOT FOUND"], 25),
+        (["NAME NOT FOUND", "SUCCESS"], ["SUCCESS", "NAME NOT FOUND", "SUCCESS"], 25),
+        (["NAME NOT FOUND", "SUCCESS"], ["SUCCESS", "NAME NOT FOUND"], 25),
+    ],
+    ids=["another outcome", "one more", "one less", "not repeated", "another order", "the other way round"],
+)
+def test_points_of_a_changed_result(lab: Lab, good: Outcomes, bad: Outcomes, points: int) -> None:
+    """The table in docs/scoring.md."""
+    report = compare(lab, "CreateFile", FILE, [good] * 3, bad)
+    assert [item.points["difference"] for item in report.items] == [points]
+
+
+def test_operation_that_some_good_run_lacks_counts_less(lab: Lab) -> None:
+    """Two files are locked in the bad run. Only one of them is opened by every good run."""
+    rare = r"C:\Acme\rare.dat"
+
+    def app(log: Capture, *, paths: tuple[str, ...] = (FILE, rare), result: str = "SUCCESS") -> None:
+        script(*BEFORE, *(("CreateFile", path, result) for path in paths), *AFTER)(log)
+
+    good = [play(app, 1, paths=(FILE,)), play(app, 2), play(app, 3)]
+    report = lab.compare(good, play(app, 9, result="SHARING VIOLATION"))
+    assert [(item.path, item.points["difference"]) for item in report.items] == [(FILE, 45), (rare, 20)]
 
 
 @pytest.mark.parametrize(
@@ -112,6 +142,20 @@ def test_key_that_only_the_bad_machine_has(lab: Lab) -> None:
     assert report.items[0].summary.endswith("VMware Tools returns SUCCESS instead of NAME NOT FOUND.")
 
 
+def test_answer_that_differs_is_quoted(lab: Lab) -> None:
+    """Good runs find the file at the second attempt. The first one would show the same answer on both sides."""
+    main = compare(lab, "CreateFile", FILE, [["NAME NOT FOUND", "SUCCESS"]] * 3, ["NAME NOT FOUND"]).items[0]
+    assert main.good
+    assert main.good.result == "SUCCESS"
+
+
+def test_file_that_cannot_be_opened_is_not_closed_either(lab: Lab) -> None:
+    """The missing CloseFile follows from the error. It is no second difference."""
+    good = script(*BEFORE, ("CreateFile", FILE), ("CloseFile", FILE), *AFTER)
+    bad = script(*BEFORE, ("CreateFile", FILE, "ACCESS DENIED"), *AFTER)
+    assert lab.compare(runs(good), play(bad, 9)).differences == 1
+
+
 @pytest.mark.parametrize("count", [1, 2, 3])
 def test_result_that_no_good_run_ever_got(lab: Lab, count: int) -> None:
     """The operation varies between good runs, but the new error is not part of that."""
@@ -140,11 +184,17 @@ def test_request_without_a_recorded_answer_is_no_difference(lab: Lab) -> None:
 def test_request_that_is_never_answered(lab: Lab) -> None:
     """The program hangs in one call. Good runs get an answer to it."""
     pipe = r"\Device\NamedPipe\acme-service"
-    good = script(*BEFORE, ("CreateFile", pipe), *AFTER)
-    bad = script(*BEFORE, ("CreateFile", pipe, ""), status=None)
+    watch = ("NotifyChangeDirectory", r"C:\Acme", "")  # open in every run
+    good = script(*BEFORE, watch, ("CreateFile", pipe), *AFTER)
+    bad = script(*BEFORE, watch, ("CreateFile", pipe, ""), status=None)
     report = lab.compare(runs(good), play(bad, 9))
     assert report.items[0].summary == f"CreateFile {pipe} never completes; good runs get SUCCESS."
     assert report.endings[-1].text.endswith(f"still waiting for CreateFile {pipe}")
+
+
+def test_open_request_that_a_good_run_does_not_even_make(lab: Lab) -> None:
+    """Whether it happens at all is up to chance, so an answer that is missing says nothing."""
+    assert compare(lab, "CreateFile", FILE, [[], ["SUCCESS"], ["SUCCESS"]], [""]).differences == 0
 
 
 def test_values_of_result_are_never_rewritten(lab: Lab) -> None:

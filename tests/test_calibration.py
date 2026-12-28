@@ -38,7 +38,7 @@ def test_good_runs_that_differ_raise_the_bar(lab: Lab) -> None:
     strongest = max(fold.strongest for fold in report.calibration)
     main = report.items[0]
     assert (main.score, main.points["unrest"], main.confidence) == (strongest - 10, -10, "low")
-    assert main.reasons[-1] == "-10  good runs differ from each other in the same way"
+    assert main.reasons[-1] == "-10  3 of 3 good runs differ from the others in the same way"
     assert not report.is_significant
     assert report.headline == (
         "No significant difference found. Good runs differ from each other in the same way as in the strongest "
@@ -67,7 +67,7 @@ def test_smaller_change_than_between_good_runs(lab: Lab) -> None:
 
 
 def test_known_noise_never_comes_first(lab: Lab) -> None:
-    """Another locked file scores more than the answer that matters, because it comes long before the end."""
+    """In every run another file is locked. In the bad run the program stops soon after that, for another reason."""
 
     def app(log: Capture, *, vendor: str = "ALASKA") -> None:
         number = int(log.label[3])
@@ -80,10 +80,50 @@ def test_known_noise_never_comes_first(lab: Lab) -> None:
     report = lab.compare(runs(app), play(app, 9, vendor="VBOX"))
     first, second = report.items[:2]
     assert (first.path, first.confidence) == (r"HKLM\HARDWARE\BIOS", "high")
-    assert (second.path, second.confidence) == (r"C:\Acme\9.db", "low")
-    assert second.score > first.score
+    assert (second.path, second.confidence, second.shown_by) == (r"C:\Acme\9.db", "low", 3)
     line = next(line for line in render_terminal(report).splitlines() if line.startswith("  #2 "))
-    assert line.endswith("(good runs differ in the same way)")
+    assert line.endswith("(3 good runs differ in the same way)")
+
+
+def test_known_kind_of_change_can_be_the_one_that_matters(lab: Lab) -> None:
+    """A good run has another window position. The wrong mode is a value of the same key, and it stops the program."""
+
+    def app(log: Capture, *, mode: str = "full") -> None:
+        position = "640" if log.label == "run2.pml" else "100"
+        values = {"Left": position, "Theme": "dark", "Mode": mode}
+        settings = [("RegQueryValue", rf"HKCU\Software\Acme\{name}", {"Data": data}) for name, data in values.items()]
+        script(*reads(20), *settings, *(reads(40, "after") if mode == "full" else ()))(log)
+
+    main = lab.compare(runs(app), play(app, 9, mode="demo")).items[0]
+    assert (main.path, main.confidence) == (r"HKCU\Software\Acme\Mode", "medium")
+    assert main.reasons[-1] == "-10  1 of 3 good runs differs from the others in the same way"
+
+
+@pytest.mark.parametrize(("good", "confidence"), [(4, "medium"), (3, "low")])
+def test_change_that_half_of_the_good_runs_show(lab: Lab, good: int, confidence: str) -> None:
+    """Two good runs meet a locked file. The bad run meets another one and stops. Two of four are no majority."""
+
+    def app(log: Capture, *, locked: int = -1, last: int = 40) -> None:
+        files = [("CreateFile", rf"C:\{n}.db", "SHARING VIOLATION" if n == locked else "SUCCESS") for n in range(8)]
+        script(*files, *reads(last))(log)
+
+    logs = [play(app, number, locked=number if number < 3 else -1) for number in range(1, good + 1)]
+    item = next(item for item in lab.compare(logs, play(app, 9, locked=7, last=0)).items if item.path == r"C:\7.db")
+    assert (item.shown_by, item.confidence) == (2, confidence)
+
+
+def test_what_does_not_stand_out_comes_last(lab: Lab) -> None:
+    """Another locked file has more points than the early end of the work, but good runs have such files as well."""
+
+    def app(log: Capture, *, locked: int, last: int = 60) -> None:
+        files = [("CreateFile", rf"C:\{n}.db", "SHARING VIOLATION" if n == locked else "SUCCESS") for n in range(8)]
+        script(*files, *reads(last))(log)
+
+    good = [play(app, number, locked=number) for number in (1, 2, 3)]
+    first, second = lab.compare(good, play(app, 9, locked=5, last=20)).items[:2]
+    assert (first.path, first.confidence) == (r"C:\Acme\part20.bin", "medium")
+    assert (second.path, second.confidence) == (r"C:\5.db", "low")
+    assert second.score > first.score
 
 
 def test_early_end_is_significant_next_to_that_noise(lab: Lab) -> None:

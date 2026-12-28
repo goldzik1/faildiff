@@ -62,7 +62,7 @@ class Item:
     good: Side | None
     bad: Side | None
     seen_in_good: int
-    is_known: bool = False  # good runs differ from each other in the same way, so it is listed last
+    shown_by: int = 0  # number of good runs that differ from the others in the same way
     is_later: bool = False  # after the main difference, so possibly a consequence of it
     followed_by: list[str] = field(default_factory=list)
     followers: int = 0
@@ -233,7 +233,7 @@ def _doubt(comparison: Comparison) -> str:
     """Why the strongest candidate is not called significant."""
     entry = comparison.analysis.entries[0]
     summary = summary_of(comparison.analysis, entry.lead)
-    if entry.is_known:
+    if entry.is_usual:
         return f"Good runs differ from each other in the same way as in the strongest candidate: {summary}"
     if not entry.matters:
         return f"Little else changes after the strongest candidate, so it may be harmless: {summary}"
@@ -286,7 +286,7 @@ def _item(analysis: Analysis, surroundings: Surroundings, entry: Entry, number: 
         good=good,
         bad=bad,
         seen_in_good=lead.seen_in_good,
-        is_known=entry.is_known,
+        shown_by=entry.shown_by,
         followed_by=[summary_of(analysis, difference) for difference in entry.followers[:_SHOWN_FOLLOWERS]],
         followers=len(entry.followers),
         context=surroundings.around(good_event, bad_event, CONTEXT),

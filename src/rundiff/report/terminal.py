@@ -10,6 +10,7 @@ from ..model import counted
 from ..normalize import arguments
 from .content import BadRun, Item, NoiseSummary, Report, Side, Split
 from .context import Line
+from .wording import verb
 
 _LISTED_VALUES = 4
 _LISTED_FOLDERS = 10
@@ -220,7 +221,8 @@ class _Writer:
                 line = f"  #{item.number:<3}{item.score:>3}  {item.confidence:<8} {item.kind:<14}  {safe(item.summary)}"
                 notes = [f"in {safe(item.process)}"] if _is_elsewhere(item, report.items[0]) else []
                 notes += [f"+{item.followers} right after it"] if item.followers else []
-                notes += ["good runs differ in the same way"] if item.is_known else []
+                if count := item.shown_by:
+                    notes.append(f"{counted(count, 'good run')} {verb('differ', count)} in the same way")
                 yield line + (self.paint(f"  ({', '.join(notes)})", "dim") if notes else "")
             yield ""
         if report.not_shown:

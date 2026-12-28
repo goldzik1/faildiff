@@ -125,11 +125,12 @@ class Timeline:
         """How strongly the runs part after this difference, 0 to 1.
 
         The larger of three views counts: good operations that disappear, operations that
-        appear, and steps of the same thread that the bad run no longer makes.
+        appear, and steps of the same thread that the bad run no longer makes. A change that good runs
+        show as well has to be near the point where the runs part.
         """
         moment, event = self.moment(difference), self._bad_position(difference)
         is_missing, is_new = difference.kind is Kind.MISSING, difference.kind is Kind.NEW
-        free = self._early_is_free
+        free = self._early_is_free and not self._noise.shown_by(difference)
         values = [
             self.lost.value(moment.position, inclusive=is_missing, early_is_free=free),
             self._gained.value(event, inclusive=is_new, early_is_free=free),

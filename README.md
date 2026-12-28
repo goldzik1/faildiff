@@ -54,9 +54,9 @@ It is meant for questions like these:
 The example shows only the first part of the output. The reasons for the score, weaker differences and
 a noise check follow.
 
-- **First** means first in the ranking. The difference with the most points wins, but a kind of change
-  that good runs show among themselves always comes last. An earlier difference with fewer points can
-  matter too. It is listed further down.
+- **First** means first in the ranking: the difference with the most points among those that stand out
+  from the noise of your good runs. An earlier difference with fewer points can matter too. It is
+  listed further down.
 - **Score** is a sum of points, not a probability. **Confidence** (high, medium or low) compares it
   with the false differences that rundiff finds between your good runs.
 - **Called from** is the code that asked for the operation, as module+RVA, innermost call first. Add

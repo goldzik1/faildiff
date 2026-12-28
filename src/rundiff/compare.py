@@ -118,13 +118,13 @@ def _merge(found: list[Difference], in_threads: dict[Key, Difference]) -> list[D
 def _calibrate(good: Sequence[Prepared]) -> tuple[list[Fold], Baseline]:
     """Compare each good run with the other good runs as if it were bad."""
     folds: list[Fold] = []
-    habits: set[Habit] = set()
+    habits: Counter[Habit] = Counter()
     for i, run in enumerate(good if len(good) > 1 else ()):
         check = analyse([*good[:i], *good[i + 1 :]], [run])
         folds.append(_fold(run.label, check))
-        habits |= {habit for difference in check.differences for habit in habits_of(check.lens, difference)}
+        habits.update({habit for difference in check.differences for habit in habits_of(check.lens, difference)})
     baseline = Baseline(
-        habits=frozenset(habits),
+        habits=habits,
         strongest=max((fold.strongest for fold in folds), default=0),
         parted=max((fold.parted for fold in folds), default=0),
         is_rated=len(folds) >= _MIN_FOLDS,

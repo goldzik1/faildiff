@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Set
+from collections.abc import Iterable, Mapping
 
 from .details import outcome
 from .differences import Difference, Kind
@@ -14,8 +14,8 @@ Site = tuple[int, str, str]  # role, operation and place in the code
 
 
 class Noise:
-    def __init__(self, lens: Lens, habits: Set[Habit] = frozenset()):
-        """`habits` are the kinds of change that calibration found between good runs."""
+    def __init__(self, lens: Lens, habits: Mapping[Habit, int]):
+        """`habits` are the kinds of change that calibration found, with the number of good runs that show each."""
         self._lens = lens
         self._habits = habits
         self.runs = len(lens.good)
@@ -59,9 +59,9 @@ class Noise:
         """Share of names in the same directory that come and go between good runs, 0 to 1."""
         return self._unrest.get((key.role, _folder(key.path)), 0.0)
 
-    def is_habit(self, difference: Difference) -> bool:
-        """True when good runs differ from each other in the same way, only with another name."""
-        return not self._habits.isdisjoint(habits_of(self._lens, difference))
+    def shown_by(self, difference: Difference) -> int:
+        """Number of good runs that differ from the others in the same way, only with another name."""
+        return max(self._habits.get(habit, 0) for habit in habits_of(self._lens, difference))
 
     def hides(self, key: Key, view: View) -> bool:
         """True for a new name made by code that invents a new name in every good run, if the request ends as usual."""

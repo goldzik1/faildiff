@@ -127,23 +127,23 @@ def reasons_of(analysis: Analysis, entry: Entry) -> list[str]:
     found = [(score.difference, kind)]
     lost, total, gained, in_thread = analysis.timeline.aftermath(lead)
     steps = "steps of this thread" if in_thread else "operations of the good runs"
-    after = [f"{lost} of {total} {steps} never {_verb('happen', lost)}"] if lost else []
+    after = [f"{lost} of {total} {steps} never {verb('happen', lost)}"] if lost else []
     if gained:
-        after.append(f"{counted(gained, 'new one' if lost else 'new operation')} {_verb('happen', gained)}")
+        after.append(f"{counted(gained, 'new one' if lost else 'new operation')} {verb('happen', gained)}")
     found.append((score.divergence, f"from here on, {' and '.join(after)}"))
     found.append((score.agreement, "both comparisons agree, sets and thread order"))
     is_request = score.origin == OWN_REQUEST
     origin = "code outside Windows asked for it directly" if is_request else "reached from code outside Windows"
     found.append((score.origin, origin))
     found.append((score.early, "early among the differences"))
-    is_habit = analysis.noise.is_habit(lead)
-    unrest = "good runs differ from each other in the same way" if is_habit else "names here vary between good runs"
-    found.append((score.unrest, unrest))
+    shown_by = f"{entry.shown_by} of {counted(analysis.noise.runs, 'good run')}"
+    habit = f"{shown_by} {verb('differ', entry.shown_by)} from the others in the same way"
+    found.append((score.unrest, habit if entry.shown_by else "names here vary between good runs"))
     return [f"{points:+}  {text}" for points, text in found if points]
 
 
-def _verb(verb: str, count: int) -> str:
-    return f"{verb}s" if count == 1 else verb
+def verb(word: str, count: int) -> str:
+    return f"{word}s" if count == 1 else word
 
 
 def _file_name(path: str) -> str:

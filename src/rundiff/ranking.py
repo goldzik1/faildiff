@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from .callsite import is_direct
 from .differences import Difference, Weight
+from .identity import Key
 from .noise import Habit, Noise
 from .seqdiff import Sequences
 from .timeline import CAUTION, Moment, Timeline
@@ -43,7 +44,7 @@ _HUNK_GAP = 3  # as in a unified diff: closer differences belong together
 class Baseline:
     """What calibration found between good runs. All of it is noise."""
 
-    habits: frozenset[Habit] = frozenset()  # kinds of change
+    habits: Mapping[Habit, int] = field(default_factory=dict)  # kinds of change, and how many good runs show each
     strongest: int = 0  # score of one difference
     parted: int = 0  # most operations lost or new in one go
     is_rated: bool = False  # False with too few good runs for a judgement
@@ -74,7 +75,8 @@ class Entry:
     lead: Difference
     score: Score
     moment: Moment
-    is_known: bool  # good runs differ from each other in the same way
+    shown_by: int  # number of good runs that differ from the others in the same way
+    is_usual: bool  # most of them do, so this is noise
     followers: list[Difference] = field(default_factory=list)
     confidence: str = "unrated"  # "high", "medium", "low", or "unrated" without calibration
 
@@ -100,17 +102,22 @@ def rank(
         lead = group[0]
         if not lead.is_input:  # max() keeps the first of equals, and groups are in time order
             lead = max(group, key=lambda d: scores[id(d)].total)
+        shown_by = noise.shown_by(lead)
         # Operations come and go between good runs, too, but not that many at once.
-        is_known = noise.is_habit(lead) and (lead.is_input or not stands_apart)
+        is_usual = 2 * shown_by > noise.runs and (lead.is_input or not stands_apart)
         followers = [d for d in group if d is not lead]
-        entries.append(Entry(lead, scores[id(lead)], timeline.moment(lead), is_known, followers))
+        entries.append(Entry(lead, scores[id(lead)], timeline.moment(lead), shown_by, is_usual, followers))
     entries.sort(key=lambda entry: (entry.moment, entry.lead.key))
     for place, entry in enumerate(entries):
         entry.score.early = round(MAX_EARLY * (1 - place / len(entries)))
-    entries.sort(key=lambda entry: (entry.is_known, -entry.score.total, entry.moment, entry.lead.key))
     for entry in entries if baseline.is_rated else ():
         entry.confidence = _confidence(entry, baseline, stands_apart=stands_apart)
+    entries.sort(key=_place)
     return entries
+
+
+def _place(entry: Entry) -> tuple[bool, bool, int, Moment, Key]:
+    return entry.is_usual, entry.confidence == "low", -entry.score.total, entry.moment, entry.lead.key
 
 
 def _confidence(entry: Entry, baseline: Baseline, *, stands_apart: bool) -> str:
@@ -121,9 +128,9 @@ def _confidence(entry: Entry, baseline: Baseline, *, stands_apart: bool) -> str:
     """
     score = entry.score.total
     stands_out = score > baseline.strongest or (stands_apart and entry.score.divergence >= VISIBLE_EFFECT)
-    if entry.is_known or not entry.matters or not stands_out:
+    if entry.is_usual or not entry.matters or not stands_out:
         return "low"
-    return "high" if score >= HIGH and score > baseline.strongest else "medium"
+    return "high" if score >= HIGH and score > baseline.strongest and not entry.shown_by else "medium"
 
 
 def _score(lens: Lens, noise: Noise, sequences: Sequences | None, timeline: Timeline, difference: Difference) -> Score:
@@ -139,7 +146,7 @@ def _score(lens: Lens, noise: Noise, sequences: Sequences | None, timeline: Time
 
 
 def _unrest(noise: Noise, difference: Difference) -> int:
-    if noise.is_habit(difference):
+    if noise.shown_by(difference):
         return MAX_UNREST
     return 0 if difference.is_new_failure else round(MAX_UNREST * noise.unrest(difference.key))
 

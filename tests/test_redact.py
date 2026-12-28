@@ -94,7 +94,7 @@ def test_program_named_after_its_user(lab: Lab) -> None:
     plain, report = (lab.compare(good, bad, process="kim.exe", redact=redact) for redact in (False, True))
     assert (report.program, report.items[0].process) == ("<user>.exe", "<user>.exe")
     assert report.items[0].reasons == plain.items[0].reasons
-    assert report.items[0].reasons[-1] == "-10  good runs differ from each other in the same way"
+    assert report.items[0].reasons[-1] == "-10  3 of 3 good runs differ from the others in the same way"
 
 
 def test_two_people_and_two_computers_stay_apart(lab: Lab) -> None:

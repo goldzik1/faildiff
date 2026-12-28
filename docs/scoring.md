@@ -54,8 +54,8 @@ Some things are left out on purpose:
 ## Points
 
 A score is the sum of the following, at most 100. The *first significant difference* is the one with
-the most points among the kinds of change that good runs do not show among themselves, not always the
-earliest one. Of two with equal points the earlier comes first.
+the most points among those that stand out from the noise of the good runs (see *Calibration and
+confidence*), not always the earliest one. Of two with equal points the earlier comes first.
 
 ### What changed
 
@@ -95,7 +95,7 @@ steps of the thread in which the difference occurred. The largest of the three c
 When computer, Windows version, account, integrity level (administrator rights), architecture and
 program build are the same in all runs, a change long before the runs diverge gets as many points as
 one right before it. When they are not, such changes are expected, and the common operations in
-between count against them.
+between count against them. The same holds for a kind of change that good runs show among themselves.
 
 ### Other points
 
@@ -123,16 +123,23 @@ Each good run is compared with the other good runs as if it were bad. Everything
 false, and the report shows how many differences that were and the strongest score among them.
 
 It also shows what kinds of change are normal for this program: the same operation, changed in the
-same way, in the same folder or from the same place in the code. Such a kind of change is listed after
-all others, however many points it has. Servers are looked at one by one: if a good run could not reach
-one server, the failure of another one still counts. There is one exception, for steps that are only
-missing or new. Take the most operations that any good run loses or adds in one go, and add 10. A bad
-run that loses or adds more than 2 times that number stands out by this alone.
+same way, in the same folder or from the same place in the code. A kind of change that more than half
+of the good runs show is noise and is rated low. One that fewer of them show may still be the one that
+matters, because a program may read its window position and its licence from the same key. It loses 10
+points and is never rated high. Servers are looked at one by one: if a good run could not reach one
+server, the failure of another one still counts.
+
+Between good runs nothing gets lost for good, so their scores lack the points for that. Take the most
+operations that any good run loses or adds in one go, and add 10. A bad run that loses or adds more
+than 2 times that number stands out by this alone. Steps that are missing or new in it are no longer
+taken for noise because of their kind.
+
+Differences with low confidence are listed after all others, however many points they have.
 
 | Confidence | Meaning |
 | --- | --- |
 | unrated | Fewer than three good runs, so there is no usable calibration. |
-| low | One of these: good runs differ from each other in the same way. The score is not above the strongest false one, and the run does not stand out as described above. Something is only missing, new or requested differently, and gets fewer than 10 points for what follows from it. At most 6 lost or new operations never get 10 points, not even at the end of a run. Harmless variation looks like that. |
+| low | One of these: more than half of the good runs differ from the others in the same way. The score is not above the strongest false one, and the run does not stand out as described above. Something is only missing, new or requested differently, and gets fewer than 10 points for what follows from it. At most 6 lost or new operations never get 10 points, not even at the end of a run. Harmless variation looks like that. |
 | medium | Above all false differences, or in a run that stands out as described above. |
 | high | At least 80 points, above all false differences, and not a kind of change that good runs show among themselves. Without a visible effect on the rest of the run a difference reaches at most 75. |
 

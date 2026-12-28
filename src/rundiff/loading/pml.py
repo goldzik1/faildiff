@@ -129,11 +129,11 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
     run.has_stacks = any(event.caller.frames for event in run.events)
     run.undecoded = frozenset(events.undecoded)
     if not run.has_stacks:
-        run.warnings.append(f"{run.label}: no usable stack traces, so call sites are not shown")
+        run.warnings.append("no usable stack traces, so call sites are not shown")
     if events.unreadable:
-        run.warnings.append(f"{run.label}: skipped {counted(events.unreadable, 'event')} that could not be decoded")
+        run.warnings.append(f"skipped {counted(events.unreadable, 'event')} that could not be decoded")
     if events.without_detail:
-        run.warnings.append(f"{run.label}: Detail could not be decoded for {counted(events.without_detail, 'event')}")
+        run.warnings.append(f"Detail could not be decoded for {counted(events.without_detail, 'event')}")
     return finish(run, selection)
 
 

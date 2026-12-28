@@ -139,4 +139,4 @@ class Run:
     event_classes: frozenset[str] = frozenset()  # recorded anywhere in the log, by any process
     dropped: Counter[str] = field(default_factory=Counter)
     undecoded: frozenset[str] = frozenset()  # operations of which some events are missing, their Detail was unreadable
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)  # about this log, without its name

@@ -16,7 +16,7 @@ _WORD_BREAK = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[\W_]
 _SECRET_NAME = re.compile(
     r"pass ?(?:word|wd|phrase|code)|pwd|secret|token|credential|cookie|bearer|authorization|sess(?:ion)? ?id"
     # The others count only at the end: "ssh key" but not "keyboard" or "monkey", "db pass" but not "bypass".
-    r"|(?:\b(?:pw|rp|key|auth|sig|signature)|(?<!by)(?<!com)pass|serial(?: ?(?:number|no|key))?"
+    r"|(?:\b(?:pw|rp|pin|otp|key|auth|sig|signature)|(?<!by)(?<!com)pass|serial(?: ?(?:number|no|key))?"
     r"|(?:api|access|account|private|license|product|pid)key)[0-9 ]*$"
 )
 

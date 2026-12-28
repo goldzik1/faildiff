@@ -61,8 +61,8 @@ a noise check follow.
 - **Called from** is the code that asked for the operation, as module+RVA, innermost call first. Add
   the image base and you are at the place in IDA or Ghidra, whatever ASLR did. It is a return address,
   so the call is the instruction before it.
-- `-` marks a step that the bad run never makes, `+` one that no good run makes, and `!` a step with
-  another result.
+- `-` marks a step that the bad run never makes, `+` one that no good run makes, and `!` one that has
+  another result or other data in the bad run.
 - **Row** is the position in the log, counted without a filter.
 
 ## State of the project

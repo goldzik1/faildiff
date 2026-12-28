@@ -188,9 +188,7 @@ def _label(runs: Sequence[Run]) -> None:
     names = [run.source.name for run in runs]
     for run in runs:
         if names.count(run.source.name) > 1:
-            label = f"{run.source.parent.name}/{run.source.name}"
-            run.warnings = [warning.replace(run.label, label, 1) for warning in run.warnings]
-            run.label = label
+            run.label = f"{run.source.parent.name}/{run.source.name}"
 
 
 def _supports_colour() -> bool:

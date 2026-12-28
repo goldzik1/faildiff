@@ -74,9 +74,7 @@ def finish(run: Run, selection: Selection) -> Run:
     started = {event.process for event in run.events if event.operation == "Process Start"}
     late = [run.processes[i] for i in run.targets if i not in started]
     if late:
-        run.warnings.append(
-            f"{run.label}: the start of {describe(late[0])} is not in the log, so its first events may be missing"
-        )
+        run.warnings.append(f"the start of {describe(late[0])} is not in the log, so its first events may be missing")
     if not run.events:
         raise InputError(f"{run.source}: the log has no usable events of {', '.join(selection.targets)}")
     return run
@@ -99,7 +97,7 @@ def _drop_elevation_requests(run: Run) -> None:
         return
     run.targets = [index for index in run.targets if index not in stubs]
     run.events = [event for event in run.events if event.process not in stubs]
-    run.warnings.append(f"{run.label}: the program asked for administrator rights (UAC) before this start")
+    run.warnings.append("the program asked for administrator rights (UAC) before this start")
 
 
 def require_target(run: Run, selection: Selection) -> None:

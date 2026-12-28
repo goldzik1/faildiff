@@ -115,8 +115,8 @@ def test_event_that_is_unclear_without_its_detail_is_left_out(tmp_path: Path) ->
     assert [(event.operation, event.detail) for event in run.events if event.operation.startswith("Reg")] == [
         ("RegQueryValue", None)
     ]
-    assert "log.pml: skipped 1 event that could not be decoded" in run.warnings
-    assert "log.pml: Detail could not be decoded for 1 event" in run.warnings
+    assert "skipped 1 event that could not be decoded" in run.warnings
+    assert "Detail could not be decoded for 1 event" in run.warnings
 
 
 def test_service_that_starts_a_child_for_the_program(tmp_path: Path) -> None:
@@ -190,7 +190,7 @@ def test_long_name_of_a_computer(tmp_path: Path) -> None:
 def test_long_environment_of_a_process(tmp_path: Path) -> None:
     """The same, but this costs only one event."""
     log = play(script(*reads(3), environment={"A": "a" * 150_000}), 1)
-    assert "log.pml: skipped 1 event that could not be decoded" in load(log.to_bytes(), tmp_path).warnings
+    assert "skipped 1 event that could not be decoded" in load(log.to_bytes(), tmp_path).warnings
 
 
 def test_name_of_a_computer_with_half_a_character(tmp_path: Path) -> None:
@@ -239,7 +239,7 @@ def test_events_that_share_one_long_value(tmp_path: Path) -> None:
     place = event_offset(data, row) + struct.unpack_from("<I", data, event_offset(data, row) + 48)[0]
     for start in (event_offset(data, other) for other in range(row - 10, row)):
         struct.pack_into("<I", data, start + 48, place - start)
-    assert "log.pml: skipped 10 events that could not be decoded" in load(bytes(data), tmp_path).warnings
+    assert "skipped 10 events that could not be decoded" in load(bytes(data), tmp_path).warnings
 
 
 def test_event_that_reaches_into_the_next_ones(tmp_path: Path) -> None:

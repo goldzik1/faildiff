@@ -54,9 +54,10 @@ class Spot:
         """1 for the first request, 2 for the second, and so on."""
         return bisect_right(self.requests, request)
 
-    def twin_of(self, request: int, other: Spot) -> int:
-        """The request of another run with the same number, or its last one if it made fewer."""
-        return other.requests[min(self.number_of(request), len(other.requests)) - 1]
+    def twin_of(self, request: int, other: Spot) -> int | None:
+        """The request of another run with the same number, if it made as many."""
+        number = self.number_of(request)
+        return other.requests[number - 1] if number <= len(other.requests) else None
 
     def add(self, position: int, result: str) -> None:
         self.requests.append(position)

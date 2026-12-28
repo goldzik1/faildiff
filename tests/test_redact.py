@@ -411,6 +411,7 @@ def test_password_that_only_this_program_expects(lab: Lab, process: str) -> None
         "cscript.exe slmgr.vbs /ipk «ABCDE-FGHIJ-KLMNO-PQRST-UVWXY»",
         "app.exe --pw «hunter2»",
         "app.exe --pw=«hunter2»",
+        "app.exe --pin «4711» /otp:«123456»",
         "app.exe -Credential «kim:hunter2»",
         r"psexec.exe \\srv -u kim -p «hunter2» cmd",
         "sqlcmd.exe -S srv -U sa -P «hunter2»",
@@ -435,7 +436,7 @@ def test_secret_in_a_command_line(marked: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        "app.exe --port 8080 --keyboard us --monkey 3 --author kim --bypass 1",
+        "app.exe --port 8080 --keyboard us --monkey 3 --author kim --bypass 1 --spin 2 --pin-to-taskbar no",
         "app.exe --sort=key --at:12:30 /from:C:/token out.txt",
         r"C:\Windows\system32\svchost.exe -k netsvcs -p -s Themes",
         r'"C:\Program Files\App\app.exe"  --home "C:\My Files" --mode fast',

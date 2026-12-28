@@ -221,7 +221,7 @@ def test_missing_detail_is_not_a_changed_detail(lab: Lab) -> None:
     same, denied = lab.save([play(app, 8), play(app, 9, result="ACCESS DENIED")], csv=True, without=["Detail"])
     report = lab.compare(good, same)
     assert report.differences == 0
-    assert "run8.csv: no Detail column, so details are not compared for this log" in report.warnings
+    assert "run8.csv: no Detail column, so details are not compared" in report.warnings
     assert [(item.path, item.kind) for item in lab.compare(good, denied).items] == [(SETTINGS, "RESULT_CHANGED")]
 
 

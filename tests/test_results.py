@@ -104,7 +104,9 @@ def test_early_end_is_no_other_answer(lab: Lab) -> None:
     assert main.good and main.good.result == "NAME NOT FOUND"
     assert main.reasons[0] == "+25  every good run does this again later and no bad run does"
     assert report.split and not report.split.is_explained
-    assert "  Bad          does not happen again\n" in render_terminal(report)
+    text = render_terminal(report)
+    assert "  Bad          does not happen again\n" in text
+    assert "\n  CreateFile  C:\\Acme\\work.lock  NAME NOT FOUND  (here only in the good run)   <<<\n" in text
 
 
 def test_answer_that_comes_too_early_counts(lab: Lab) -> None:

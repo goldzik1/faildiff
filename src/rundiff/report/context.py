@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from heapq import merge
 from itertools import islice
@@ -21,7 +21,7 @@ _CLOSING = frozenset({"RegCloseKey", "CloseFile"})  # they only repeat an earlie
 
 @dataclass(slots=True)
 class Line:
-    mark: str  # "-" never in the bad run, "+" never in a good run, "!" another result here, " " anything else
+    mark: str  # "-" never in the bad run, "+" never in a good run, "!" another result or data here, " " anything else
     operation: str
     path: str
     good_result: str | None
@@ -53,16 +53,23 @@ class Surroundings:
         good_place, bad_place = self._places(good_event, bad_event)
         above = self._merge(good.before(good_place, _WINDOW), bad.before(bad_place, _WINDOW), size, "!+- ")
         below = self._merge(good.after(good_place, _WINDOW), bad.after(bad_place, _WINDOW), size, "!-+ ")
-        mark = "+" if good_event is None else "-" if bad_event is None else "!"
-        main = _line(mark, good.event(good_event), bad.event(bad_event))
+        main = self._step(good_event, bad_event)
         main.is_main = True
+        if good_event is not None and bad_event is not None:
+            main.mark = "!"
         return [*reversed(above), main, *below]
 
-    def neighbours(self, good_event: int) -> tuple[int | None, int | None]:
-        """For a step that only the good runs do: the step before it, and what the bad run did instead."""
-        good_place, bad_place = self._places(good_event, None)
-        before, instead = self._good.before(good_place, 1), self._bad.after(bad_place, 1)
-        return before[0] if before else None, instead[0] if instead else None
+    def neighbours(self, good_event: int) -> tuple[tuple[int, int] | None, int | None]:
+        """For a step that only the good runs do: the last common step before it, and what the bad run did instead.
+
+        The common step is given as it is in both runs.
+        """
+        good, bad = self._good, self._bad
+        place = good.place(good_event)
+        if next(good.shared(place, bad), None) is None:  # the bad run has no such thread, only the process
+            place = good.place(good_event, in_thread=False)
+        common = ((event, twin) for event, twin in good.shared(place, bad) if good.matters(event))
+        return next(common, None), next(iter(bad.after(_counterpart(good, place, bad), 1)), None)
 
     def _places(self, good_event: int | None, bad_event: int | None) -> tuple[_Place | None, _Place | None]:
         good_place = self._good.place(good_event) if good_event is not None else None
@@ -137,8 +144,17 @@ class _Stream:
         events = self._siblings(self.run.events[position].process)
         return _Place(events, bisect_left(events, position), 1, in_thread=False)
 
-    def same_request(self, position: int, other: View) -> int | None:
-        """The same step of another run, found without the help of threads."""
+    def shared(self, place: _Place, other: _Stream) -> Iterator[tuple[int, int]]:
+        """The steps before a place that the other run makes too, with their twins there. The nearest comes first."""
+        for event in reversed(place.events[max(0, place.index - _SEARCH_LIMIT) : place.index]):
+            if (twin := self._twin(event, other.view)) is not None:
+                yield event, twin
+
+    def _twin(self, position: int, other: View) -> int | None:
+        """The same step of the other run: found by thread, or else by the number of the request."""
+        if self.sequences and self.run.events[position].tid:
+            track = self.sequences.bad[0]
+            return (track.twin if self.is_reference else track.twin_back).get(position)
         key = self.view.key_at(position)
         mine, theirs = self.view.facts[key], other.facts.get(key)
         if not theirs:
@@ -161,13 +177,14 @@ class _Stream:
     def _pick(self, place: _Place, order: range, size: int) -> list[int]:
         found: list[int] = []
         for index in order[:_SEARCH_LIMIT]:
-            if self._matters(place.events[index]):
+            if self.matters(place.events[index]):
                 found.append(place.events[index])
                 if len(found) == size:
                     break
         return found
 
-    def _matters(self, position: int) -> bool:
+    def matters(self, position: int) -> bool:
+        """False for steps that say nothing here: they repeat another one, or not every good run makes them."""
         key = self.view.key_at(position)
         if key.operation in _CLOSING or self._lens.is_bookkeeping(key):
             return False
@@ -181,17 +198,10 @@ def _counterpart(known: _Stream, place: _Place, other: _Stream) -> _Place | None
 
     Threads do not keep their order. So in a whole process several steps have to be over.
     """
-    earlier = reversed(place.events[max(0, place.index - _SEARCH_LIMIT) : place.index])
-    if known.sequences:
-        track = known.sequences.bad[0]
-        matched = track.twin if known.is_reference else track.twin_back
-        partners = (matched.get(event) for event in earlier)
-    else:
-        partners = (known.same_request(event, other.view) for event in earlier)
-    recent = islice((event for event in partners if event is not None), 1 if place.in_thread else _RECENT)
-    if (last := max(recent, default=None)) is None:
+    twins = [twin for _, twin in islice(known.shared(place, other), 1 if place.in_thread else _RECENT)]
+    if not twins:
         return None
-    found = other.place(last, in_thread=place.in_thread)
+    found = other.place(max(twins), in_thread=place.in_thread)
     return _Place(found.events, found.index + 1, 0, found.in_thread)
 
 

@@ -265,15 +265,14 @@ def load_csv(path: Path, selection: Selection) -> Run:
     if cut_listings:
         _forget_listings(run, cut_listings)
     if skipped:
-        run.warnings.append(f"{run.label}: skipped {counted(skipped, 'incomplete row')}")
+        run.warnings.append(f"skipped {counted(skipped, 'incomplete row')}")
     if not tid_column:
-        run.warnings.append(f"{run.label}: no TID column, so threads are not compared for this log")
+        run.warnings.append("no thread IDs (column TID), so the comparison of threads was skipped")
     if not run.has_details:
-        run.warnings.append(f"{run.label}: no Detail column, so details are not compared for this log")
+        run.warnings.append("no Detail column, so details are not compared")
     if "parent pid" not in columns:
         run.warnings.append(
-            f"{run.label}: no Parent PID column; child processes are found only through "
-            "Process Create and Process Start rows"
+            "no Parent PID column, so child processes are found only through Process Create and Process Start rows"
         )
     return finish(run, selection)
 
@@ -290,7 +289,7 @@ def _forget_listings(run: Run, cut: set[tuple[int, str]]) -> None:
         if (event.process, listed_folder(event.path, event.detail)) in cut:
             event.detail = {name: value for name, value in event.detail.items() if name != ENTRIES}
     run.warnings.append(
-        f"{run.label}: Procmon exports only the first names of a directory listing, so the names in "
+        "Procmon exports only the first names of a directory listing, so the names in "
         f"{counted(len(cut), 'larger listing')} are not compared. A PML file has them all."
     )
 

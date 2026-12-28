@@ -25,7 +25,7 @@ def load_runs(paths: Sequence[Path], selection: Selection) -> list[Run]:
             raise InputError(f"no process matches {pattern} in any log. Processes in the logs: {names}")
         if pattern in selection.includes:
             for run in without:
-                run.warnings.append(f"{run.label}: no process matches {pattern}")
+                run.warnings.append(f"no process matches {pattern}")
     if len({run.format for run in runs}) > 1:
         for run in runs:
             for event in run.events:

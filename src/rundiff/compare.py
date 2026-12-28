@@ -77,8 +77,8 @@ def compare(good: Sequence[Run], bad: Sequence[Run]) -> Comparison:
     folds, baseline = _calibrate(first)
     analysis = analyse(first, second, baseline)
     alone = [analyse(first, [run], baseline) for run in second] if len(second) > 1 else []
-    warnings = _warnings(good, bad, analysis, folds) + warnings + more_warnings
-    return Comparison(analysis, alone, folds, warnings + [text for run in runs for text in run.warnings])
+    warnings = _warnings(good, bad, analysis, folds) + warnings + more_warnings + _remarks(runs)
+    return Comparison(analysis, alone, folds, warnings)
 
 
 def analyse(good: Sequence[Prepared], bad: Sequence[Prepared], baseline: Baseline = NO_BASELINE) -> Analysis:
@@ -209,9 +209,16 @@ def _warnings(good: Sequence[Run], bad: Sequence[Run], analysis: Analysis, folds
         )
     if len({run.format for run in runs}) > 1:
         found.append("PML and CSV logs are mixed, so details are not compared")
-    if not all(run.has_threads for run in runs):
-        found.append("thread analysis was skipped because at least one log has no thread IDs")
     return found
+
+
+def _remarks(runs: Sequence[Run]) -> list[str]:
+    """What was noticed while the logs were read. If it is true of several logs, it is said once."""
+    labels: dict[str, list[str]] = {}
+    for run in runs:
+        for text in dict.fromkeys(run.warnings):
+            labels.setdefault(text, []).append(run.label)
+    return [f"{'all logs' if len(names) == len(runs) else ', '.join(names)}: {text}" for text, names in labels.items()]
 
 
 def _start(run: Run) -> int:

@@ -151,12 +151,13 @@ class _Writer:
         yield ""
 
     def _line(self, line: Line, operations: int) -> str:
-        results = dict.fromkeys(r for r in (line.good_result, line.bad_result) if r is not None)
-        result = " -> ".join(safe(r) or "(no result)" for r in results)
+        result = _results(line.good_result, line.bad_result)
         operation = safe(line.operation)
-        note = "   <<<" if line.is_main else ""
+        note = ""
         if line.mark == " " and None in (line.good_result, line.bad_result):  # the other run does it at another moment
             note = f"  (here only in the {'good' if line.bad_result is None else 'bad'} run)"
+        if line.is_main:
+            note += "   <<<"
         room = (self._width or 0) - max(len(operation), operations) - len(result) - len(note) - 6
         text = f"{line.mark} {operation:<{operations}}  {self._fit(safe(line.path), room)}  {result}".rstrip()
         return self.paint(text + note, _MARK_COLOURS.get(line.mark, ""))
@@ -170,14 +171,14 @@ class _Writer:
 
     def _split(self, split: Split) -> Iterator[str]:
         yield self.paint("Where the runs diverge", "bold")
-        for title, side in (
-            ("Last in common", split.last_common),
-            ("Good runs do", split.only_in_good),
-            ("Bad run does", split.instead),
+        for title, side, twin in (
+            ("Last in common", split.last_common, split.last_common_bad),
+            ("Good runs do", split.only_in_good, None),
+            ("Bad run does", split.instead, None),
         ):
             if side:
-                result = f"  {side.result or '(no result)'}"
-                yield f"  {title:<15} {safe(f'{side.operation} {side.path}'.strip() + result)}"
+                result = _results(side.result, twin.result if twin else None)
+                yield f"  {title:<15} {safe(f'{side.operation} {side.path}'.strip())}  {result}"
                 if side.called_from:
                     yield f"  {'':<15} {self.paint(safe(f'called from {_callers(side)}'), 'dim')}"
             else:
@@ -274,6 +275,12 @@ def _shows(items: list[Item], split: Split) -> bool:
     return bool(items) and any(
         line.mark == "-" and (line.operation, line.path) == (first.operation, first.path) for line in items[0].context
     )
+
+
+def _results(good: str | None, bad: str | None) -> str:
+    """One result, or both if they differ. None means that this run has no such step."""
+    results = dict.fromkeys(result for result in (good, bad) if result is not None)
+    return " -> ".join(safe(result) or "(no result)" for result in results)
 
 
 def _source(side: Side | None, run: str) -> str:

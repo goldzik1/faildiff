@@ -157,20 +157,75 @@ def test_context_leaves_out_what_says_nothing(lab: Lab) -> None:
     assert [(line.operation, line.path) for line in context[6:]] == reads(5, "after")
 
 
-def test_where_the_runs_part_when_the_context_does_not_show_it(lab: Lab) -> None:
+@pytest.mark.parametrize(
+    ("status", "shown"), [("SUCCESS", "SUCCESS"), ("BUFFER OVERFLOW", "SUCCESS -> BUFFER OVERFLOW")]
+)
+def test_where_the_runs_part_when_the_context_does_not_show_it(lab: Lab, status: str, shown: str) -> None:
     """The error comes early and the end late. What ran last is where to look in the code."""
-    last = ("RegOpenKey", r"HKCU\Software\Acme\Mode", {"at": 0x1A2B})
-    good = script(("CreateFile", TARGET), *reads(30), last, *reads(15, "after"))
-    bad = script(("CreateFile", TARGET, "ACCESS DENIED"), *reads(30), last, ("CreateFile", r"C:\Acme\error.log"))
-    report = lab.compare(runs(good), play(bad, 9))
+    last = "RegOpenKey", r"HKCU\Software\Acme\Mode"
+    good = script(("CreateFile", TARGET), *reads(30), (*last, {"at": 0x1A2B}), *reads(15, "after"))
+    end = (*last, status, {"at": 0x1A2B}), ("CreateFile", r"C:\Acme\error.log")
+    report = lab.compare(runs(good), play(script(("CreateFile", TARGET, "ACCESS DENIED"), *reads(30), *end), 9))
     assert report.items[0].path == TARGET
-    text = "\n".join(section(report, "Where the runs diverge"))
-    assert re.search(r"Last in common +RegOpenKey HKCU\\Software\\Acme\\Mode .*\n +called from app\.exe\+0x1a2b", text)
+    lines = section(report, "Where the runs diverge")
+    assert lines[0] == rf"  Last in common  RegOpenKey HKCU\Software\Acme\Mode  {shown}"
+    assert re.match(r" +called from app\.exe\+0x1a2b", lines[1])
+    text = "\n".join(lines)
     assert re.search(r"Good runs do +ReadFile C:\\Acme\\after0\.bin ", text)
     assert re.search(r"Bad run does +CreateFile C:\\Acme\\error\.log ", text)
     assert "15 of 15 operations of the good runs never happen" in text
     assert "No changed answer" not in text
     assert "Where the runs diverge" not in render_terminal(lab.compare(runs(GOOD), play(BAD, 9)))
+
+
+def test_parting_in_a_thread_that_never_starts(lab: Lab) -> None:
+    """What the bad run has in common with the good ones lies in the thread that would have started it."""
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        process = log.start()
+        for operation, path in reads(8):
+            process.main.do(operation, path)
+        if fails:
+            process.main.do("CreateFile", r"C:\Acme\error.log")
+        else:
+            worker = process.thread()
+            for operation, path in reads(15, "worker"):
+                worker.do(operation, path)
+        process.exit()
+
+    split = lab.compare(runs(app), play(app, 9, fails=True)).split
+    assert split and split.last_common and split.instead
+    paths = [side.path for side in (split.last_common, split.only_in_good, split.instead)]
+    assert paths == [r"C:\Acme\part7.bin", r"C:\Acme\worker0.bin", r"C:\Acme\error.log"]
+
+
+def test_parting_in_a_process_that_never_starts(lab: Lab) -> None:
+    """The first step of the good runs that is worth a mention follows the birth of the process. Nobody shares it."""
+
+    def app(log: Capture, *, is_there: bool = True) -> None:
+        helper = log.start(r"C:\Acme\helper.exe") if is_there else None
+        process = log.start()
+        if helper:
+            for operation, path in reads(15):
+                helper.main.do(operation, path)
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, is_there=False), include=["helper.exe"])
+    assert report.split and report.split.last_common is None and report.split.instead is None
+    text = section(report, "Where the runs diverge")
+    assert [line.split("  ")[-1].strip() for line in text if "nothing" in line] == ["(nothing)", "(nothing)"]
+
+
+def test_last_common_step_of_a_loop_that_ends_early(lab: Lab) -> None:
+    """The bad run makes two of five rounds. What the good runs do in the others is not common."""
+    loop = [("ReadFile", r"C:\Acme\in.dat"), ("WriteFile", r"C:\Acme\out.dat")]
+    good = script(*reads(5), *loop * 4, ("RegOpenKey", r"HKCU\Software\Acme"), loop[0], *reads(15, "after"))
+    bad = script(*reads(5), *loop * 2, ("CreateFile", r"C:\Acme\error.log"))
+    for csv in (False, True):
+        logs = lab.save([*runs(good), play(bad, 9)], csv=csv, without=["TID"])
+        split = lab.compare(logs[:3], logs[3]).split
+        assert split and split.last_common and split.instead
+        assert (split.last_common.path, split.instead.path) == (r"C:\Acme\out.dat", r"C:\Acme\error.log")
 
 
 def test_parting_that_no_changed_answer_explains(lab: Lab) -> None:

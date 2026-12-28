@@ -69,6 +69,7 @@ class Split:
     """The point where a notable part of the good behaviour stops in the bad run."""
 
     last_common: Side | None
+    last_common_bad: Side | None  # the same step in the bad run, where it can have another result
     only_in_good: Side
     instead: Side | None  # next step of the bad run
     never_happen: int
@@ -160,7 +161,7 @@ def build_report(comparison: Comparison, *, top: int, redactor: Redactor | None 
         differences=len(analysis.differences),
         items=items,
         not_shown=len(entries) - len(items),
-        split=_split(analysis),
+        split=_split(comparison),
         bad_runs=bad_runs,
         bad_runs_differ=_fail_differently(items, bad_runs),
         conditions=analysis.conditions,
@@ -280,24 +281,27 @@ def _item(analysis: Analysis, surroundings: Surroundings, entry: Entry, number: 
     )
 
 
-def _split(analysis: Analysis) -> Split | None:
+def _split(comparison: Comparison) -> Split | None:
+    analysis = comparison.analysis
     parting = analysis.timeline.parting()
     if not parting:
         return None
     lens, surroundings = analysis.lens, Surroundings(analysis)
-    before, instead = surroundings.neighbours(parting.first_lost)
+    common, instead = surroundings.neighbours(parting.first_lost)
     lost, total = analysis.timeline.lost.lost_from(parting.first_lost)
     first = _side(lens.reference, parting.first_lost)
     assert first
     return Split(
-        last_common=_side(lens.reference, before),
+        last_common=_side(lens.reference, common and common[0]),
+        last_common_bad=_side(lens.bad[0], common and common[1]),
         only_in_good=first,
         instead=_side(lens.bad[0], instead),
         never_happen=lost,
         of_later=total,
         is_explained=any(
             entry.lead.is_input and entry.confidence != "low" and entry.score.divergence >= _NOTICEABLE
-            for entry in analysis.entries
+            for one in (analysis, *comparison.alone)  # two bad runs can fail for different reasons
+            for entry in one.entries
         ),
         context=surroundings.around(parting.first_lost, None, CONTEXT),
     )

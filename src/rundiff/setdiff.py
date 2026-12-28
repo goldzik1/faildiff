@@ -255,7 +255,9 @@ class SetComparison:
                 return twin
         if not good or not bad or not good.spot or not bad.spot:
             return None
-        return good.spot.twin_of(event, bad.spot) if of_good else bad.spot.twin_of(event, good.spot)
+        mine, other = (good.spot, bad.spot) if of_good else (bad.spot, good.spot)
+        twin = mine.twin_of(event, other)
+        return other.requests[-1] if twin is None else twin
 
     def _join_searches(self) -> None:
         """Windows looks for a DLL folder by folder. A file that is nowhere is one difference, not eight."""

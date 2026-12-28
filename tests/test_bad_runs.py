@@ -102,6 +102,8 @@ def test_bad_runs_that_fail_in_different_places(lab: Lab) -> None:
     assert report.headline.startswith("The bad runs fail in different ways")
     text = render_terminal(report)
     assert text.index("Each bad run compared by itself") < text.index("The rest is about the difference that all share")
+    assert report.split and report.split.is_explained
+    assert "No changed answer" not in text
 
 
 def test_bad_runs_that_have_nothing_in_common(lab: Lab) -> None:

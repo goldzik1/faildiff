@@ -61,10 +61,18 @@ def test_default_columns_are_enough(lab: Lab) -> None:
     report = lab.compare(good, bad)
     assert report.items[0].path == SETTINGS
     assert report.items[0].confidence == "medium"
-    assert "thread analysis was skipped because at least one log has no thread IDs" in report.warnings
-    assert any("run9.csv: no TID column" in warning for warning in report.warnings)
+    skipped = "no thread IDs (column TID), so the comparison of threads was skipped"
+    assert [warning for warning in report.warnings if "TID" in warning] == [f"all logs: {skipped}"]
     assert report.items[0].bad and report.items[0].bad.tid is None
     assert lab.comparison and lab.comparison.analysis.sequences is None
+
+
+def test_remark_names_the_logs_it_is_about(lab: Lab) -> None:
+    """One exporter left out a column, another one left out two."""
+    good = lab.save(runs(acme, 2), csv=True) + lab.save([play(acme, 3)], csv=True, without=["Parent PID"])
+    report = lab.compare(good, lab.save([play(acme, 9)], csv=True, without=["Parent PID", "TID"])[0])
+    remarks = [warning.partition(", so ")[0] for warning in report.warnings if ": no " in warning]
+    assert remarks == ["run3.csv, run9.csv: no Parent PID column", "run9.csv: no thread IDs (column TID)"]
 
 
 def test_what_the_bad_run_does_after_a_step_that_comes_twice(lab: Lab) -> None:
@@ -194,13 +202,13 @@ def test_listing_that_procmon_cut_is_not_compared(lab: Lab) -> None:
     assert [(item.path, item.changes[0].good, item.changes[0].bad) for item in report.items] == [
         (r"C:\Acme\few", ["b.txt"], [])
     ]
-    assert any(warning.startswith("run9.csv: Procmon exports only the first names") for warning in report.warnings)
+    assert any(text.startswith("all logs: Procmon exports only the first names") for text in report.warnings)
 
 
 def test_missing_detail_column_is_noted(lab: Lab) -> None:
     run = load(rewrite(lab.save([play(acme, 1)], csv=True)[0], only(BASIC[:-1])))
     assert not run.has_details
-    assert "run1.csv: no Detail column, so details are not compared for this log" in run.warnings
+    assert "no Detail column, so details are not compared" in run.warnings
 
 
 @pytest.mark.parametrize(
@@ -328,7 +336,7 @@ def test_broken_rows_are_skipped_and_counted(tmp_path: Path) -> None:
     run = load(path)
     assert [(event.row, event.operation) for event in run.events] == [(1, "CreateFile")]
     assert len(run.targets) == 1
-    assert "log.csv: skipped 3 incomplete rows" in run.warnings
+    assert "skipped 3 incomplete rows" in run.warnings
 
 
 @pytest.mark.parametrize(

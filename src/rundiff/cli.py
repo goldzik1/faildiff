@@ -29,15 +29,21 @@ _RECORDING = """\
 how to record:
   1. Start Process Monitor as administrator. It captures at once.
   2. Run the program until it works or fails.
-  3. Stop the capture (Ctrl+E) and save it: File > Save, "All events", format PML.
-     A CSV export works too, but has no call sites.
-  4. Clear the list (Ctrl+X) before you record the next run.
+  3. Stop the capture (Ctrl+E) and save it under a new name: File > Save, "All events",
+     format PML. Events that you do not save are gone when Process Monitor is closed.
+  4. Clear the list (Ctrl+X) and start the capture again (Ctrl+E) for the next run.
 
   Record at least three good runs and, if you can, two bad ones. Alternate them (good, bad,
   good, bad, good) and start each run from the same state. What differs between good runs is
   noise, so it helps when nothing else differs between good and bad ones.
 
-exit code: 0 no significant difference, 1 difference found, 2 error
+  A CSV export works too, but has no call sites. Do not sort it.
+
+exit code:
+  0  no significant difference
+  1  a difference was found, or the bad runs end in another way than the good ones.
+     With fewer than three good runs nothing can be rated, so any difference gives 1.
+  2  error
 """
 
 
@@ -84,24 +90,29 @@ def _parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     command.add_argument(
-        "--good", nargs="+", required=True, metavar="LOG", help="logs of good runs, best three or more; * and ? allowed"
-    )
+        "--good", nargs="+", required=True, metavar="LOG",
+        help="logs of good runs, three or more if possible; * and ? allowed",
+    )  # fmt: skip
     command.add_argument("--bad", nargs="+", required=True, metavar="LOG", help="logs of bad runs; * and ? allowed")
     command.add_argument(
         "--process", action="append", required=True, metavar="NAME",
-        help="program to compare, with its child processes: name, full path or command line, * and ? allowed",
+        help="program to compare, with its child processes: name, full path or command line, * and ? allowed; "
+        "may be repeated",
     )  # fmt: skip
     command.add_argument(
         "--include-process", action="append", default=[], metavar="NAME",
         help="also take this process, for example a service that works for the program; may be repeated",
     )  # fmt: skip
-    command.add_argument("--json", type=Path, metavar="FILE", help="write the full report as JSON")
+    command.add_argument("--json", type=Path, metavar="FILE", help="also write the report as JSON")
     command.add_argument(
-        "--top", type=_positive, default=20, metavar="N", help="number of differences to list (default: 20)"
-    )
+        "--top", type=_positive, default=20, metavar="N",
+        help="number of differences to list, on the screen and in JSON (default: 20)",
+    )  # fmt: skip
     command.add_argument(
-        "--redact", action="store_true", help="hide user names, computer names, account IDs and secrets"
-    )
+        "--redact", action="store_true",
+        help="hide user names, computer names, account IDs, mail addresses and secrets; read the report all the same "
+        "before you share it",
+    )  # fmt: skip
     return parser
 
 

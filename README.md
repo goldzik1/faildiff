@@ -109,7 +109,7 @@ Always end it this way. A backing file that was not closed cannot be read.
 
 A CSV export works too, but it has no call stacks. It needs the columns Process Name, PID, Operation,
 Path and Result, and should also have Detail, TID, Parent PID and Command Line
-(*Options > Select Columns*).
+(*Options > Select Columns*). Do not sort it: the order of the rows counts.
 
 **Record at least three good runs and, if you can, two bad ones, alternating: good, bad, good, bad,
 good.** Start each of them from the same state. The good runs teach rundiff what is noise, and the
@@ -122,11 +122,14 @@ rundiff compare --good g1.pml g2.pml g3.pml --bad b1.pml b2.pml --process app.ex
 | Option | |
 | --- | --- |
 | `--good`, `--bad` | Logs, PML or CSV. `*` and `?` are allowed. |
-| `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. |
+| `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. Give it more than once when several programs belong together. |
 | `--include-process` | Another process to take in, such as a service that works for the program. |
 | `--json` | Also write the report as JSON, with all recorded fields of the events it names. |
 | `--top` | How many differences to list, on the screen and in JSON. The default is 20. |
-| `--redact` | Hide user names, computer names, account IDs and secrets. |
+| `--redact` | Hide user names, computer names, account IDs, mail addresses and secrets, see [Privacy](#privacy). |
+
+A name that matches no process in any log is an error, so a typo does not end in "No difference
+found". If an included process is missing in only some of the logs, the report names them.
 
 The exit code is 0 without a significant difference, 1 with one and 2 after an error. A bad run that
 ends in another way than the good ones counts as a difference, too. With fewer than three good runs
@@ -164,17 +167,31 @@ every difference gives 1, because there is nothing to rate it by.
 - Work that a service or a scheduled task does for the program is invisible without
   `--include-process`. The same goes for threads that the program starts in another process. In PML
   logs rundiff reports that they were started.
+- A CSV log says less than a PML log. It has no call sites, and without the TID column threads are not
+  compared. It holds only the first names of a directory listing and no 64-bit registry numbers
+  (REG_QWORD). Servers sometimes appear by name and sometimes by address, so one can look like two. PML
+  logs are compared by address.
 - Process Monitor keeps only the first 16 bytes of binary registry data. It writes SUCCESS for every
   network event, even when nobody answered.
 - PML files of 4 GB and more cannot be read. Speed and memory have not been measured on very large
   logs.
-- Without the TID column in a CSV log, threads are not compared.
 
 ## Privacy
 
-Logs and reports contain user names, paths and command lines. `--redact` replaces what it recognises by
-its form. It cannot know that a file name is confidential, so read a report before you share it, and do
-not attach real logs to an issue.
+Logs and reports contain user names, paths and command lines. `--redact` puts marks in their place once
+the comparison is finished, so the findings and their points stay the same.
+
+| Mark | Stands for |
+| --- | --- |
+| `<user>`, `<host>` | People and computers that the logs name: accounts, environment variables, profile folders and shares. If there are several, they are numbered, and each keeps its number in the whole report. |
+| `<sid>`, `<mail>` | Account IDs and mail addresses. |
+| `<redacted>` | Passwords, keys and tokens: registry values, environment variables and options whose name says so, logins in URLs, tokens of a known form, and the passwords that 7-Zip, RAR, MySQL, sqlcmd, curl, `net use` and `net user` take without such a name. |
+
+This is pattern matching, and it has limits. IP addresses, file names and names of companies stay, and
+so does a password that nothing announces, as in `app.exe -psecret` or
+`reg add ... /v Password /d secret`. People and computers that are called like an ordinary word
+(`admin`, `desktop`) are not replaced. So read a report before you share it, and do not attach real
+logs to an issue.
 
 ## Development
 

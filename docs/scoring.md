@@ -7,7 +7,8 @@ judgement. They are not fitted to data, and a score is not a probability.
 
 1. **Scope.** The process named with `--process` and all its descendants. In a PML log the parents
    come from the process table, never from the parent PID, because PIDs are used again. A CSV log has
-   no such table, so there the parent PID and rows such as *Process Create* have to do.
+   only the PID of the parent, so there the parent is the process that had this PID when the child
+   started.
 2. **Pairing processes.** By image name, arguments, role of the parent and order of start. When
    several processes look the same, the work they did decides before the order does. If they share
    work like the members of a pool, and jobs move between them from run to run, they are compared as
@@ -17,8 +18,10 @@ judgement. They are not fitted to data, and a score is not a probability.
    `admin` or `user`, is replaced only in the path of the profile. GUIDs, dates, hex strings and
    numbers with four or more digits are replaced only when the good runs do not agree on them, so a
    CLSID that every good run opens stays a CLSID. Random names such as `is-K3F9A.tmp` become a pattern
-   when good runs invent different ones. All of this only decides what belongs together. The Result
-   column is never changed, and the report shows the recorded text.
+   when good runs invent different ones. Servers are compared by address and port, because Process
+   Monitor finds their names only sometimes. All requests of one directory listing count as one
+   operation. All of this only decides what belongs together. The Result column is never changed, and
+   the report shows the recorded text.
 4. **Noise.** Whatever differs between the good runs is noise. An operation is *stable* when every
    good run performs it. Where the code makes up another name in every good run, a new name in the
    bad run is noise too, as long as the request ends as it usually does there.

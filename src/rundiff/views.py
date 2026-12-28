@@ -27,6 +27,7 @@ class Facts:
     fields: dict[str, dict[str, int]] = field(default_factory=dict)  # field -> value -> first event with it
     callers: set[str] = field(default_factory=set)
     names: dict[str, None] = field(default_factory=dict)  # paths behind the key, more than one only for patterns
+    requests: int = 0
 
     @property
     def spot(self) -> Spot | None:
@@ -37,10 +38,6 @@ class Facts:
     def outcomes(self) -> tuple[str, ...] | None:
         """How the operation ended each time, in order."""
         return tuple(self.spot.outcomes) if self.spot else None
-
-    @property
-    def requests(self) -> int:
-        return sum(len(spot.requests) for spot in self.spots)
 
     def turn_of(self, request: int) -> tuple[int, int]:
         """(2, 3): it is the second request for its path, and the run had asked for three paths twice by then."""
@@ -131,6 +128,7 @@ class View:
             if found is None:
                 found = facts[key] = Facts(spot.first, spot.is_bookkeeping)
             found.spots.append(spot)
+            found.requests += len(spot.requests)
             found.is_bookkeeping &= spot.is_bookkeeping
             found.names[self.run.events[spot.first].path] = None
             for result, position in spot.results.items():

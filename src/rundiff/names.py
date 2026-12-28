@@ -28,14 +28,16 @@ _RANDOM_8_3 = re.compile(
     r"[a-z0-5]{3}"
 )
 _PYTHON = re.compile(r"tmp[a-z0-9_]{8}(?P<suffix>(?:[^a-z0-9_].*)?)")  # tempfile, "_" is not a separator here
-_WILDCARD = re.compile(r"[*?]|<n>|<id>")
 _NUMBER = "<n>"  # normalize.py writes this for four or more digits that stand alone
+_OPEN = (None, _NUMBER, "<id>")  # pieces of a pattern that are not the same in all its names
+_PYTHON_LENGTH = 11  # of such a name without its suffix
 _MAX_DEPTH = 48
 _CERTAIN = 12  # with fewer sample characters, hex digits can look like a decimal number by accident
 
 _NOTHING = NumberedForms(())
 
 Tree = dict[str, "Tree"]
+Pieces = tuple[str | None, ...]
 
 
 @dataclass(slots=True)
@@ -43,6 +45,7 @@ class NamePattern:
     text: str
     expression: re.Pattern[str]
     fixed: int  # number of constant characters, a measure of how specific the pattern is
+    pieces: Pieces = ()  # the ones that all its names have, None for the others
 
     def accepts(self, name: str) -> bool:
         return self.expression.fullmatch(name) is not None
@@ -55,26 +58,35 @@ class _Node:
     names: dict[str, _Node] = field(default_factory=dict)
     numbered: NumberedForms = field(default_factory=lambda: _NOTHING)  # those of the names that contain a number
     patterns: list[tuple[NamePattern, _Node]] = field(default_factory=list)  # most specific first
-    by_start: dict[str, list[int]] = field(default_factory=dict)  # constant start of a pattern -> its positions
-    lengths: set[int] = field(default_factory=set)  # of these starts
+    by_pieces: dict[Pieces, list[int]] = field(default_factory=dict)  # pieces of a pattern -> its positions
+    forms: set[tuple[bool, ...]] = field(default_factory=set)  # which of these pieces are the same in all names
 
     def add(self, pattern: NamePattern, below: _Node) -> None:
-        start = _WILDCARD.split(pattern.text)[0]
-        self.by_start.setdefault(start, []).append(len(self.patterns))
-        self.lengths.add(len(start))
+        self.by_pieces.setdefault(pattern.pieces, []).append(len(self.patterns))
+        self.forms.add(tuple(piece is not None for piece in pattern.pieces))
         self.patterns.append((pattern, below))
 
     def find(self, name: str) -> tuple[str, _Node | None]:
-        """General form of a name and what is below it. A directory can have thousands of patterns to try."""
+        """General form of a name and what is below it."""
         if name in self.names:
             return name, self.names[name]
         if self.numbered and (form := self.numbered.find(name)):
             return form, self.names[form]
-        for position in sorted(i for length in self.lengths for i in self.by_start.get(name[:length], ())):
+        for position in self._candidates(name) if self.patterns else ():
             pattern, below = self.patterns[position]
             if pattern.accepts(name):
                 return pattern.text, below
         return name, None
+
+    def _candidates(self, name: str) -> list[int]:
+        """Patterns that have what is constant in them in common with the name. There can be thousands of others."""
+        pieces = _SEPARATORS.split(name)
+        known: list[Pieces] = [
+            tuple(piece if is_fixed else None for piece, is_fixed in zip(pieces, form))
+            for form in self.forms
+            if len(form) == len(pieces)
+        ]
+        return sorted(i for key in ((), _python_pieces(name), *known) for i in self.by_pieces.get(key, ()))
 
 
 class NamePatterns:
@@ -173,11 +185,18 @@ def _python_patterns(runs: list[list[str]]) -> list[tuple[NamePattern, list[set[
         for name in names:
             if match := _PYTHON.fullmatch(name):
                 by_suffix.setdefault(match["suffix"], [set() for _ in runs])[run].add(name)
-    return [
-        (NamePattern(f"tmp*{suffix}", re.compile(rf"tmp[a-z0-9_]{{8}}{re.escape(suffix)}"), 3 + len(suffix)), members)
-        for suffix, members in by_suffix.items()
-        if sum(map(bool, members)) > 1
-    ]
+    found = []
+    for suffix, members in by_suffix.items():
+        if sum(map(bool, members)) > 1:
+            expression = re.compile(rf"tmp[a-z0-9_]{{8}}{re.escape(suffix)}")
+            pieces = _python_pieces(next(name for names in members for name in names))
+            found.append((NamePattern(f"tmp*{suffix}", expression, 3 + len(suffix), pieces), members))
+    return found
+
+
+def _python_pieces(name: str) -> Pieces:
+    """An even number of pieces, so that they are never taken for those of another pattern."""
+    return None, name[_PYTHON_LENGTH:]
 
 
 def _pattern(key: Sequence[str | None], runs: list[dict[str, list[str]]], *, is_temporary: bool) -> NamePattern | None:
@@ -199,7 +218,8 @@ def _pattern(key: Sequence[str | None], runs: list[dict[str, list[str]]], *, is_
         text += f"{prefix}*"
         expression += re.escape(prefix) + wild
         fixed += len(prefix)
-    return NamePattern(text, re.compile(with_examples(expression)), fixed)
+    pieces = tuple(None if piece in _OPEN else piece for piece in key)
+    return NamePattern(text, re.compile(with_examples(expression)), fixed, pieces)
 
 
 def _split_prefix(samples: list[str]) -> tuple[str, list[str]]:

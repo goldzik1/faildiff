@@ -120,7 +120,24 @@ def test_number_with_fewer_digits_in_thousands_of_names() -> None:
     assert perf_counter() - start < 5
 
 
-@pytest.mark.parametrize("form", [r"{random}\file{number}.bin", "item{number}-{random}.tmp"])
+@pytest.mark.parametrize("number", ["812", "81234", "0"])
+def test_number_in_an_invented_name_can_have_fewer_digits(number: str) -> None:
+    patterns = NamePatterns([["job-<n>-k3f9a.tmp"], ["job-<n>-z81xq.tmp"], ["job-<n>-m4p7t.tmp"]])
+    assert patterns.learned == ["job-<n>-*.tmp"]
+    name = f"job-{number}-w5r8y.tmp"
+    assert patterns(name) == (name if number == "0" else "job-<n>-*.tmp")
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        r"{random}\file{number}.bin",
+        "item{number}-{random}.tmp",
+        "{random}-item{number}.obj",
+        "lib-{random}-item{number}.tmp",
+        "tmp{random}-item{number}.txt",
+    ],
+)
 def test_thousands_of_invented_names_in_one_folder(form: str) -> None:
     """A build does that. Trying every name with every folder or with every pattern would take far too long."""
     source = random.Random(1)

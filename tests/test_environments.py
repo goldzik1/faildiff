@@ -4,14 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from time import perf_counter
 
 import pytest
 
 from conftest import Lab
+from rundiff.aliases import find_aliases
 from rundiff.report.content import Report
 from synth import PC, VM, Capture, Machine, play, reads, runs, script
 
 BEFORE, AFTER = reads(20, "before"), reads(20, "after")
+LETTERS = str.maketrans("0123456789", "abcdefghij")
 
 
 def conditions(report: Report) -> dict[str, tuple[list[str], list[str]]]:
@@ -139,6 +142,28 @@ def test_folder_named_after_a_version(lab: Lab) -> None:
     assert main.good and main.bad
     assert (main.good.path, main.bad.path) == (r"C:\Vendor\1.2.0\9.dll", r"C:\Vendor\1.3.0\9.dll")
     assert conditions(report)["Name in 10 paths"] == ([r"C:\Vendor\1.2.0"], [r"C:\Vendor\1.3.0"])
+
+
+def test_folder_with_the_same_content_counts_more_than_a_similar_one() -> None:
+    good = [r"C:\Acme\1.2\a.dll", r"C:\Acme\1.2\b.dll"]
+    bad = [r"C:\Acme\1.3\a.dll", r"C:\Acme\1.4\a.dll", r"C:\Acme\1.4\b.dll"]
+    assert [(alias.good, alias.bad) for alias in find_aliases(good, good, bad)] == [(r"C:\Acme\1.2", r"C:\Acme\1.4")]
+
+
+@pytest.mark.parametrize("is_equal", [True, False])
+def test_thousands_of_folders_with_other_numbers(is_equal: bool) -> None:
+    """A program works through a batch of orders, and the next day through another one. Only equal ones are paired."""
+
+    def orders(first: int) -> list[str]:
+        words = [str(number if is_equal else first + number).translate(LETTERS) for number in range(3000)]
+        names = [("header.xml", "lines.xml", f"{word}.pdf") for word in words]
+        return [rf"C:\Orders\{first + number}\{name}" for number in range(3000) for name in names[number]]
+
+    start = perf_counter()
+    aliases = find_aliases(orders(10_000), orders(10_000), orders(70_000))
+    expected = [(rf"C:\Orders\{10_000 + number}", rf"C:\Orders\{70_000 + number}") for number in range(3000)]
+    assert [(alias.good, alias.bad) for alias in aliases] == (expected if is_equal else [])
+    assert perf_counter() - start < 2
 
 
 def test_other_name_of_the_same_form_is_shown_as_recorded(lab: Lab) -> None:

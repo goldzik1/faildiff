@@ -31,6 +31,7 @@ _JOINED = re.compile(r"#(?:[-_. ]?#)+")
 _GLOBAL_IDS = re.compile(r"\\(?:clsid|interface|typelib|appid|component categories|activatableclasses)(?:\\|$)")
 
 _SAME_CONTENT = 0.5
+_MAX_PAIRS = 250_000  # to compare one by one
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,13 +84,30 @@ def _pair(lost: Tree, gained: Tree) -> list[tuple[str, str]]:
     for a, b in pairs:
         del mine[a], theirs[b]
     by_form = _by_form(theirs, _WEAK)
+    for form, names in _by_form(mine, _WEAK).items():
+        partners = by_form.get(form, [])
+        pairs += _pair_by_content(_contents(mine, names), _contents(theirs, partners))
+    return pairs
+
+
+def _pair_by_content(mine: dict[str, frozenset[str]], theirs: dict[str, frozenset[str]]) -> list[tuple[str, str]]:
+    """Names with the same content first, then the most similar ones. There can be thousands on both sides."""
+    pairs = []
+    by_content: dict[frozenset[str], list[str]] = {}
+    for b in reversed(theirs):
+        by_content.setdefault(theirs[b], []).append(b)
+    for a, content in list(mine.items()):
+        if same := by_content.get(content):
+            pairs.append((a, same.pop()))
+    for a, b in pairs:
+        del mine[a], theirs[b]
+    if len(mine) * len(theirs) > _MAX_PAIRS:
+        return pairs
     candidates = sorted(
         (-likeness, a, b)
-        for form, names in _by_form(mine, _WEAK).items()
-        for a in names
-        if mine[a]  # nothing below it, so nothing to compare
-        for b in by_form.get(form, ())
-        if (likeness := _likeness(mine[a], theirs[b])) >= _SAME_CONTENT
+        for a, content in mine.items()
+        for b, other in theirs.items()
+        if (likeness := _likeness(content, other)) >= _SAME_CONTENT
     )
     for _, a, b in candidates:
         if a in mine and b in theirs:
@@ -107,14 +125,22 @@ def _by_form(names: Iterable[str], pattern: re.Pattern[str]) -> dict[str, list[s
     return forms
 
 
+def _contents(tree: Tree, names: Iterable[str]) -> dict[str, frozenset[str]]:
+    """What lies directly below each name. The ones with nothing below them are left out: nothing can be compared."""
+    return {name: _content(tree[name]) for name in names if tree[name]}
+
+
+def _content(tree: Tree) -> frozenset[str]:
+    return frozenset(_WEAK.sub("#", name) for name in tree)
+
+
 def _compatible(a: Tree, b: Tree) -> bool:
-    return not a or not b or _likeness(a, b) > 0
+    return not a or not b or _likeness(_content(a), _content(b)) > 0
 
 
-def _likeness(a: Tree, b: Tree) -> float:
-    """Share of names directly below that both have."""
-    mine, theirs = ({_WEAK.sub("#", name) for name in tree} for tree in (a, b))
-    return len(mine & theirs) / min(len(mine), len(theirs)) if mine and theirs else 0.0
+def _likeness(mine: frozenset[str], theirs: frozenset[str]) -> float:
+    """Share of the names that both have. Neither side is empty."""
+    return len(mine & theirs) / min(len(mine), len(theirs))
 
 
 def _size(tree: Tree) -> int:

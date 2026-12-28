@@ -181,7 +181,8 @@ belong to this list:
   `report-2024.xlsx` and `report-2025.xlsx`. If exactly one name of this form is gone from a folder and
   exactly one is new there, both count as the same place. With a shorter number, as in `1.2.0` and
   `1.3.0`, this holds only for folders and keys that have at least half of their content in common. A
-  file `setup-1.3.0.msi` is another file than `setup-1.2.0.msi`. Servers and COM objects (`CLSID`,
+  file `setup-1.3.0.msi` is another file than `setup-1.2.0.msi`. If there are more than about 500 such
+  folders on each side, only those with equal content are paired. Servers and COM objects (`CLSID`,
   `Interface`, `TypeLib`, `AppID`) are not paired: another address, port or GUID is a difference.
 - **Files changed before the bad run.** The size of a file can stay the same when somebody edits it.
   If it had one time of last change in all good runs and has another in the bad run, it is listed.

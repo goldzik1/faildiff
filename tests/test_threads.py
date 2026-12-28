@@ -5,13 +5,34 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import replace
+from time import perf_counter
 
 import pytest
 
 from conftest import Lab
+from rundiff.loading import load_runs
+from rundiff.prepare import Prepared
+from rundiff.scope import Selection
+from rundiff.seqdiff import Sequences
+from rundiff.views import Lens
 from synth import PC, Capture, play, reads, runs, script
 
 LICENCE = r"C:\Acme\licence.dat"
+
+
+def test_thousands_of_temporary_files_and_an_early_end(lab: Lab) -> None:
+    """They share one name with a pattern. Looking through all of them for each missing step would take minutes."""
+
+    def app(log: Capture, *, files: int = 2000) -> None:
+        names = [rf"C:\Temp\acm{log.random.getrandbits(32):08x}.tmp" for _ in range(files)]
+        script(*((step, name) for name in names for step in ("CreateFile", "WriteFile", "ReadFile")))(log)
+
+    paths = lab.save([*runs(app), play(app, 9, files=900)])
+    logs = [Prepared(run) for run in load_runs(paths, Selection(("app.exe",)))]
+    sequences = Sequences(Lens(logs[:3], logs[3:]))
+    start = perf_counter()
+    assert [(found.changes[0].good, found.changes[0].bad) for found in sequences.shortened()] == [(["6004"], ["2704"])]
+    assert perf_counter() - start < 0.5
 
 
 def test_thread_that_dies_early_is_still_paired(lab: Lab) -> None:

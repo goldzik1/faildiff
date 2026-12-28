@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 
 from .details import NAME_LISTS, NOT_THERE, is_answer, is_failure, outcome
 from .differences import Difference, FieldChange, Kind, Weight
 from .identity import Key
+from .model import whole_number
 from .noise import Noise
-from .normalize import in_known_form
+from .normalize import VOLATILE, forms_of
 from .seqdiff import Sequences
 from .views import Facts, Lens, View
 
 _STRENGTH = {weight: place for place, weight in enumerate(Weight)}
 _PROGRAM_FILES = (".exe", ".dll", ".sys", ".ps1", ".bat", ".cmd", ".vbs", ".js", ".hta", ".scr", ".com", ".msi", ".lnk")
+_VARIES = re.compile(rf"[*?]|{VOLATILE}")
+_SIZES = ("EndOfFile", "Length")
+_FAR_SMALLER = 10  # times
 _SEARCH_STEP = 8  # requests in one folder before the same file is looked for in the next one
 
 
@@ -27,7 +32,7 @@ class SetComparison:
         self._sequences = sequences
         self._with_details = with_details
         self.partial = 0  # differences that only some bad runs show
-        self.hidden = set(lens.invented)  # new names that were recognised as noise
+        self.hidden = dict(lens.invented)  # new names that were recognised as noise -> as recorded
         self.found: list[Difference] = []
         self.bookkeeping: list[Difference] = []  # done by Windows around every start, not ranked
         good_roles = [set(view.cast.values()) for view in lens.good]
@@ -62,7 +67,7 @@ class SetComparison:
 
     def _new(self, key: Key, bad: list[Facts]) -> Difference | None:
         if all(self._noise.hides(key, view) for view in self._lens.bad if key in view.facts):
-            self.hidden.add(key.path)
+            self.hidden.setdefault(key.path, next(iter(bad[0].names)))
             return None
         if len(bad) < len(self._lens.bad):
             self.partial += 1
@@ -71,8 +76,8 @@ class SetComparison:
         return self._difference(Kind.NEW, Weight.FAILED if failed else Weight.NEW, key)
 
     def _more_names(self, key: Key, bad: list[Facts]) -> Difference | None:
-        """A learned pattern such as *.exe must not swallow one program file more than usual."""
-        if not key.path.endswith(_PROGRAM_FILES) or "*" not in key.path:
+        """A form such as *.exe or agent-<n>.exe must not swallow one program file more than usual."""
+        if not key.path.endswith(_PROGRAM_FILES) or not _VARIES.search(key.path):
             return None
         usual = self._noise.most_names(key)
         if any(len(facts.names) <= usual for facts in bad):
@@ -185,19 +190,23 @@ class SetComparison:
         changed: list[tuple[str, set[str], set[str]]] = []
         unasked: list[tuple[str, set[str], list[int]]] = []
         for name in sorted(good.fields, key=lambda name: not is_answer(key.operation, name)):
-            always, ever = self._noise.values(key, name)
-            values = [facts.fields.get(name) for facts in bad]
-            if not always or not all(values):
+            known = self._noise.values(key, name)
+            always, ever = known.always, known.ever
+            if not always or not all(facts.fields.get(name) for facts in bad):
                 continue
             # A new value is usual then. That a value which every good run got does not come at all is not.
             varies = always != ever and (name, key.operation) not in NAME_LISTS
-            found = [in_known_form(v.keys(), ever) for v in values if v]
+            found = [set(known.first_events(facts.fields[name])) for facts in bad]
             lost = always.difference(*found)
             gained = set() if varies else set.intersection(*found) - ever
             if not lost and not gained:
                 self.partial += any(always - v or (v - ever and not varies) for v in found)
+                if known.vary:
+                    yield self._far_smaller(key, name)
                 continue
-            firsts = [] if gained else [_first(facts.fields[name], lost) for facts in self._noise.facts(key)]
+            firsts = []
+            if not gained:
+                firsts = [_first(known.first_events(f.fields[name]), lost) for f in self._noise.facts(key)]
             if firsts and self._stops_asking(key, bad, firsts):
                 unasked.append((name, lost, firsts))
             else:
@@ -209,27 +218,46 @@ class SetComparison:
             name, lost, gained = changed[0]
             weight = Weight.ANSWER if is_answer(key.operation, name) else Weight.REQUEST
             difference = self._difference(Kind.DETAIL_CHANGED, weight, key)
-            self._show(difference, good.fields[name], lost, bad[0].fields[name], gained)
+            known = self._noise.values(key, name)
+            values = [known.first_events(facts.fields[name]) for facts in (good, bad[0])]
+            self._show(difference, values[0], lost, values[1], gained)
             difference.changes = [self._field_change(key, name, lost) for name, lost, _ in changed]
             yield difference
 
+    def _far_smaller(self, key: Key, name: str) -> Difference | None:
+        """Any other size is usual here, but not one far below those of all good runs: a page that only says 404."""
+        if name not in _SIZES or not is_answer(key.operation, name):
+            return None
+        views = [*self._lens.good, *self._lens.bad]
+        sizes = [largest for view in views if (largest := _largest(view, key, name))]
+        runs = self._noise.runs
+        if len(sizes) < len(views) or max(sizes[runs:])[0] * _FAR_SMALLER >= min(sizes[:runs])[0]:
+            return None
+        difference = self._difference(Kind.DETAIL_CHANGED, Weight.ANSWER, key)
+        (usual, difference.good_event), (size, difference.bad_event) = (
+            sizes[self._lens.good.index(self._lens.reference)],
+            sizes[runs],
+        )
+        difference.changes = [FieldChange(name, [str(usual)], [str(size)])]
+        return difference
+
     def _field_change(self, key: Key, name: str, lost: Set[str]) -> FieldChange:
-        reference, bad = self._lens.reference, self._lens.bad
-        _, ever = self._noise.values(key, name)
-        got = in_known_form(set().union(*(view.facts[key].fields[name] for view in bad)), ever)
-        same = set() if (name, key.operation) in NAME_LISTS else got & ever
-        texts = [(lost, [reference]), (got - ever, bad), (same, [reference, *bad, *self._lens.good])]
+        known, bad = self._noise.values(key, name), self._lens.bad
+        got = set().union(*(known.first_events(view.facts[key].fields[name]) for view in bad))
+        same = set() if (name, key.operation) in NAME_LISTS else got & known.ever
+        texts = [(lost, [self._lens.reference]), (got - known.ever, bad), (same, bad)]
         return FieldChange(name, *(self._recorded(key, name, wanted, views) for wanted, views in texts))
 
     def _recorded(self, key: Key, name: str, wanted: Set[str], views: Sequence[View]) -> list[str]:
-        """The text in the logs behind normalized values of a Detail field, in log order."""
+        """The text in the logs behind values of a Detail field, in log order."""
         found: dict[str, str] = {}
         for view in views:
             values = view.facts[key].fields[name]
-            for position in sorted({values[value] for value in wanted & values.keys()}):
+            forms = {value: form for value, form in forms_of(values, wanted).items() if form in wanted}
+            for position in sorted({values[value] for value in forms}):
                 for value, text in view.data(position, name, self._lens):
-                    if value in wanted:
-                        found.setdefault(value, text)
+                    if value in forms:
+                        found.setdefault(forms[value], text)
         return list(found.values())
 
     def _stops_asking(self, key: Key, bad: list[Facts], firsts: Sequence[int]) -> bool:
@@ -398,6 +426,16 @@ def _outcomes(results: Iterable[str]) -> set[str]:
 
 def _file_name(key: Key) -> str:
     return key.path.rpartition("\\")[2]
+
+
+def _largest(view: View, key: Key, name: str) -> tuple[int, int] | None:
+    """The largest size that a run got for a file, with the first event that tells it. None for several files."""
+    spot, events = view.facts[key].spot, view.run.events
+    if spot is None:
+        return None
+    sizes = [(whole_number((events[event].detail or {}).get(name, "")), event) for event in spot.requests]
+    known = [(size, event) for size, event in sizes if size is not None]
+    return max(known, key=lambda pair: pair[0], default=None)
 
 
 def _first(positions: Mapping[str, int], wanted: Iterable[str]) -> int:

@@ -271,6 +271,28 @@ def test_every_request_that_gets_other_data_is_marked(lab: Lab, csv: bool) -> No
     assert [line.mark for line in main.context if line.path == BIOS] == ["!", " ", "!"]
 
 
+def test_short_number_that_never_changes(lab: Lab) -> None:
+    """Next to it stands a number that is another one in every run. So only the first one can tell something."""
+
+    def app(log: Capture, *, limit: str = "812", number: int = 0) -> None:
+        other = query(BLOB, number or log.random.randrange(10_000, 99_999))
+        script(*BEFORE, query(BLOB, limit), other, *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 8, number=77)).differences == 0
+    assert lab.compare(runs(app), play(app, 9, limit="640")).items[0].path == BLOB
+
+
+def test_number_with_fewer_digits_is_no_other_data(lab: Lab) -> None:
+    """Only the first of two answers is another one. The second is a number that is different in every run."""
+
+    def app(log: Capture, *, maker: str = "ALASKA", number: int = 0) -> None:
+        read = query(BIOS, maker), query(BIOS, number or log.random.randrange(10_000, 99_999))
+        script(*BEFORE, *read, *AFTER)(log)
+
+    main = lab.compare(runs(app), play(app, 9, maker="VBOX", number=812)).items[0]
+    assert [line.mark for line in main.context if line.path == BIOS] == ["!", " "]
+
+
 def test_long_data_behind_an_intermediate_status(lab: Lab) -> None:
     """More than 144 bytes need a second request. The status of the first one must not hide the other data."""
     good = script(*BEFORE, query(BIOS, r"C:\Acme\plugins"), *AFTER)
@@ -336,3 +358,25 @@ def test_environment_and_arguments_are_conditions_not_differences(lab: Lab) -> N
         "Environment variable ACME_DEBUG": (["(not set)"], ["1"]),
         "Environment variable ACME_HOME": ([r"C:\Acme"], ["(not set)"]),
     }
+
+
+@pytest.mark.parametrize("numbers", [(15000, 23000, 31000), (812, 23000, 31000), (15000, 23000, 950)])
+def test_zero_where_every_run_has_another_number(lab: Lab, numbers: tuple[int, ...]) -> None:
+    """The count of digits means nothing there, but 0 often says that there is nothing."""
+
+    def app(log: Capture, *, number: int) -> None:
+        script(*BEFORE, query(BLOB, number), *AFTER)(log)
+
+    good = [play(app, seed, number=number) for seed, number in enumerate(numbers, 1)]
+    assert lab.compare(good, play(app, 8, number=77)).differences == 0
+    summary = lab.compare(good, play(app, 9, number=0)).items[0].summary
+    assert summary == f"RegQueryValue {BLOB}: Data is 0 instead of {numbers[0]}."
+
+
+def test_answer_that_is_left_stands_in_the_bad_log(lab: Lab) -> None:
+    def app(log: Capture, *, first: str = "ready", number: int = 0) -> None:
+        second = query(BLOB, number or log.random.randrange(10_000, 99_999))
+        script(*BEFORE, query(BLOB, first) if first else second, second, *AFTER)(log)
+
+    summary = lab.compare(runs(app), play(app, 9, first="", number=812)).items[0].summary
+    assert summary == f"RegQueryValue {BLOB}: Data is never ready, only 812."

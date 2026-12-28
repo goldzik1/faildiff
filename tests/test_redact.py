@@ -416,6 +416,19 @@ def test_marks_next_to_events_do_not_depend_on_redaction(lab: Lab) -> None:
     assert marks[0].count("!") == 2
 
 
+def test_name_that_was_taken_for_noise(lab: Lab) -> None:
+    """The report lists it, so it can tell whose folder it is in."""
+    names = {"run1": "letter", "run2": "plan", "run3": "taxes 2026", "run9": "offer"}
+
+    def app(log: Capture) -> None:
+        document = rf"{OWNER.profile}\Documents\{names[log.label[:4]]}.docx"
+        script(*reads(10), ("CreateFile", document, {"at": 0x1700}), *reads(10, "after"))(log)
+
+    report = lab.compare(runs(app, on=OWNER), play(app, 9, on=OWNER), redact=True)
+    assert report.noise.hidden_new_names == [r"C:\Users\<user>\Documents\offer.docx"]
+    assert "Kowalska" not in output(report)
+
+
 @pytest.mark.parametrize("bad", [["ACCESS DENIED"], ["SUCCESS", "SUCCESS"]], ids=["changed", "not repeated"])
 def test_results_are_never_touched(lab: Lab, bad: list[str]) -> None:
     """Even if a user is called like a part of them."""

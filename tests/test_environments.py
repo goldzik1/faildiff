@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import replace
 from time import perf_counter
+from typing import Any
 
 import pytest
 
@@ -136,6 +137,28 @@ def test_good_runs_from_two_computers_or_accounts(lab: Lab, name: str) -> None:
     assert (len(known), len(new)) == (2, 1)
     assert "divergence" not in report.items[0].points
     assert report.items[0].confidence == "medium"
+
+
+@pytest.mark.parametrize("name", ["Windows", "Integrity", "Program build", "Architecture"])
+def test_what_else_makes_early_changes_expected(lab: Lab, name: str) -> None:
+    """The good runs differ in it as well, except for the architecture, of which there are only two."""
+    machines = {
+        "Windows": [replace(PC, build=build) for build in (19045, 22631, 26100)],
+        "Integrity": [replace(PC, integrity=level) for level in ("Medium", "High", "Low")],
+    }.get(name, [PC] * 3)
+    versions = ("1.0", "1.1", "1.2") if name == "Program build" else ("1.0",) * 3
+
+    def app(log: Capture, *, version: str, theme: str = "light", is_64bit: bool = True) -> None:
+        early = ("RegQueryValue", r"HKLM\Software\Vendor\Theme", {"Type": "REG_SZ", "Data": theme})
+        rest = AFTER if theme == "light" else []
+        script(early, *reads(60), *rest, version=version, is_64bit=is_64bit)(log)
+
+    good = [play(app, seed, on=machines[n], version=versions[n]) for seed, n in ((1, 0), (2, 1), (3, 0))]
+    bad = play(app, 9, on=machines[2], version=versions[2], theme="dark", is_64bit=name != "Architecture")
+    report = lab.compare(good, bad)
+    known, new = conditions(report)[name]
+    assert (len(known), len(new)) == (1 if name == "Architecture" else 2, 1)
+    assert "divergence" not in report.items[0].points
 
 
 def test_program_in_another_folder_under_another_name(lab: Lab) -> None:
@@ -286,6 +309,43 @@ def test_day_in_a_file_name(lab: Lab) -> None:
     assert lab.compare(runs(app, day="20261210"), play(app, 9, day="20261211")).differences == 0
 
 
+@pytest.mark.parametrize("csv", [False, True], ids=["PML", "CSV"])
+@pytest.mark.parametrize("form", ["202612{day}_{time}", "2026-12-{day}-{number}", "{day}.12.2026 {time}"])
+def test_time_stamp_from_another_day(lab: Lab, form: str, csv: bool) -> None:
+    """The good runs have the day in common, because one was made right after the other. That says nothing."""
+
+    def app(log: Capture, *, day: int = 27, goes_on: bool = True) -> None:
+        time = "".join(str(log.random.randrange(10, limit)) for limit in (24, 60, 60))
+        file = rf"C:\Acme\logs\run {form.format(day=day, time=time, number=log.random.randrange(100, 30_000))}.log"
+        program = log.start()
+        for operation, path in (*BEFORE, ("CreateFile", file), ("WriteFile", file)):
+            program.main.do(operation, path)
+        program.main.do("QueryDirectory", r"C:\Acme\logs", names=["readme.txt", file.rpartition("\\")[2]])
+        program.main.do("RegSetValue", r"HKCU\Software\Acme\Last log", Type="REG_SZ", Data=file)
+        viewer = log.start(r"C:\Acme\viewer.exe", f'--open "{file}"', by=program)
+        viewer.main.do("ReadFile", r"C:\Acme\viewer.ini")
+        viewer.exit()
+        for operation, path in AFTER if goes_on else ():
+            program.main.do(operation, path)
+        program.exit()
+
+    *good, calm, stops = lab.save([*runs(app), play(app, 8, day=28), play(app, 9, day=28, goes_on=False)], csv=csv)
+    assert lab.compare(good, calm).differences == 0
+    assert lab.compare(good, stops).items[0].path == AFTER[0][1]
+
+
+def test_number_behind_a_date_that_all_runs_have(lab: Lab) -> None:
+    """These are the parts of one release. They do not get mixed up although each name has the form of a time stamp."""
+    parts = [rf"C:\Acme\cache\release_20261201_{number:04}.bin" for number in range(1, 5)]
+
+    def app(log: Capture, *, without: str = "") -> None:
+        script(*BEFORE, *(("ReadFile", part) for part in parts if part != without), *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 8)).differences == 0
+    report = lab.compare(runs(app), play(app, 9, without=parts[2]))
+    assert [(item.kind, item.path) for item in report.items] == [("MISSING", parts[2])]
+
+
 def test_another_class_id_is_another_object(lab: Lab) -> None:
     """Under CLSID a GUID names a public class. Pairing two of them would hide the difference."""
 
@@ -374,3 +434,26 @@ def test_dll_of_another_build_is_named(lab: Lab) -> None:
     assert "version 2.0" in good[0]
     assert "version 3.0" in bad[0]
     assert conditions(report)["Windows DLLs"][0] == ["2 files"]
+
+
+@pytest.mark.parametrize("place", ["listing", "registry", "command line", "command line without quotes"])
+def test_other_version_folder_in_an_answer(lab: Lab, place: str) -> None:
+    """The name of the folder is a condition. That the same name occurs in some data is no difference either."""
+
+    def app(log: Capture, *, version: str = "1.2.0") -> None:
+        parent = r"C:\Program Files\Acme"
+        home = rf"{parent}\{version}"
+        answers: dict[str, list[tuple[Any, ...]]] = {
+            "listing": [("QueryDirectory", parent, {"names": [version, "readme.txt"]})],
+            "registry": [("RegQueryValue", r"HKLM\Software\Acme\Home", {"Type": "REG_SZ", "Data": home})],
+        }
+        asks = answers.get(place, [])
+        files = [("CreateFile", rf"{home}\{name}.dll") for name in "abcd"]
+        script(*BEFORE, *asks, *files, *AFTER, status=None)(log)
+        if not asks:
+            line = f'--home "{home}" --log="{home}\\app.log"'
+            line = line.replace('"', "") if place.endswith("without quotes") else line
+            log.start(r"C:\Acme\helper.exe", line, by=log.programs[1]).exit()
+
+    report = lab.compare(runs(app), play(app, 9, version="1.3.0"))
+    assert (report.differences, list(conditions(report))) == (0, ["Name in 4 paths"])

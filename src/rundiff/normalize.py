@@ -16,7 +16,7 @@ Raw strings are never changed. Everything here produces keys for matching.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -26,7 +26,8 @@ from .model import Run, whole_number
 
 class Token(NamedTuple):
     kind: str
-    literal: str
+    text: str
+    literal: str  # what the good runs must agree on for the text to stay
 
 
 Masked = tuple[str | Token, ...]
@@ -39,7 +40,9 @@ _TOKENS = re.compile(
     r"""
     (?P<guid>(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f]))
   | (?P<package>s-1-15-[23](?:-[0-9]+)+)
-  | (?P<date>(?<![0-9])(?:19|20)[0-9]{2}(?P<sep>[-_.]?)(?:0[1-9]|1[0-2])(?P=sep)(?:0[1-9]|[12][0-9]|3[01])
+  | (?P<date>(?<![0-9])
+        (?:(?:19|20)[0-9]{2}(?P<sep>[-_.]?)(?:0[1-9]|1[0-2])(?P=sep)(?:0[1-9]|[12][0-9]|3[01])
+          |(?:0[1-9]|[12][0-9]|3[01])(?P<mark>[-_.])(?:0[1-9]|[12][0-9]|3[01])(?P=mark)(?:19|20)[0-9]{2})
         # Digits behind a separator are a number of their own. They could be a process ID as well as a time.
         (?:t?[0-2][0-9][0-5][0-9](?:[0-5][0-9])?|[-_ t.]?[0-2][0-9][-_.:][0-5][0-9](?:[-_.:][0-5][0-9])?)?(?![0-9]))
   | (?P<tmp>(?<![^\\])(?:~df|[a-z]{1,3})(?=[0-9a-f]*[0-9])[0-9a-f]{1,16}(?=\.tmp(?![^\\])))
@@ -50,6 +53,7 @@ _TOKENS = re.compile(
     """,
     re.VERBOSE,
 )
+_BEHIND_DATE = re.compile(r"[-_. ]?[0-9]+")
 _NUMBERS = re.compile(r"(<n>|<id>|(?<![0-9a-z])(?:(?:(?<!>)-)?[0-9]+|(?=[a-f]*[0-9])[0-9a-f]{4,7})(?![0-9a-z]))")
 _EXAMPLES = {
     "<n>": re.compile("<n>|-?0*[1-9][0-9]*"),
@@ -83,8 +87,8 @@ _BITNESS = (
 
 
 def render(masked: Masked, constants: frozenset[str]) -> str:
-    """Build the key. Tokens listed in `constants` keep their literal text."""
-    texts = (p if isinstance(p, str) else p.literal if p.literal in constants else f"<{p.kind}>" for p in masked)
+    """Build the key. Tokens listed in `constants` keep their text."""
+    texts = (p if isinstance(p, str) else p.text if p.literal in constants else f"<{p.kind}>" for p in masked)
     return "".join(texts)
 
 
@@ -133,14 +137,29 @@ class NumberedForms:
 def with_examples(expression: str) -> str:
     """A regular expression for a form with `<n>` or `<id>`, changed to fit the examples as well."""
     for mark, examples in _EXAMPLES.items():
-        expression = expression.replace(mark, f"(?:{examples.pattern})")
+        expression = expression.replace(mark, f"(?>{examples.pattern})")
     return expression
 
 
-def in_known_form(values: AbstractSet[str], known: AbstractSet[str]) -> set[str]:
-    """The values of a bad run. One that is another example of a known form is replaced by that form."""
-    forms = NumberedForms(known if values - known else ())
-    return {value if value in known else forms.find(value) or value for value in values}
+def forms_of(values: Collection[str], known: AbstractSet[str]) -> dict[str, str]:
+    """The form of each value: a known one that it is another example of, or else the value itself."""
+    forms = NumberedForms(() if all(value in known for value in values) else known)
+    return {value: value if value in known else forms.find(value) or value for value in values}
+
+
+def common_form(values: Iterable[str]) -> str:
+    """`job-<n>` for `job-812`, `job-7` and `job-95`. Empty when the values differ in anything but such numbers."""
+    first, *others = [_NUMBERS.split(value) for value in values]
+    if any(parts[::2] != first[::2] for parts in others):
+        return ""
+    form = list(first)
+    for place in range(1, len(first), 2):
+        numbers = {parts[place] for parts in (first, *others)}
+        if len(numbers) > 1:
+            if not all(map(_EXAMPLES["<n>"].fullmatch, numbers)):
+                return ""
+            form[place] = "<n>"
+    return "".join(form)
 
 
 def arguments(command_line: str) -> str:
@@ -247,7 +266,10 @@ class Normalizer:
         parts: list[str | Token] = []
         end = 0
         for match in _TOKENS.finditer(text):
-            parts += [text[end : match.start()], Token(match.lastgroup or "", match.group())]
+            kind, found = match.lastgroup or "", match.group()
+            # A time or a process ID behind a date makes it the day of this run. Tomorrow it will be another one.
+            behind = _BEHIND_DATE.match(text, match.end()) if kind == "date" else None
+            parts += [text[end : match.start()], Token(kind, found, found + behind.group() if behind else found)]
             end = match.end()
         parts.append(text[end:])
         return tuple(part for part in parts if part)

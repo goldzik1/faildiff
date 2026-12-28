@@ -39,7 +39,7 @@ class Analysis:
     entries: list[Entry]  # best first
     bookkeeping: list[Difference]  # done by Windows around every start, not ranked
     partial: int  # differences that only some of the bad runs show
-    hidden: int  # new names that were recognised as noise
+    hidden: list[str]  # new names that were recognised as noise, as recorded
 
     @property
     def differences(self) -> list[Difference]:
@@ -102,7 +102,7 @@ def analyse(good: Sequence[Prepared], bad: Sequence[Prepared], baseline: Baselin
         entries=rank(lens, noise, sequences, timeline, found, baseline),
         bookkeeping=sets.bookkeeping,
         partial=sets.partial,
-        hidden=len(sets.hidden),
+        hidden=list(sets.hidden.values()),
     )
 
 

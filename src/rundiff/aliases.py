@@ -21,11 +21,14 @@ from .normalize import VOLATILE
 # Forms that identify an object, so one alone is enough to pair two names.
 _STRONG = re.compile(
     VOLATILE + r"|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:19|20)\d\d([-_.]?)[01]\d\1[0-3]\d(?!\d)"
+    r"|(?<!\d)[0-3]\d([-_.])[0-3]\d\2(?:19|20)\d\d(?!\d)"
     r"|(?<![0-9a-z])(?=[a-f]*\d)[0-9a-f]{8,}(?![0-9a-z])|(?<!\d)\d{4,}(?!\d)"
 )
 # Any number. Such names are paired only when the same things lie below them.
 _WEAK = re.compile(rf"{_STRONG.pattern}|\d+")
 _JOINED = re.compile(r"#(?:[-_. ]?#)+")
+_ROOT = re.compile(r"(?<![0-9a-z<])(?:[a-z]:|<[a-z]+>|\\|hk[a-z]+)\\")  # begins a path in a longer text
+_NAME_END = re.compile(r'[\\\s",;]|$')
 
 # A GUID here names a public class or interface. Another GUID is another object, not another machine.
 _GLOBAL_IDS = re.compile(r"\\(?:clsid|interface|typelib|appid|component categories|activatableclasses)(?:\\|$)")
@@ -63,6 +66,7 @@ class Renamer:
 
     def __init__(self, names: Mapping[str, str]):
         self._names = names
+        self._longest = max(map(len, names), default=0)
 
     def __call__(self, path: str) -> str:
         head = path
@@ -71,6 +75,19 @@ class Renamer:
                 return known + path[len(head) :]
             head = head.rpartition("\\")[0]
         return path
+
+    def in_text(self, text: str) -> str:
+        """For a value with paths in it, such as a command line."""
+        parts, done = [], 0
+        for root in _ROOT.finditer(text):
+            start = root.start()
+            ends = [end.start() for end in _NAME_END.finditer(text, root.end(), start + self._longest + 1)]
+            for end in reversed(ends if start >= done else ()):
+                if (known := self._names.get(text[start:end])) is not None:
+                    parts += [text[done:start], known]
+                    done = end
+                    break
+        return "".join((*parts, text[done:]))
 
 
 def _pair(lost: Tree, gained: Tree) -> list[tuple[str, str]]:

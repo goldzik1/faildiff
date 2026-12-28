@@ -52,6 +52,12 @@ def test_reason_says_what_follows(lab: Lab, lost: int, new: int, text: str) -> N
     assert reasons["divergence"] == f"from here on, {text}"
 
 
+def test_missing_step_counts_among_what_never_happens(lab: Lab) -> None:
+    """A step that got another answer did happen. One that is missing is the first of those that never do."""
+    report = lab.compare(runs(script(*BEFORE, *AFTER)), play(script(*BEFORE), 9))
+    assert report.items[0].reasons["divergence"] == "from here on, 10 of 10 operations of the good runs never happen"
+
+
 def test_one_thread_that_stops_is_enough(lab: Lab) -> None:
     """In the whole process every lost step stands next to a common one. Only the thread shows that its work ended."""
 
@@ -93,19 +99,21 @@ def test_agreement_needs_the_same_steps_before(lab: Lab, change: str, skipped: i
 
 
 @pytest.mark.parametrize(
-    ("caller", "expected"),
+    ("caller", "expected", "reason"),
     [
-        ({"at": 0x1100}, 15),
-        ({"at": 0x1100, "via": ["advapi32.dll"]}, 15),
-        ({"at": 0x1100, "via": ["shell32.dll"]}, 5),
-        ({"at": None}, 0),
+        ({"at": 0x1100}, 15, "code outside Windows asked for it directly"),
+        ({"at": 0x1100, "via": ["advapi32.dll"]}, 15, "code outside Windows asked for it directly"),
+        ({"at": 0x1100, "via": ["shell32.dll"]}, 5, "reached from code outside Windows"),
+        ({"at": None}, 0, None),
     ],
     ids=["program", "thin wrapper", "component of Windows", "Windows alone"],
 )
-def test_points_for_who_asked(lab: Lab, caller: dict[str, Any], expected: int) -> None:
+def test_points_for_who_asked(lab: Lab, caller: dict[str, Any], expected: int, reason: str | None) -> None:
     good = script(*BEFORE, ("CreateFile", FILE, caller), *AFTER)
     bad = script(*BEFORE, ("CreateFile", FILE, "ACCESS DENIED", caller), *AFTER)
-    assert points(lab.compare(runs(good), play(bad, 9)), FILE, "origin") == expected
+    report = lab.compare(runs(good), play(bad, 9))
+    assert points(report, FILE, "origin") == expected
+    assert report.items[0].reasons.get("origin") == reason
 
 
 @pytest.mark.parametrize("kind", ["MISSING", "NEW"])

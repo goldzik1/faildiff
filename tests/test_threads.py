@@ -342,7 +342,7 @@ def test_reason_when_another_thread_did_the_same_before(lab: Lab) -> None:
         shared = reads(12, "shared") if licence == "SUCCESS" else []
         for thread, steps in (
             (process.main, [*reads(5), *shared]),
-            (worker, [*reads(5, "own"), ("CreateFile", LICENCE, licence), *shared]),
+            (worker, [*reads(5, "own"), *([("CreateFile", LICENCE, licence)] if licence else []), *shared]),
         ):
             for step in steps:
                 thread.do(*step)
@@ -352,6 +352,9 @@ def test_reason_when_another_thread_did_the_same_before(lab: Lab) -> None:
     assert main.path == LICENCE
     assert main.points["divergence"] == 14
     assert main.reasons["divergence"] == "from here on, 12 of 12 steps of this thread never happen"
+    missing = next(item for item in lab.compare(runs(app), play(app, 9, licence="")).items if item.path == LICENCE)
+    assert missing.points["divergence"] == 14
+    assert missing.reasons["divergence"] == "from here on, 13 of 13 steps of this thread never happen"
 
 
 def test_changed_result_that_only_the_thread_shows(lab: Lab) -> None:

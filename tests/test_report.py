@@ -47,6 +47,7 @@ def test_terminal_report_from_top_to_bottom(lab: Lab) -> None:
         r"- ReadFile    C:\Acme\after0.bin  SUCCESS",
         "Why it ranks first",
         "Noise check",
+        "  Each good run compared with the other good runs, as if it were bad. What this finds is false:",
         "  For comparison, the bad run: ",
         "Warnings",
     ]
@@ -337,6 +338,42 @@ def test_parting_that_no_changed_answer_explains(lab: Lab) -> None:
     assert "No changed answer from Windows explains this" in "\n".join(section(report, "Where the runs diverge"))
 
 
+@pytest.mark.parametrize(
+    "behind",
+    [
+        [],
+        [("RegOpenKey", r"HKCU\Software\Acme\Crash", "NAME NOT FOUND")],
+        [("CreateFile", r"C:\Acme\app.exe.local", "NAME NOT FOUND")],
+        [*reads(5, "x"), ("CreateFile", TARGET, "ACCESS DENIED"), *reads(15, "y")],
+    ],
+    ids=["the log ends", "a key that is not there", "an optional file", "another answer after the runs have met again"],
+)
+def test_what_does_not_explain_why_the_runs_part(lab: Lab, behind: list[tuple[str, ...]]) -> None:
+    update = ("RegOpenKey", r"HKCU\Software\Acme\Update", "NAME NOT FOUND")
+    good = script(*reads(8), update, *reads(15, "after"), *reads(5, "x"), ("CreateFile", TARGET), *reads(15, "y"))
+    bad = script(("ReadFile", r"C:\Acme\tip.txt"), *reads(8), *behind, status=None)
+    split = lab.compare(runs(good), play(bad, 9)).split
+    assert split and split.last_common and split.last_common.path == r"C:\Acme\part7.bin"
+    assert (split.instead is None, split.is_explained) == (not behind, False)
+
+
+def test_answer_that_good_runs_get_too_still_explains_the_parting(lab: Lab) -> None:
+    """The error counts little, because a good run went on after the same one. The bad run stops a few steps later."""
+
+    def app(log: Capture) -> None:
+        locked = {"run2.pml": "a.db", "run9.pml": "b.db"}.get(log.label)
+        files = [
+            ("CreateFile", rf"C:\Acme\{name}", "SHARING VIOLATION" if name == locked else "SUCCESS")
+            for name in ("a.db", "b.db")
+        ]
+        script(*reads(10), *files, *reads(4, "next"), *(reads(35, "after") if locked != "b.db" else []))(log)
+
+    report = lab.compare(runs(app), play(app, 9))
+    assert next(item for item in report.items if item.path == r"C:\Acme\b.db").shown_by == 1
+    assert report.split and report.split.last_common and report.split.last_common.path == r"C:\Acme\next3.bin"
+    assert report.split.is_explained
+
+
 @pytest.mark.parametrize("case", ["another file is locked", "locked in a good run too", "a request of its own"])
 def test_answer_that_the_section_shows_is_not_denied(lab: Lab, case: str) -> None:
     """The program gives up right after it. Whatever good runs make of such an error, the log does show one."""
@@ -510,6 +547,7 @@ def test_only_later_differences_are_called_possible_consequences(lab: Lab) -> No
     assert report.items[0].path == TARGET
     assert r"HKCU\Acme\late" in "".join(section(report, "Later differences, possibly consequences"))
     assert r"HKCU\Acme\early" in "".join(section(report, "Other differences;"))
+    assert r"HKCU\Acme\late" not in "".join(section(report, "Other differences;"))
 
 
 def test_nothing_is_a_consequence_when_the_program_goes_on_as_before(lab: Lab) -> None:
@@ -537,6 +575,8 @@ def test_other_process_of_a_listed_difference_is_named(lab: Lab) -> None:
 
     report = lab.compare(runs(app), play(app, 9, fails=True))
     assert report.items[0].process == "app.exe > helper.exe"
+    others = section(report, "Next to it (8 more differences)")
+    assert (len(others), others[-1]) == (6, "  ... and 3 more")
     lines = section(report, "Later differences")
     assert lines[0].endswith(r"parent0.bin never happens in the bad run.  (in app.exe, +7 next to it)")
     assert lines[1].endswith("app.exe > helper.exe ends with exit code 5 instead of exit code 0.")
@@ -588,7 +628,7 @@ def test_what_was_left_out_is_counted(lab: Lab) -> None:
     lines = section(report, "Left out")
     for what, value in {
         "vary between good runs": "3",
-        "code that invents one in every good run": "1",
+        "code that invents another one in every good run": r"C:\Acme\cache\melon.x9.tmp",
         "only some bad runs show": "1",
         "Prefetch": "1",
         "learned as patterns": r"c:\acme\is-*.tmp",

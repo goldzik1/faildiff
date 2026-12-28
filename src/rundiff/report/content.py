@@ -111,7 +111,7 @@ class RunEnd:
 class NoiseSummary:
     varying_operations: int
     learned_names: list[str]
-    hidden_new_names: int
+    hidden_new_names: list[str]  # from code that invents a name in every good run, so taken for noise
     only_in_some_bad_runs: int
     bookkeeping: list[str]
     dropped_events: dict[str, int]
@@ -208,9 +208,16 @@ def _is_rated(items: Sequence[Item]) -> bool:
 def _fail_differently(shared: Sequence[Item], bad_runs: Sequence[BadRun]) -> bool:
     """What two failures have in common is often only the reaction: the same error message, the same early end."""
     limit = shared[0].score if shared else 0
-    return bool(bad_runs) and all(
+    return len({_attempt(run.item) for run in bad_runs if run.item}) > 1 and all(
         run.item and _is_rated([run.item]) and not run.is_same and run.item.score > limit for run in bad_runs
     )
+
+
+def _attempt(item: Item) -> tuple[object, ...]:
+    """What the program tried. A file that only bad runs make can have another random name in each of them."""
+    if item.kind != Kind.NEW.value or not item.bad:
+        return (item.summary,)
+    return item.bad.compared_as, item.path.rpartition("\\")[0], *item.bad.called_from
 
 
 def _headline(comparison: Comparison, items: Sequence[Item], bad_runs: Sequence[BadRun], ending: str) -> str:

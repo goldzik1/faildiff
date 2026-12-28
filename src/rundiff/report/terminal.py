@@ -275,13 +275,15 @@ class _Writer:
         records = "records that Windows keeps for itself (Prefetch, application compatibility)"
         counts = (
             ("Operations that vary between good runs", noise.varying_operations),
-            ("New names from code that invents one in every good run", noise.hidden_new_names),
             ("Differences that only some bad runs show", noise.only_in_some_bad_runs),
             (f"Differences in {records}", len(noise.bookkeeping)),
         )
         lines = [f"  {what}: {count}" for what, count in counts if count]
         if noise.learned_names:
             lines.append(f"  Names that change in every run, learned as patterns: {safe(_listed(noise.learned_names))}")
+        if noise.hidden_new_names:
+            names = safe(_listed(noise.hidden_new_names))
+            lines.append(f"  New names from code that invents another one in every good run: {names}")
         if lines:
             yield self.paint("Left out", "bold")
             yield from lines

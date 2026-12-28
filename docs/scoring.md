@@ -20,17 +20,24 @@ judgement. They are not fitted to data, and a score is not a probability.
    `admin` or `user`, is replaced only in the path of the profile. A log that begins after the program
    was started does not show its profile and TEMP, so there the names from the other logs count. GUIDs,
    dates, hex strings and numbers with four or more digits are replaced only when the good runs do not
-   agree on them, so a CLSID that every good run opens stays a CLSID. Where the good runs have ever
-   other numbers, the bad run may have any number except 0. Random names such as `is-K3F9A.tmp` become
-   a pattern when good runs invent different ones. Servers are compared by address and port, because
-   Process Monitor finds their names only sometimes. All requests of one directory listing count as one
-   operation. All of this only decides what belongs together. The Result column is never changed, and
-   the report shows the recorded text.
+   agree on them, so a CLSID that every good run opens stays a CLSID. A date and the number behind it,
+   such as a time or a process ID, must be the same together, because good runs are often all from one
+   day and the bad one from the next. Where the good runs have ever other numbers, the bad run may have
+   any number except 0. Random names such as `is-K3F9A.tmp` become a pattern when good runs invent
+   different ones. Servers are compared by address and port, because Process Monitor finds their names
+   only sometimes. All requests of one directory listing count as one operation. All of this only
+   decides what belongs together. The Result column is never changed, and the report shows the recorded
+   text.
 4. **Noise.** Whatever differs between the good runs is noise. An operation is *stable* when every
-   good run performs it. Where the code makes up another name in every good run, a new name in the
-   bad run is noise too, as long as the request ends as it usually does there. If the names of the good
-   runs have a pattern, the new one counts as another name of this pattern, even when it is longer or
-   has a hyphen in it. This needs call sites, so it works in PML logs only.
+   good run performs it. A file that has another size in every good run may have any size in the bad
+   run, except 0 and less than a tenth of what it has in each good run. Where the code makes up another
+   name in every good run, a new name in the bad run is noise too, as long as the request ends as it
+   usually does there. If the names of the good runs have a pattern, the new one counts as another name
+   of this pattern, even when it is longer or has a hyphen in it, and also where it occurs in a
+   directory listing, a registry value or a command line. A name without digits is taken for a word and
+   stays a name of its own if it is shorter than the others, or longer when all of those have digits.
+   This needs call sites, so it works in PML logs only. The report lists what it took for noise in this
+   way under *Left out*.
 5. **Two comparisons.** The first one compares sets of operations and ignores order, so it does not
    matter which thread comes first. A race that changes a result is still a difference. The second one
    pairs threads by the operations that both runs have in common and aligns their steps on those that
@@ -96,9 +103,9 @@ It is divided by the highest such value in the whole run plus 10, so a handful o
 never gives many points. The same is done for operations that are new in the bad run and for the
 steps of the thread in which the difference occurred. The largest of the three counts.
 
-When computer, Windows version, account, integrity level (administrator rights), architecture and
-program build are the same in all runs, a change long before the runs diverge gets as many points as
-one right before it. When they are not, such changes are expected, and the common operations in
+A change long before the runs diverge gets as many points as one right before it, unless the bad runs
+have a computer, Windows version, account, integrity level (administrator rights), architecture or
+program build that no good run has. Then such changes are expected, and the common operations in
 between count against them. The same holds for a kind of change that good runs show among themselves.
 
 ### Other points
@@ -181,16 +188,17 @@ belong to this list:
 - **Names of the same form.** The name of a file, folder or registry key can be the same in all good
   runs and have another date, GUID, hex string or number of four or more digits in the bad run:
   `report-2024.xlsx` and `report-2025.xlsx`. If exactly one name of this form is gone from a folder and
-  exactly one is new there, both count as the same place. With a shorter number, as in `1.2.0` and
-  `1.3.0`, this holds only for folders and keys that have at least half of their content in common. A
-  file `setup-1.3.0.msi` is another file than `setup-1.2.0.msi`. If there are more than about 500 such
-  folders on each side, only those with equal content are paired. Servers and COM objects (`CLSID`,
-  `Interface`, `TypeLib`, `AppID`) are not paired: another address, port or GUID is a difference.
+  exactly one is new there, both count as the same place, except for folders and keys that have no
+  content in common. With a shorter number, as in `1.2.0` and `1.3.0`, this holds only for folders and
+  keys that have at least half of their content in common. A file `setup-1.3.0.msi` is another file than
+  `setup-1.2.0.msi`. If there are more than about 500 such folders on each side, only those with equal
+  content are paired. Servers and COM objects (`CLSID`, `Interface`, `TypeLib`, `AppID`) are not paired:
+  another address, port or GUID is a difference.
 - **Files changed before the bad run.** The size of a file can stay the same when somebody edits it.
   If it had one time of last change in all good runs and has another in the bad run, it is listed.
-  This needs two good runs, only PML or only CSV logs, and the same computer, Windows version, account,
-  integrity level, architecture and program build in all runs. The program must also ask for the time
-  itself, because only then is it in the log.
+  This needs two good runs and only PML or only CSV logs. The bad runs must not have a computer, Windows
+  version, account, integrity level, architecture or program build that no good run has. The program
+  must also ask for the time itself, because only then is it in the log.
 
 With only one good run, a GUID, date, hex string or long number that differs between the two runs is
 taken for noise and appears nowhere.

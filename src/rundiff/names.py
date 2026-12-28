@@ -253,4 +253,5 @@ def _wild(samples: list[str], runs: int, is_temporary: bool) -> str:
         # GetTempFileName writes one to four hex digits.
         shortest, longest = 1 if is_temporary and longest < 6 else max(1, shortest - 1), longest + 1
     number = f"|{_NUMBER}" if longest >= 4 else ""
-    return f"(?:[{characters}]{{{shortest},{longest}}}{number})"
+    # Atomic, because a number fits both ways. Trying both for each of 40 numbers in one name would never end.
+    return f"(?>(?:[{characters}]{{{shortest},{longest}}}{number})(?![0-9a-z]))"

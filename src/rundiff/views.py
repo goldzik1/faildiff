@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence, Set
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 
 from .aliases import Alias, Renamer, find_aliases
@@ -56,6 +56,7 @@ class View:
     def __init__(self, prepared: Prepared, lens: Lens):
         self.prepared = prepared
         self.run = prepared.run
+        self._renamers: list[Renamer] = []
         self._recorded = prepared.run.events  # also when a report shows something else in their place
         self.cast = lens.table.cast(prepared)
         self.keys = [Key(self.cast[s.process], s.operation, lens.general_form(s.path)) for s in prepared.spots]
@@ -73,7 +74,10 @@ class View:
     def key_at(self, position: int) -> Key:
         return self.keys[self.prepared.spot_of[position]]
 
-    def rename(self, renamer: Renamer, lens: Lens) -> None:
+    def rename(self, names: Mapping[str, str], lens: Lens) -> None:
+        """Use the names of the other runs for paths, and also where Windows or the program tells such a name."""
+        renamer = Renamer(names)
+        self._renamers.append(renamer)
         self.rewrite(lambda key: key._replace(path=renamer(key.path)), lens)
 
     def rewrite(self, change: Callable[[Key], Key], lens: Lens) -> None:
@@ -119,7 +123,15 @@ class View:
         text = (self._recorded[position].detail or {}).get(name, "")
         folder, mask = _listed_folder(self.key_at(position), name), self.prepared.normalizer.mask
         for entry in text.split(ENTRY_SEPARATOR) if name == ENTRIES else (text,):
-            yield lens.value(mask(entry, is_value=True), folder), entry
+            yield self._value(mask(entry, is_value=True), folder, lens), entry
+
+    def _value(self, masked: Masked, folder: str, lens: Lens) -> str:
+        """A Detail value in the vocabulary of the comparison. `folder` is where it is the name of a file or key."""
+        start = f"{folder}\\" if folder else ""
+        text = lens.general_form((start, *masked) if folder else masked)
+        for renamer in self._renamers:
+            text = renamer(text) if folder else renamer.in_text(text)
+        return text[len(start) :]
 
     def _collect(self, lens: Lens) -> dict[Key, Facts]:
         facts: dict[Key, Facts] = {}
@@ -133,9 +145,11 @@ class View:
             found.names[self.run.events[spot.first].path] = None
             for result, position in spot.results.items():
                 found.results[result] = min(position, found.results.get(result, position))
-            for name, value, position in _values(spot, key, lens):
-                values = found.fields.setdefault(name, {})
-                values[value] = min(position, values.get(value, position))
+            for name, recorded in spot.fields.items():
+                values, folder = found.fields.setdefault(name, {}), _listed_folder(key, name)
+                for masked, position in recorded.items():
+                    value = self._value(masked, folder, lens)
+                    values[value] = min(position, values.get(value, position))
             found.callers |= spot.callers
         for key, spot in zip(self.keys, self.prepared.spots):
             if spot.is_blank:
@@ -143,14 +157,6 @@ class View:
             for name in spot.crowded:
                 facts[key].fields.pop(name, None)
         return facts
-
-
-def _values(spot: Spot, key: Key, lens: Lens) -> list[tuple[str, str, int]]:
-    found = []
-    for name, values in spot.fields.items():
-        folder = _listed_folder(key, name)
-        found += [(name, lens.value(value, folder), position) for value, position in values.items()]
-    return found
 
 
 def _listed_folder(key: Key, name: str) -> str:
@@ -180,12 +186,12 @@ class Lens:
             for view in views:
                 view.share_work(pools, self)
         self.unseen = set().union(*(self._unseen_in(view, pools) for view in views))
-        self.invented: set[str] = set()  # new names of bad runs that belong to a pattern although they do not fit it
+        self.invented: dict[str, str] = {}  # new name that belongs to a pattern without fitting it -> as recorded
         known = InventedNames([view.facts for view in self.good])
         for view in views:
-            if names := known.find(view.facts, is_good=view in self.good):
-                view.rename(Renamer(names), self)
-                self.invented |= {name for name in names if not known.seen[name]}
+            if names := known.find(view.facts):
+                self.invented |= view.recorded_paths({name for name in names if not known.seen[name]})
+                view.rename(names, self)
         self.aliases: list[Alias] = []  # as recorded
         self._apply_aliases()
         self._bookkeeping = {key for view in views for key, facts in view.facts.items() if facts.is_bookkeeping}
@@ -197,9 +203,16 @@ class Lens:
         return self.table.roles
 
     def title(self, role: int) -> str:
-        """Name of a process in the report. The first of several twins needs its number there as well."""
-        name = self.roles[role].name
-        return f"{name} #1" if any(other.name == f"{name} #2" for other in self.roles) else name
+        """Name of a process in the report. The first of several twins needs its number there, also above a child."""
+        names = {other.name for other in self.roles}
+        title = self.roles[role].name
+        above: Role | None = self.roles[role]
+        while above:
+            name = self.roles[above.number].name  # a redacted one
+            if f"{name} #2" in names and title.startswith(name):
+                title = f"{name} #1{title[len(name) :]}"
+            above = above.parent
+        return title
 
     def _unseen_in(self, view: View, pools: Pools) -> set[int]:
         """Processes that this run had, or could have had, without any trace of what they did."""
@@ -231,12 +244,6 @@ class Lens:
             known = self._known[masked] = self.patterns(render(masked, self._constants))
         return known
 
-    def value(self, masked: Masked, folder: str = "") -> str:
-        """Same as general_form(), for a Detail value. `folder` is where the value is a name."""
-        if not folder:
-            return self.general_form(masked)
-        return self.patterns(f"{folder}\\{render(masked, self._constants)}").rpartition("\\")[2]
-
     def _typicality(self, view: View) -> float:
         return sum(self.seen[key] for key in view.facts) / max(1, len(view.facts))
 
@@ -248,7 +255,7 @@ class Lens:
             if aliases:
                 good = self.good[0].recorded_paths({alias.good for alias in aliases})
                 bad = view.recorded_paths({alias.bad for alias in aliases})
-                view.rename(Renamer({alias.bad: alias.good for alias in aliases}), self)
+                view.rename({alias.bad: alias.good for alias in aliases}, self)
                 for alias in aliases:
                     recorded = replace(alias, good=good[alias.good], bad=bad[alias.bad])
                     self.aliases += [] if recorded in self.aliases else [recorded]

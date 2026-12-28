@@ -99,6 +99,14 @@ def test_fixed_parts_of_a_name_stay() -> None:
     assert patterns(r"c\app-5-crash.log") == r"c\app-5-crash.log"
 
 
+@pytest.mark.parametrize(("mark", "number"), [("<n>", "812"), ("<id>", "c221893"), ("<id>", "<n>")])
+def test_number_next_to_a_random_part(mark: str, number: str) -> None:
+    """The number is another one in every run as well, so the count of its digits means nothing."""
+    patterns = NamePatterns([[rf"c\{mark}_{name}.tmp"] for name in ("k3f9ab", "7qz1bc", "m4p7tx")])
+    assert patterns(rf"c\{number}_p0w4rt.tmp") == rf"c\{mark}_*.tmp"
+    assert patterns(r"c\word_p0w4rt.tmp") == r"c\word_p0w4rt.tmp"
+
+
 def test_name_that_fits_two_patterns() -> None:
     """The one that says more about it counts."""
     runs = [
@@ -153,3 +161,13 @@ def test_very_deep_and_very_long_paths() -> None:
     patterns = NamePatterns([[deep, "a" * 100_000 + "1"], [deep, "a" * 100_000 + "2"]])
     assert patterns(deep) == deep
     assert re.fullmatch(r"\*|a+\*|a+3", patterns("a" * 100_000 + "3"))
+
+
+def test_name_with_many_numbers() -> None:
+    """Each number fits two parts of the pattern. Trying every combination would never end."""
+    source = random.Random(1)
+    names = ["-".join(str(source.randrange(1000)) for _ in range(40)) for _ in range(4)]
+    start = perf_counter()
+    patterns = NamePatterns([[f"{name}.tmp"] for name in names[:3]])
+    assert patterns(f"{names[3]}-other.tmp") == f"{names[3]}-other.tmp"
+    assert perf_counter() - start < 5

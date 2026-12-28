@@ -132,7 +132,7 @@ def test_code_that_invents_names_is_recognised_by_its_address(lab: Lab) -> None:
 
     report = lab.compare(runs(app), play(app, 8))
     assert report.differences == 0
-    assert report.noise.hidden_new_names == 1
+    assert len(report.noise.hidden_new_names) == 1
     report = lab.compare(runs(app), play(app, 8, stranger=True))
     assert [item.path for item in report.items] == [r"C:\Acme\cache\unexpected.tmp"]
 

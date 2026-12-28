@@ -73,18 +73,51 @@ def test_random_name_that_looks_like_a_number(lab: Lab, names: tuple[str, ...]) 
     ],
     ids=["shorter", "small", "longer", "negative", "hex", "size", "position", "two parts", "date and process ID"],
 )
-def test_number_with_another_count_of_digits(lab: Lab, numbers: tuple[str, ...]) -> None:
+@pytest.mark.parametrize("csv", [False, True])
+def test_number_with_another_count_of_digits(lab: Lab, numbers: tuple[str, ...], csv: bool) -> None:
     """Process IDs, counters and times since the start of Windows are other numbers in every run."""
 
     def app(log: Capture, *, number: str) -> None:
-        counter = ("RegQueryValue", r"HKCU\Software\Acme\Counter", {"Type": "REG_SZ", "Data": number})
-        script(*BEFORE, ("CreateFile", rf"C:\Acme\job-{number}.lock"), counter)(log)
-        helper = log.start(r"C:\Acme\helper.exe", f"--port {number}", by=log.programs[0])
+        program = log.start()
+        for operation, path in (*BEFORE, ("CreateFile", rf"C:\Acme\job-{number}.lock")):
+            program.main.do(operation, path)
+        program.main.do("RegQueryValue", r"HKCU\Software\Acme\Counter", Type="REG_SZ", Data=number)
+        helper = log.start(r"C:\Acme\helper.exe", f"--port {number}", by=program)
         helper.main.do("ReadFile", r"C:\Acme\helper.ini")
         helper.exit()
+        program.exit()
 
-    logs = [play(app, seed, number=number) for seed, number in enumerate(numbers, 1)]
+    logs = lab.save([play(app, seed, number=number) for seed, number in enumerate(numbers, 1)], csv=csv)
     assert lab.compare(logs[:3], logs[3]).differences == 0
+
+
+@pytest.mark.parametrize("numbers", [("12", "7", "95"), ("812", "7344", "95")], ids=["all small", "one large"])
+def test_small_numbers_that_are_never_the_same(lab: Lab, numbers: tuple[str, ...]) -> None:
+    """Any other one is no news. But 0 often says that there is nothing."""
+
+    def app(log: Capture, *, number: str) -> None:
+        script(*BEFORE, ("RegQueryValue", r"HKCU\Acme\Left", {"Type": "REG_DWORD", "Data": number}), *AFTER)(log)
+
+    good = [play(app, seed, number=number) for seed, number in enumerate(numbers, 1)]
+    assert lab.compare(good, play(app, 8, number="40")).differences == 0
+    report = lab.compare(good, play(app, 9, number="0"))
+    assert [item.summary for item in report.items] == [
+        rf"RegQueryValue HKCU\Acme\Left: Data is 0 instead of {numbers[0]}."
+    ]
+
+
+@pytest.mark.parametrize(("size", "is_found"), [(900, True), (5_000, False), (90_000, False)])
+def test_file_that_is_far_smaller_than_usual(lab: Lab, size: int, is_found: bool) -> None:
+    """The download has another size every time. A page that only says 404 is far below all of them."""
+
+    def app(log: Capture, *, size: int = 0) -> None:
+        size = size or log.random.randrange(20_000, 40_000)
+        script(*BEFORE, ("QueryStandardInformationFile", r"C:\Acme\update.cab", {"EndOfFile": size}), *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9, size=size))
+    assert [(item.path, item.changes[0].bad) for item in report.items] == (
+        [(r"C:\Acme\update.cab", ["900"])] if is_found else []
+    )
 
 
 def test_zero_is_no_number_like_the_others(lab: Lab) -> None:
@@ -130,14 +163,21 @@ UNUSUAL_FORMS = {
     "with a separator": ("7z9t8BSN7X6K", "NIiNOWyrOwEq", "Y8H0l3vHYI19", "LfZ6fDI-gt_s"),
     "without a separator": ("7z9t-BSN7X6K", "NI-NOWyrOwEq", "Y8H0l3v-YI19", "LfZ6fDILgtxs"),
     "after a word": ("job-7z9t8B", "job-NIiN3O", "job-Y8H0l3", "job-LfZ6_f-DI"),
+    "with a dot": ("7z9t8BSN7X6K", "NIiNOWyrOwEq", "Y8H0l3vHYI19", "LfZ6.fDI-gt_s"),
 }
 
 
-def temporary(log: Capture, *, names: Sequence[str], result: str = "SUCCESS", goes_on: bool = True) -> None:
-    paths = [rf"{TEMP}\{name}.tmp" for name in names]
-    steps = [
-        (op, path, result, {"at": 0x1700 + n}) for path in paths for n, op in enumerate(("CreateFile", "WriteFile"))
-    ]
+def temporary(
+    log: Capture,
+    *,
+    names: Sequence[str],
+    result: str = "SUCCESS",
+    goes_on: bool = True,
+    at: int = 0x1700,
+    kind: str = ".tmp",
+) -> None:
+    paths = [rf"{TEMP}\{name}{kind}" for name in names]
+    steps = [(op, path, result, {"at": at + n}) for path in paths for n, op in enumerate(("CreateFile", "WriteFile"))]
     script(*BEFORE, *steps, *(AFTER if goes_on else ()))(log)
 
 
@@ -146,7 +186,8 @@ def test_random_name_of_a_form_that_no_good_run_shows(lab: Lab, form: str) -> No
     """The place in the code tells what it is. If the program stops later, this name must not take the blame."""
     *known, other = UNUSUAL_FORMS[form]
     good = [play(temporary, seed, names=[name]) for seed, name in enumerate(known, 1)]
-    assert lab.compare(good, play(temporary, 9, names=[other])).differences == 0
+    calm = lab.compare(good, play(temporary, 9, names=[other]))
+    assert (calm.differences, calm.noise.hidden_new_names) == (0, [rf"{TEMP}\{other}.tmp"])
     stopped = lab.compare(good, play(temporary, 9, names=[other], goes_on=False))
     assert stopped.items[0].path == AFTER[0][1]
     denied = lab.compare(good, play(temporary, 9, names=[other], result="ACCESS DENIED"))
@@ -161,6 +202,115 @@ def test_new_name_from_the_code_that_invents_names(lab: Lab) -> None:
     other = lab.compare(good, play(temporary, 9, names=["crash"]))
     texts = [text for item in other.items for text in (item.summary, *item.nearby_summaries)]
     assert any(r"\crash.tmp happens only in the bad run" in text for text in texts)
+    assert other.noise.hidden_new_names == []
+
+
+@pytest.mark.parametrize(
+    ("known", "new", "at"),
+    [
+        ("{}.tmp", "AbcdEfghIjk.tmp", 0x2700),
+        ("{}-state.tmp", "crash.tmp", 0x1700),
+        ("{}-old-new.tmp", "x7k2-new-old.tmp", 0x1700),
+        ("state-{}-state.tmp", "state-x7_k2.tmp", 0x1700),
+        ("job-{}.tmp", "job-LfZ6_f.exe", 0x1700),
+        ("job-{}", "job-LfZ6_f.exe", 0x1700),
+    ],
+    ids=["other code", "without the word", "other order", "only one of two words", "other extension", "new extension"],
+)
+def test_new_name_that_only_looks_like_another_form(lab: Lab, known: str, new: str, at: int) -> None:
+    names = [known.format(part) for part in ("7z9t8B", "NIiN3O", "Y8H0l3")]
+    good = [play(temporary, seed, names=[name], kind="") for seed, name in enumerate(names, 1)]
+    report = lab.compare(good, play(temporary, 9, names=[new], kind="", at=at))
+    texts = [text for item in report.items for text in (item.summary, *item.nearby_summaries)]
+    assert any(rf"\{new} happens only in the bad run" in text for text in texts)
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("7z9t8BSN7X6K", "NIiNOWyrOwEq", "LfZ6fDI-gt_s"),
+        ("7z9t8BSN7X6K", "NIiNOWyrOwEq", "Y8H0-3vHYI19", "LfZ6-DILgtxs"),
+    ],
+    ids=["one odd name", "two of each form"],
+)
+def test_good_runs_show_more_than_one_form(lab: Lab, names: tuple[str, ...]) -> None:
+    """Every good run writes the file, whatever it is called there. So it is missing in a run that does not."""
+    good = [play(temporary, seed, names=[name]) for seed, name in enumerate(names, 1)]
+    calm = lab.compare(good, play(temporary, 9, names=["K3F9aQ7x2LmN"]))
+    assert (calm.differences, calm.noise.varying_operations, calm.noise.hidden_new_names) == (0, 0, [])
+    report = lab.compare(good, play(temporary, 9, names=[]))
+    assert [(item.kind, item.seen_in_good, item.nearby) for item in report.items] == [("MISSING", len(names), 1)]
+
+
+@pytest.mark.parametrize("kind", [".tmp", ""])
+def test_names_with_different_words_are_different_files(lab: Lab, kind: str) -> None:
+    """One function writes both. When one of them is missing, the other one is no replacement."""
+    words = ("job", "state")
+    good = [
+        play(temporary, seed, names=[f"{word}-{part}" for word in words], kind=kind)
+        for seed, part in enumerate(("7z9t8B", "NIiN3O", "Y8H0l3"), 1)
+    ]
+    both = play(temporary, 9, names=[f"{word}-LfZ6_f-DI" for word in words], kind=kind)
+    assert lab.compare(good, both).differences == 0
+    report = lab.compare(good, play(temporary, 9, names=["job-LfZ6_f-DI"], kind=kind))
+    assert [(item.kind, item.path) for item in report.items] == [("MISSING", rf"{TEMP}\state-7z9t8B{kind}")]
+
+
+def test_usual_name_is_not_taken_for_another_one(lab: Lab) -> None:
+    """The bad run leaves out the first of two files. The second one has a name like in every run."""
+    good = [
+        play(temporary, seed, names=[f"job-{part}", f"job-{part}-state"])
+        for seed, part in enumerate(("7z9t8B", "NIiN3O", "Y8H0l3"), 1)
+    ]
+    report = lab.compare(good, play(temporary, 9, names=["job-K3F9aQ-state"]))
+    assert [(item.kind, item.path) for item in report.items] == [("MISSING", rf"{TEMP}\job-7z9t8B.tmp")]
+
+
+def test_code_that_uses_a_name_again_does_not_invent_all_of_them(lab: Lab) -> None:
+    known = UNUSUAL_FORMS["with a separator"][:3]
+    good = [play(temporary, seed, names=["state", name]) for seed, name in enumerate(known, 1)]
+    report = lab.compare(good, play(temporary, 9, names=["state", "crash-report"]))
+    texts = [text for item in report.items for text in (item.summary, *item.nearby_summaries)]
+    assert any(r"\crash-report.tmp happens only in the bad run" in text for text in texts)
+
+
+def test_no_more_new_names_than_any_good_run_has(lab: Lab) -> None:
+    names = (["7z9t8BSN7X6K"], ["NIiNOWyrOwEq", "Y8H0l3vHYI19"], ["K3F9aQ7x2LmN"])
+    good = [play(temporary, seed, names=group) for seed, group in enumerate(names, 1)]
+    odd = ["LfZ6fDI-gt_s", "aB-cDeF7gHiJ", "x_1-Q"]
+    assert lab.compare(good, play(temporary, 9, names=odd[:2])).differences == 0
+    report = lab.compare(good, play(temporary, 9, names=odd))
+    assert [(item.kind, item.path, item.nearby) for item in report.items] == [("NEW", rf"{TEMP}\{odd[2]}.tmp", 1)]
+
+
+def test_code_that_invents_names_in_two_folders(lab: Lab) -> None:
+    """A new name belongs to the folder it is in."""
+
+    def app(log: Capture, *, name: str) -> None:
+        paths = [rf"{folder}\{name}.tmp" for folder in (TEMP, r"C:\Acme\cache")]
+        script(*BEFORE, *(("CreateFile", path, {"at": 0x1700}) for path in paths), *AFTER)(log)
+
+    good = [play(app, seed, name=name) for seed, name in enumerate(UNUSUAL_FORMS["longer"][:3], 1)]
+    assert lab.compare(good, play(app, 9, name=UNUSUAL_FORMS["longer"][3])).differences == 0
+
+
+@pytest.mark.parametrize(
+    ("known", "word"),
+    [
+        (("7z9t8BSN", "NIiN3OWy", "Y8H0l3vH"), "crash"),
+        (("7z9t8BSN", "NIiN3OWy", "Y8H0l3vH"), "configuration"),
+        (("hqzkwmtr", "txbvrlfd", "pwnrjcks"), "crash"),
+        (("job-7z9t8B", "job-NIiN3O", "job-Y8H0l3"), "job-all"),
+    ],
+    ids=["shorter", "longer", "next to letters", "behind another word"],
+)
+def test_word_next_to_invented_names(lab: Lab, known: tuple[str, ...], word: str) -> None:
+    """A random name has a digit or at least the usual length. A name without them says what the file is for."""
+    good = [play(temporary, seed, names=[name]) for seed, name in enumerate(known, 1)]
+    report = lab.compare(good, play(temporary, 9, names=[word]))
+    texts = [text for item in report.items for text in (item.summary, *item.nearby_summaries)]
+    assert report.noise.hidden_new_names == []
+    assert any(rf"\{word}.tmp happens only in the bad run" in text for text in texts)
 
 
 def test_new_name_is_noise_only_if_the_request_succeeds(lab: Lab) -> None:
@@ -172,7 +322,7 @@ def test_new_name_is_noise_only_if_the_request_succeeds(lab: Lab) -> None:
         script(*BEFORE, document, *(AFTER if result == "SUCCESS" else ()))(log)
 
     calm = lab.compare(runs(app), play(app, 9))
-    assert (calm.differences, calm.noise.hidden_new_names) == (0, 1)
+    assert (calm.differences, calm.noise.hidden_new_names) == (0, [r"C:\Users\kim\Documents\offer.docx"])
     report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
     main = report.items[0]
     assert (
@@ -210,7 +360,7 @@ def test_new_names_do_not_make_a_harmless_step_significant(lab: Lab) -> None:
         script(*BEFORE, *extra, *steps, *AFTER)(log)
 
     report = lab.compare(runs(app), play(app, 9, extra=[("ReadFile", r"C:\Acme\tip.txt")]))
-    assert report.noise.hidden_new_names == 3
+    assert len(report.noise.hidden_new_names) == 3
     assert [(item.path, item.confidence) for item in report.items] == [(r"C:\Acme\tip.txt", "low")]
 
 
@@ -248,6 +398,17 @@ def test_one_more_program_next_to_random_ones(lab: Lab) -> None:
     assert report.differences == 1
     assert report.items[0].kind == "NEW"
     assert any(name.endswith("update.exe") for name in report.items[0].changes[0].bad)
+
+
+@pytest.mark.parametrize("name", ["agent-{}.exe", "20261227-{}.dll", "0x{:x}.exe"])
+def test_one_more_program_with_a_number_in_its_name(lab: Lab, name: str) -> None:
+    def app(log: Capture, *, count: int = 1) -> None:
+        files = [rf"{TEMP}\{name.format(log.random.randrange(1 << 16, 1 << 20))}" for _ in range(count)]
+        script(*BEFORE, *(("CreateFile", file) for file in files), *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 8)).differences == 0
+    report = lab.compare(runs(app), play(app, 9, count=2))
+    assert [(item.kind, [len(change.bad) for change in item.changes]) for item in report.items] == [("NEW", [2])]
 
 
 def test_guid_that_all_good_runs_share_is_a_name(lab: Lab) -> None:
@@ -308,3 +469,55 @@ def test_order_of_independent_threads_is_noise(lab: Lab) -> None:
     report = lab.compare(runs(app), play(app, 9))
     assert report.differences == 0
     assert [fold.differences for fold in report.calibration] == [0, 0, 0]
+
+
+def test_unusual_name_belongs_to_the_pattern_that_says_most(lab: Lab) -> None:
+    """One function writes two files with the same random part. Both patterns fit the second name."""
+    good = [
+        play(temporary, seed, names=[f"job-{part}", f"job-{part}-state"])
+        for seed, part in enumerate(("7z9t8B", "NIiN3O", "Y8H0l3"), 1)
+    ]
+    assert lab.compare(good, play(temporary, 9, names=["job-K3_9Aq", "job-K3_9Aq-state"])).differences == 0
+    report = lab.compare(good, play(temporary, 9, names=["job-K3_9Aq-state"]))
+    assert [(item.kind, item.path) for item in report.items] == [("MISSING", rf"{TEMP}\job-7z9t8B.tmp")]
+
+
+@pytest.mark.parametrize("names", [["job-LfZ6_f-DI", "crash"], ["crash", "job-LfZ6_f-DI"]], ids=["last", "first"])
+def test_name_of_another_kind_takes_no_place(lab: Lab, names: list[str]) -> None:
+    good = [play(temporary, seed, names=[name]) for seed, name in enumerate(UNUSUAL_FORMS["after a word"][:3], 1)]
+    report = lab.compare(good, play(temporary, 9, names=names))
+    assert report.noise.hidden_new_names == [rf"{TEMP}\job-LfZ6_f-DI.tmp"]
+    assert report.items[0].path == rf"{TEMP}\crash.tmp"
+
+
+def test_unusual_name_that_one_good_run_has_as_well(lab: Lab) -> None:
+    names = ("7z9t8BSN7X6K", "NIiNOWyrOwEq", "LfZ6fDI-gt_s")
+    good = [play(temporary, seed, names=[name]) for seed, name in enumerate(names, 1)]
+    assert lab.compare(good, play(temporary, 9, names=["LfZ6fDI-gt_s"])).differences == 0
+
+
+def test_code_that_only_one_good_run_reaches_proves_nothing(lab: Lab) -> None:
+    def app(log: Capture, *, name: str, other: str = "") -> None:
+        steps = [("CreateFile", rf"{TEMP}\{name}.tmp", {"at": 0x1700})]
+        steps += [("CreateFile", rf"{TEMP}\{other}.tmp", {"at": 0x5000})] if other else []
+        script(*BEFORE, *steps, *AFTER)(log)
+
+    good = [play(app, 1, name="k3f9ab", other="m2x7qd"), play(app, 2, name="7qz1bc"), play(app, 3, name="p0w4rt")]
+    report = lab.compare(good, play(app, 9, name="z5y1xw", other="crash-report"))
+    assert [(item.kind, item.path) for item in report.items] == [("NEW", rf"{TEMP}\crash-report.tmp")]
+
+
+@pytest.mark.parametrize("form", ["longer", "with a separator", "after a word"])
+def test_unusual_name_in_an_answer(lab: Lab, form: str) -> None:
+    """The program looks for the file that it has just made. Windows answers with the same name."""
+
+    def app(log: Capture, *, name: str, goes_on: bool = True) -> None:
+        file = rf"{TEMP}\{name}.tmp"
+        find = ("QueryDirectory", TEMP, {"Filter": f"{name}.tmp", "names": [f"{name}.tmp"]})
+        steps = [("CreateFile", file, {"at": 0x1700}), ("WriteFile", file, {"at": 0x1710}), find]
+        script(*BEFORE, *steps, *(AFTER if goes_on else ()))(log)
+
+    *known, other = UNUSUAL_FORMS[form]
+    good = [play(app, seed, name=name) for seed, name in enumerate(known, 1)]
+    assert lab.compare(good, play(app, 9, name=other)).differences == 0
+    assert lab.compare(good, play(app, 9, name=other, goes_on=False)).items[0].path == AFTER[0][1]

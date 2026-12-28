@@ -36,6 +36,7 @@ def test_difference_must_occur_in_every_bad_run(lab: Lab) -> None:
     assert both.items[0].path == r"C:\Acme\a.db"
     assert both.noise.only_in_some_bad_runs == 6
     assert [run.is_same for run in both.bad_runs] == [True, True]
+    assert "  For comparison, the bad runs: 26 differences." in render_terminal(both).splitlines()
 
 
 def test_order_of_the_bad_runs_does_not_matter(lab: Lab) -> None:
@@ -72,7 +73,7 @@ def test_each_bad_run_invents_its_own_name(lab: Lab) -> None:
         script(*reads(10), ("CreateFile", name, {"at": 0x1700}), ("WriteFile", name, {"at": 0x1710}))(log)
 
     report = lab.compare(runs(app), [play(app, 8), play(app, 9)])
-    assert (report.differences, report.noise.only_in_some_bad_runs, report.noise.hidden_new_names) == (0, 0, 2)
+    assert (report.differences, report.noise.only_in_some_bad_runs, len(report.noise.hidden_new_names)) == (0, 0, 2)
 
 
 def test_detail_that_one_bad_run_does_not_have(lab: Lab) -> None:
@@ -140,11 +141,24 @@ def test_bad_runs_that_fail_in_different_places(lab: Lab) -> None:
     assert not any(run.is_same for run in report.bad_runs)
     assert report.is_significant
     assert report.bad_runs_differ
-    assert report.headline.startswith("The bad runs fail in different ways")
+    assert report.headline == (
+        "The bad runs fail in different ways: each has a stronger difference of its own than the one they share."
+    )
     text = render_terminal(report)
     assert text.index("Each bad run compared by itself") < text.index("The rest is about the difference that all share")
     assert report.split and report.split.is_explained
     assert "No changed answer" not in text
+
+
+def test_answer_that_only_one_bad_run_gets_explains_where_they_stop(lab: Lab) -> None:
+    """Both go on for a few steps after their own error, so the place where the runs part does not show it."""
+    other, some = r"C:\Acme\b.db", reads(4, "next")
+    good = script(*reads(10), ("CreateFile", FILE), ("CreateFile", other), *some, *WORK)
+    first = script(*reads(10), denied(FILE), ("CreateFile", other), *some)
+    second = script(*reads(10), ("CreateFile", FILE), denied(other), *some)
+    split = lab.compare(runs(good), [play(first, 8), play(second, 9)]).split
+    assert split and split.last_common and split.last_common.path == some[-1][1]
+    assert split.is_explained
 
 
 def test_bad_runs_that_have_nothing_in_common(lab: Lab) -> None:
@@ -184,6 +198,44 @@ def test_only_one_of_the_bad_runs_stops_at_the_same_difference(lab: Lab) -> None
         "The same difference comes first in every bad run, but they go on differently after it: "
         f"ReadFile {FILE} never happens in any bad run."
     )
+
+
+def test_harmless_step_that_the_bad_runs_share(lab: Lab) -> None:
+    """One of them does nothing else in another way. The other one has a real problem, which must not be hidden."""
+    step = ("RegOpenKey", r"HKCU\Chance")
+    good = script(*reads(10), ("CreateFile", FILE), *WORK)
+    fails, works = script(*reads(10), step, denied(FILE)), script(*reads(10), step, ("CreateFile", FILE), *WORK)
+    report = lab.compare(runs(good), [play(fails, 8), play(works, 9)])
+    assert [(run.is_same, run.is_significant) for run in report.bad_runs] == [(False, True), (True, False)]
+    assert report.items[0].path == step[1]
+    assert report.headline.startswith("The bad runs share no significant difference.")
+
+
+def test_new_name_that_only_one_bad_run_may_use(lab: Lab) -> None:
+    """The code opens another document in every run. One of the two bad runs is not allowed to."""
+    names = {"run1": "letter", "run2": "plan", "run3": "taxes 2026", "run8": "offer", "run9": "offer"}
+
+    def app(log: Capture) -> None:
+        document = rf"C:\Users\kim\Documents\{names[log.label[:4]]}.docx"
+        result = "ACCESS DENIED" if log.label == "run9.pml" else "SUCCESS"
+        script(*reads(10), ("CreateFile", document, result, {"at": 0x1700}), *WORK)(log)
+
+    report = lab.compare(runs(app), [play(app, 8), play(app, 9)])
+    assert [item.path for item in report.items] == [r"C:\Users\kim\Documents\offer.docx"]
+
+
+def test_same_failure_with_another_random_name(lab: Lab) -> None:
+    """Both bad runs may not write their report about the crash. The name of that file is not what they differ in."""
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        name = "".join(log.random.choices("abcdefgh0123456789", k=12))
+        crash = ("CreateFile", rf"C:\Acme\crashes\{name}.dmp", "ACCESS DENIED", {"at": 0x1700})
+        script(*reads(10), *([crash] if fails else WORK))(log)
+
+    report = lab.compare(runs(app), [play(app, 8, fails=True), play(app, 9, fails=True)])
+    assert [run.item.kind for run in report.bad_runs if run.item] == ["NEW", "NEW"]
+    assert not report.bad_runs_differ
+    assert report.items[0].path == WORK[0][1]
 
 
 def test_harmless_steps_of_single_bad_runs_are_not_significant(lab: Lab) -> None:

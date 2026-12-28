@@ -162,9 +162,9 @@ every difference gives 1, because there is nothing to rate it by.
   these differs too, and no number of good runs can filter it. rundiff lists such conditions and trusts
   early differences less, but it cannot tell them from the one you are looking for.
 - A file, folder or registry key counts as the same place when only a date, a GUID or a number of four
-  or more digits in its name is another one in the bad run. So does a folder or key with a shorter
-  number, such as a version folder, when at least half of its content is the same. Such a pair is listed
-  as a condition and not ranked.
+  or more digits in its name is another one in the bad run, unless two folders have nothing in common. So
+  does a folder or key with a shorter number, such as a version folder, when at least half of its content
+  is the same. Such a pair is listed as a condition and not ranked.
 - With fewer than three good runs nothing is rated. With only one, changed GUIDs, dates, hex strings
   and numbers with four or more digits are not seen at all.
 - Work that a service or a scheduled task does for the program is invisible without

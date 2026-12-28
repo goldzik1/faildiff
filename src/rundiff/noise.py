@@ -3,14 +3,35 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 
 from .details import outcome
 from .differences import Difference, Kind
 from .identity import Key
+from .normalize import NumberedForms, common_form, forms_of
 from .views import Facts, Lens, View
 
 Habit = tuple[str, ...]
 Site = tuple[int, str, str]  # role, operation and place in the code
+
+
+@dataclass(frozen=True, slots=True)
+class Values:
+    """What the good runs have in one field of Detail."""
+
+    always: set[str]  # in every good run
+    ever: set[str]
+
+    @property
+    def vary(self) -> bool:
+        return self.always != self.ever or any("<n>" in value for value in self.ever)
+
+    def first_events(self, values: Mapping[str, int]) -> dict[str, int]:
+        """The values of one run in the forms that good runs have, each with the first event that has it."""
+        found: dict[str, int] = {}
+        for value, form in forms_of(values, self.ever).items():
+            found[form] = min(values[value], found.get(form, values[value]))
+        return found
 
 
 class Noise:
@@ -46,10 +67,20 @@ class Noise:
         stories = {facts.outcomes for facts in self.facts(key)}
         return stories.pop() if len(stories) == 1 else None
 
-    def values(self, key: Key, name: str) -> tuple[set[str], set[str]]:
+    def values(self, key: Key, name: str) -> Values:
         """Values of one Detail field. Nothing is known if a good run lacks the field."""
         sets = [set(facts.fields.get(name, ())) for facts in self.facts(key)]
-        return _always_and_ever(sets) if all(sets) else (set(), set())
+        if not all(sets):
+            return Values(set(), set())
+        always, ever = _always_and_ever(sets)
+        if always != ever:
+            # normalize.py leaves numbers below 1000 as they are. Between ever other numbers they are no constants.
+            forms = NumberedForms(ever - always)
+            sets = [{v if v in always else forms.find(v) or v for v in values} for values in sets]
+            always, ever = _always_and_ever(sets)
+            if not always and (form := common_form(ever)):
+                always = ever = {form}
+        return Values(always, ever)
 
     def most_names(self, key: Key) -> int:
         """Largest number of different names behind one pattern in any good run."""

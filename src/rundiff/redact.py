@@ -162,6 +162,7 @@ class Redactor:
         program = lens.reference.run.processes[lens.reference.run.targets[0]].name
         analysis.conditions = [self._condition(condition, program) for condition in analysis.conditions]
         analysis.noise.patterns = [self.text(pattern) for pattern in analysis.noise.patterns]
+        analysis.hidden = [self.text(path) for path in analysis.hidden]
         # A copy, because the noise still tells habits by the recorded names of the processes.
         analysis.lens = copy(lens)
         analysis.lens.table = copy(lens.table)
@@ -176,7 +177,7 @@ class Redactor:
                 change,
                 good=self._values(change.good, change.field, lens.good, difference.key),
                 bad=self._values(change.bad, change.field, lens.bad, difference.key),
-                same=self._values(change.same, change.field, lens.good, difference.key),
+                same=self._values(change.same, change.field, lens.bad, difference.key),
             )
             for change in difference.changes
         ]

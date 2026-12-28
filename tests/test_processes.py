@@ -161,6 +161,42 @@ def test_twins_with_the_same_work_are_told_apart_by_their_order(lab: Lab, failin
     assert main.process == f"app.exe > helper.exe #{failing + 1}"
 
 
+def test_first_of_two_twins_has_its_number_everywhere(lab: Lab) -> None:
+    """It ends in the middle of its work, and with another exit code. The other one goes on as before."""
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        parent = log.start()
+        for number in (1, 2):
+            child = log.start(HELPER, by=parent)
+            stops = fails and number == 1
+            for operation, path in reads(20, f"job{number}-")[: 5 if stops else 20]:
+                child.main.do(operation, path)
+            child.exit(3 if stops else 0)
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9, fails=True))
+    assert report.items[0].process == "app.exe > helper.exe #1"
+    assert report.split and report.split.process == "app.exe > helper.exe #1"
+    texts = [text for item in report.items for text in (item.summary, *item.nearby_summaries)]
+    assert "app.exe > helper.exe #1 ends with exit code 3 instead of exit code 0." in texts
+
+
+def test_first_of_two_twins_above_the_process_that_fails(lab: Lab) -> None:
+    def app(log: Capture, *, fails: bool = False) -> None:
+        parent = log.start()
+        for number in (1, 2):
+            helper = log.start(HELPER, by=parent)
+            helper.main.do("ReadFile", rf"C:\Acme\job{number}.txt")
+            tool = log.start(r"C:\Acme\tool.exe", by=helper)
+            tool.main.do("CreateFile", rf"C:\Acme\out{number}", "ACCESS DENIED" if fails and number == 1 else "SUCCESS")
+            tool.exit()
+            helper.exit()
+        parent.exit()
+
+    report = lab.compare(runs(app), play(app, 9, fails=True))
+    assert [item.process for item in report.items] == ["app.exe > helper.exe #1 > tool.exe"]
+
+
 @pytest.mark.parametrize("arguments", ["--worker", "--worker {number}", "-c spawn_main(pipe={handle})"])
 @pytest.mark.parametrize("workers", [(4, 4), (4, 6)])
 def test_identical_processes_that_share_work(lab: Lab, workers: tuple[int, int], arguments: str) -> None:

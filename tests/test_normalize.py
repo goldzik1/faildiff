@@ -56,6 +56,8 @@ def test_names_of_the_environment(text: str, expected: str) -> None:
         ("app-20261210143015.log", "app-<date>.log"),
         ("app-20261210T1430.log", "app-<date>.log"),
         ("2026-12-10 14:30:15", "<date>"),
+        ("app 28.12.2026.log", "app <date>.log"),
+        ("app-12-28-2026_1745.log", "app-<date>_<n>.log"),
         ("acm1F3A.tmp", "<tmp>.tmp"),
         ("~DF0123456789ABCDEF.TMP", "<tmp>.tmp"),
         ("cache-deadbeef01", "cache-<id>"),
@@ -63,6 +65,8 @@ def test_names_of_the_environment(text: str, expected: str) -> None:
         (r"\Device\HarddiskVolume3\x", r"\device\harddiskvolume<volume>\x"),
         ("pid-5120.log", "pid-<n>.log"),
         ("ticks-123456789", "ticks-<n>"),
+        ("log_2026-12-28_17-45-31.txt", "log_<date>.txt"),
+        ("log 2026.12.28 17.45.txt", "log <date>.txt"),
         ("balance -1234", "balance <n>"),
         ("img-1920x1080.png", "img-1920x1080.png"),
         ("page-812", "page-812"),
@@ -83,12 +87,21 @@ def test_literal_stays_when_every_good_run_has_it() -> None:
     assert literal not in render(masked, frozenset())
 
 
+def test_day_stays_only_together_with_the_number_behind_it() -> None:
+    """That can be a time or a process ID. Good runs of one day have the day in common, but it is no part of a name."""
+    masked = rules().mask("run_20261228_174531.log")
+    assert render(masked, frozenset({"20261228"})) == "run_<date>_<n>.log"
+    assert render(masked, frozenset({"20261228_174531", "174531"})) == "run_20261228_174531.log"
+    assert render(rules().mask("run_20261228.log"), frozenset({"20261228"})) == "run_20261228.log"
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
         ("job-812.log", "job-<n>.log"),
         ("job-<n>.log", "job-<n>.log"),
         ("job-0.log", None),
+        ("job-081.log", "job-<n>.log"),
         ("job-<id>.log", None),
         ("job812.log", None),
         ("2-key-<n>", "2-key-<id>"),

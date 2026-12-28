@@ -3,17 +3,28 @@
 from __future__ import annotations
 
 import json
+import re
+from typing import Any
+
+import pytest
 
 from conftest import Lab
 from programs import acme
 from rundiff.report.content import Report
 from rundiff.report.jsonfile import render_json
 from rundiff.report.terminal import render_terminal, safe
-from synth import PC, VM, play, reads, runs, script
+from synth import PC, VM, Capture, play, reads, runs, script
 
 TARGET = r"C:\Acme\db.sqlite"
 GOOD = script(*reads(8, "before"), ("CreateFile", TARGET, {"at": 0x1C40}), *reads(8, "after"))
 BAD = script(*reads(8, "before"), ("CreateFile", TARGET, "ACCESS DENIED", {"at": 0x1C40}), status=5)
+
+
+def section(report: Report, title: str) -> list[str]:
+    """The printed lines below a title."""
+    lines = render_terminal(report).splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(title))
+    return lines[start + 1 : lines.index("", start)]
 
 
 def test_terminal_report_from_top_to_bottom(lab: Lab) -> None:
@@ -42,11 +53,132 @@ def test_terminal_report_from_top_to_bottom(lab: Lab) -> None:
     assert positions == sorted(positions)
 
 
+def test_both_sides_are_printed_when_they_differ(lab: Lab) -> None:
+    """The file has another name in every run, and another place in the code asks for it."""
+
+    def app(log: Capture, *, result: str = "SUCCESS", at: int = 0x1100) -> None:
+        path = rf"{log.machine.temp}\acm{log.random.getrandbits(16):04X}.tmp"
+        script(*reads(8), ("CreateFile", path, result, {"at": at}), *reads(8, "after"))(log)
+
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED", at=0x1200))
+    main, text = report.items[0], render_terminal(report)
+    assert main.good and main.bad
+    assert re.search(rf"Path, good +{re.escape(main.good.path)}\n +Path, bad +{re.escape(main.bad.path)}\n", text)
+    assert re.search(r"Called, good +app\.exe\+0x1100.*\n +Called, bad +app\.exe\+0x1200", text)
+
+
+def test_side_without_the_operation_is_printed_as_such(lab: Lab) -> None:
+    without = script(*reads(8, "before"), *reads(8, "after"))
+    missing = render_terminal(lab.compare(runs(GOOD), play(without, 9)))
+    assert re.search(r"  Good +SUCCESS .*\n  Bad +does not happen\n", missing)
+    new = render_terminal(lab.compare(runs(without), play(GOOD, 9)))
+    assert re.search(r"  Good +does not happen\n  Bad +SUCCESS ", new)
+
+
+def test_number_of_good_runs_that_do_the_same(lab: Lab) -> None:
+    """The first one did other things, so it says nothing about the file."""
+    other = script(*reads(8, "before"), *reads(8, "other"))
+    report = lab.compare([play(other, 1), play(GOOD, 2), play(GOOD, 3)], play(BAD, 9))
+    assert "SUCCESS  [2 of 3 runs; run2.pml row " in render_terminal(report)
+
+
 def test_context_shows_five_steps_on_each_side(lab: Lab) -> None:
     context = lab.compare(runs(GOOD), play(BAD, 9)).items[0].context
     main = next(i for i, line in enumerate(context) if line.is_main)
     assert (main, len(context) - main - 1) == (5, 5)
     assert [line.mark for line in context] == [" "] * 5 + ["!"] + ["-"] * 5
+
+
+@pytest.mark.parametrize("mark", ["-", "+"])
+def test_context_of_an_operation_that_one_side_lacks(lab: Lab, mark: str) -> None:
+    """Everything around it is the same, so nothing else gets a mark."""
+    without = script(*reads(8, "before"), *reads(8, "after"))
+    good, bad = (GOOD, without) if mark == "-" else (without, GOOD)
+    context = lab.compare(runs(good), play(bad, 9)).items[0].context
+    assert [line.mark for line in context] == [" "] * 5 + [mark] + [" "] * 5
+
+
+def test_context_shows_what_each_side_does_before_and_after(lab: Lab) -> None:
+    """As in a diff, the steps of the good run do not push out those of the bad run."""
+    good = script(*reads(8), *reads(7, "old"), ("CreateFile", TARGET), *reads(7, "lost"), *reads(9, "end"))
+    bad = script(*reads(8), *reads(2, "new"), ("CreateFile", TARGET, "ACCESS DENIED"), *reads(3, "log"))
+    context = lab.compare(runs(good), play(bad, 9)).items[0].context
+    names = [f"{line.mark}{line.path.rpartition(chr(92))[2]}" for line in context]
+    before = [*(f"-old{number}.bin" for number in range(2, 7)), "+new0.bin", "+new1.bin"]
+    after = [*(f"-lost{number}.bin" for number in range(5)), *(f"+log{number}.bin" for number in range(3))]
+    assert names == [*before, "!db.sqlite", *after]
+
+
+def test_two_steps_in_another_order_are_common_steps(lab: Lab) -> None:
+    first, second = ("ReadFile", r"C:\Acme\first.txt"), ("ReadFile", r"C:\Acme\second.txt")
+    good = script(*reads(8), ("CreateFile", TARGET), first, second, *reads(8, "after"))
+    bad = script(*reads(8), ("CreateFile", TARGET, "ACCESS DENIED"), second, first, *reads(8, "after"))
+    report = lab.compare(runs(good), play(bad, 9))
+    below = report.items[0].context[6:]
+    assert sorted(line.path for line in below[:2]) == [first[1], second[1]]
+    assert [(line.mark, line.good_result, line.bad_result) for line in below] == [(" ", "SUCCESS", "SUCCESS")] * 5
+    assert "(here only in" not in render_terminal(report)
+
+
+def test_step_that_the_other_run_makes_at_another_moment(lab: Lab) -> None:
+    """The good run reads the list twice, the bad one only at the start. Without a mark it would look common here."""
+    reading = ("ReadFile", r"C:\Acme\list.txt")
+    good = script(reading, *reads(8), ("CreateFile", TARGET), reading, *reads(8, "after"))
+    bad = script(reading, *reads(8), ("CreateFile", TARGET, "ACCESS DENIED"), *reads(8, "after"))
+    text = render_terminal(lab.compare(runs(good), play(bad, 9)))
+    assert "\n  ReadFile    C:\\Acme\\list.txt  SUCCESS  (here only in the good run)\n" in text
+    assert text.count("(here only in") == 1
+
+
+@pytest.mark.parametrize("steps", [2, 6, 30])
+@pytest.mark.parametrize("mark", ["-", "+"])
+def test_context_marks_no_step_that_both_sides_make(lab: Lab, mark: str, steps: int) -> None:
+    """One side does more after the error, then both go on alike. That does not depend on how much more it is."""
+    more, less = (
+        [*reads(8, "before"), ("CreateFile", TARGET, result), *extra, *reads(8, "after")]
+        for result, extra in (("ACCESS DENIED", reads(steps, "extra")), ("SUCCESS", []))
+    )
+    good, bad = (more, less) if mark == "-" else (less, more)
+    context = lab.compare(runs(script(*good)), play(script(*bad), 9)).items[0].context
+    changed = min(steps, 5)
+    assert [line.mark for line in context] == [" "] * 5 + ["!"] + [mark] * changed + [" "] * (5 - changed)
+
+
+def test_context_leaves_out_what_says_nothing(lab: Lab) -> None:
+    """The end of an earlier request, a record of Windows and a file that not every good run reads."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        closing = ("CloseFile", r"C:\Acme\before7.bin")
+        prefetch = ("CreateFile", r"C:\Windows\Prefetch\APP.EXE-1A2B3C4D.pf", {"at": None})
+        chance = reads(1, "chance") if log.label in ("run2.pml", "run9.pml") else []
+        script(*reads(8), ("CreateFile", TARGET, result), closing, prefetch, *chance, *reads(8, "after"))(log)
+
+    context = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED")).items[0].context
+    assert [(line.operation, line.path) for line in context[6:]] == reads(5, "after")
+
+
+def test_where_the_runs_part_when_the_context_does_not_show_it(lab: Lab) -> None:
+    """The error comes early and the end late. What ran last is where to look in the code."""
+    last = ("RegOpenKey", r"HKCU\Software\Acme\Mode", {"at": 0x1A2B})
+    good = script(("CreateFile", TARGET), *reads(30), last, *reads(15, "after"))
+    bad = script(("CreateFile", TARGET, "ACCESS DENIED"), *reads(30), last, ("CreateFile", r"C:\Acme\error.log"))
+    report = lab.compare(runs(good), play(bad, 9))
+    assert report.items[0].path == TARGET
+    text = "\n".join(section(report, "Where the runs diverge"))
+    assert re.search(r"Last in common +RegOpenKey HKCU\\Software\\Acme\\Mode .*\n +called from app\.exe\+0x1a2b", text)
+    assert re.search(r"Good runs do +ReadFile C:\\Acme\\after0\.bin ", text)
+    assert re.search(r"Bad run does +CreateFile C:\\Acme\\error\.log ", text)
+    assert "15 of 15 operations of the good runs never happen" in text
+    assert "No changed answer" not in text
+    assert "Where the runs diverge" not in render_terminal(lab.compare(runs(GOOD), play(BAD, 9)))
+
+
+def test_parting_that_no_changed_answer_explains(lab: Lab) -> None:
+    """One more request fails, but that was the choice of the program. Windows answers all others as before."""
+    good = script(*reads(8), *reads(30, "between"), *reads(15, "after"))
+    bad = script(*reads(8), ("CreateFile", r"C:\Acme\debug.flag", "ACCESS DENIED"), *reads(30, "between"))
+    report = lab.compare(runs(good), play(bad, 9))
+    assert "No changed answer from Windows explains this" in "\n".join(section(report, "Where the runs diverge"))
 
 
 def test_points_add_up_and_are_explained(lab: Lab) -> None:
@@ -67,8 +199,6 @@ def test_control_characters_never_reach_the_terminal(lab: Lab) -> None:
 
 
 def test_colour_is_only_added_around_the_text(lab: Lab) -> None:
-    import re
-
     report = lab.compare(runs(acme), play(acme, 9, failure="config"))
     coloured = render_terminal(report, colour=True)
     assert "\x1b[1;31m" in coloured
@@ -116,6 +246,50 @@ def test_top_limits_the_list_and_says_so(lab: Lab) -> None:
     report = lab.compare(good, bad, top=4)
     assert (len(report.items), report.not_shown) == (4, 26)
     assert "Not listed: 26 weaker differences. Raise --top to see more." in render_terminal(report)
+
+
+def test_only_later_differences_are_called_possible_consequences(lab: Lab) -> None:
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        early, late = (("RegQueryValue", rf"HKCU\Acme\{name}", result, {"at": None}) for name in ("early", "late"))
+        end = reads(15, "after") if result == "SUCCESS" else []
+        script(*reads(8), early, *reads(5, "x"), ("CreateFile", TARGET, result), *reads(5, "y"), late, *end)(log)
+
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    assert report.items[0].path == TARGET
+    assert r"HKCU\Acme\late" in "".join(section(report, "Later differences, possibly consequences"))
+    assert r"HKCU\Acme\early" in "".join(section(report, "Other differences, weaker"))
+
+
+def test_nothing_is_a_consequence_when_the_program_goes_on_as_before(lab: Lab) -> None:
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        second = ("CreateFile", r"C:\Acme\late.db", result)
+        script(*reads(8), ("CreateFile", TARGET, result), *reads(15, "between"), second, *reads(15, "after"))(log)
+
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    assert [item.is_later for item in report.items] == [False, False]
+
+
+def test_what_was_left_out_is_counted(lab: Lab) -> None:
+    def app(log: Capture, *, name: str = "melon.x9", extra: tuple[Any, ...] = ()) -> None:
+        temporary = rf"C:\Acme\is-{''.join(log.random.choices('BCDFG', k=5))}.tmp"
+        cached = rf"C:\Acme\cache\{name}.tmp"
+        script(*reads(8), ("CreateFile", temporary), ("CreateFile", cached, {"at": 0x5000}), *extra)(log)
+
+    prefetch = ("CreateFile", r"C:\Windows\Prefetch\APP.EXE-1A2B3C4D.pf", {"at": None})
+    names = ("fig", "banana-split", "pea_7")
+    good = [play(app, seed, name=name, extra=(prefetch,)) for seed, name in enumerate(names, 1)]
+    bad = [play(app, 8), play(app, 9, extra=(("RegOpenKey", r"HKCU\Chance"),))]
+    report = lab.compare(good, bad)
+    assert report.differences == 0
+    lines = section(report, "Left out")
+    for what, value in {
+        "vary between good runs": "3",
+        "code that invents one in every good run": "1",
+        "only some bad runs show": "1",
+        "Prefetch": "1",
+        "learned as patterns": r"c:\acme\is-*.tmp",
+    }.items():
+        assert any(what in line and line.endswith(f": {value}") for line in lines), what
 
 
 def test_weak_difference_is_not_announced_as_significant(lab: Lab) -> None:

@@ -137,10 +137,12 @@ class _Writer:
         results = dict.fromkeys(r for r in (line.good_result, line.bad_result) if r is not None)
         result = " -> ".join(safe(r) or "(no result)" for r in results)
         operation = safe(line.operation)
-        arrow = "   <<<" if line.is_main else ""
-        room = (self._width or 0) - max(len(operation), operations) - len(result) - len(arrow) - 6
+        note = "   <<<" if line.is_main else ""
+        if line.mark == " " and None in (line.good_result, line.bad_result):  # the other run does it at another moment
+            note = f"  (here only in the {'good' if line.bad_result is None else 'bad'} run)"
+        room = (self._width or 0) - max(len(operation), operations) - len(result) - len(note) - 6
         text = f"{line.mark} {operation:<{operations}}  {self._fit(safe(line.path), room)}  {result}".rstrip()
-        return self.paint(text + arrow, _MARK_COLOURS.get(line.mark, ""))
+        return self.paint(text + note, _MARK_COLOURS.get(line.mark, ""))
 
     def _fit(self, text: str, room: int) -> str:
         """Shorten in the middle: the end of a path says more than its middle."""

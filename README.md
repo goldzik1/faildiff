@@ -34,6 +34,9 @@ RESULT_CHANGED  score 98/100, confidence high
 ! RegQueryValue  HKCU\Software\Acme\LicenseServer  SUCCESS -> NAME NOT FOUND   <<<
 - CreateFile     C:\Acme\engine.dll  SUCCESS
 - Load Image     C:\Acme\engine.dll  SUCCESS
+- CreateFile     C:\Users\kim\AppData\Local\Temp\{380208a9-ad45-f23d-3b1a-11df587fd280}  SUCCESS
++ CreateFile     C:\Acme\error.log  SUCCESS
++ WriteFile      C:\Acme\error.log  SUCCESS
 ```
 
 *This example is synthetic: an imaginary program with four worker threads and random file names, made

@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from rundiff.compare import Comparison, compare
-from rundiff.loading import load_runs
-from rundiff.redact import Redactor
-from rundiff.report.content import Report, build_report
-from rundiff.scope import Selection
+from faildiff.compare import Comparison, compare
+from faildiff.loading import load_runs
+from faildiff.redact import Redactor
+from faildiff.report.content import Report, build_report
+from faildiff.scope import Selection
 from synth import Capture
 
 

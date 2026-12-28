@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 
 from conftest import Lab
+from faildiff.differences import Weight
+from faildiff.report.terminal import render_terminal
 from programs import ENGINE, LICENSE, SEARCH_ORDER, SETTINGS, acme
-from rundiff.differences import Weight
-from rundiff.report.terminal import render_terminal
 from synth import Capture, play, reads, runs, script
 
 

@@ -7,10 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from programs import record_example
-from rundiff.cli import main
-from rundiff.differences import Weight
-from rundiff.ranking import (
+from faildiff.cli import main
+from faildiff.differences import Weight
+from faildiff.ranking import (
     AGREEMENT,
     FAR,
     HIGH,
@@ -22,7 +21,8 @@ from rundiff.ranking import (
     POINTS,
     VISIBLE_EFFECT,
 )
-from rundiff.timeline import CAUTION
+from faildiff.timeline import CAUTION
+from programs import record_example
 
 ROOT = Path(__file__).parents[1]
 README = (ROOT / "README.md").read_text("utf-8")

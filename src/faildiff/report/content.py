@@ -117,7 +117,7 @@ class NoiseSummary:
 
 @dataclass(slots=True)
 class Report:
-    rundiff: str
+    faildiff: str
     headline: str
     is_significant: bool
     program: str
@@ -155,7 +155,7 @@ def build_report(comparison: Comparison, *, top: int, redactor: Redactor | None 
     for view in (*lens.good, *lens.bad):
         dropped += view.run.dropped
     return Report(
-        rundiff=__version__,
+        faildiff=__version__,
         headline=_headline(comparison, items, bad_runs, ending),
         is_significant=_is_rated(items) or bool(ending) or any(run.is_significant for run in bad_runs),
         program=lens.reference.run.processes[lens.reference.run.targets[0]].name,

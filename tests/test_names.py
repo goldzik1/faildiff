@@ -10,7 +10,7 @@ from time import perf_counter
 
 import pytest
 
-from rundiff.names import NamePatterns
+from faildiff.names import NamePatterns
 
 LOWER, UPPER, DIGITS = string.ascii_lowercase, string.ascii_uppercase, string.digits
 Generator = Callable[[random.Random], str]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import Lab
-from rundiff.callsite import Module, ModuleMap, is_direct
+from faildiff.callsite import Module, ModuleMap, is_direct
 from synth import KERNEL, Capture, play, reads, runs, script
 
 SYSTEM = r"C:\Windows\System32"

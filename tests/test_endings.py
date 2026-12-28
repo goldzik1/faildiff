@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 
 from conftest import Lab
-from rundiff.differences import Kind
-from rundiff.endings import endings_of
-from rundiff.model import TICKS_PER_SECOND, Event, InputError, Process, Run
-from rundiff.report.terminal import render_terminal
+from faildiff.differences import Kind
+from faildiff.endings import endings_of
+from faildiff.model import TICKS_PER_SECOND, Event, InputError, Process, Run
+from faildiff.report.terminal import render_terminal
 from synth import Capture, play, reads, runs, script
 
 CRASH = 0xC0000005

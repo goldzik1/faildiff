@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import Lab
-from rundiff.report.terminal import render_terminal
+from faildiff.report.terminal import render_terminal
 from synth import Capture, Script, play, reads, runs, script
 
 WORK = reads(25, "work")

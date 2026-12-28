@@ -2,7 +2,7 @@
 
 Noise is learned from good runs only. If the bad run comes from another machine, account
 or build, everything that depends on it looks significant and no number of good runs can
-filter it. rundiff cannot repair that, but it can say so.
+filter it. faildiff cannot repair that, but it can say so.
 """
 
 from __future__ import annotations

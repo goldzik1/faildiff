@@ -11,13 +11,13 @@ from typing import Any
 import pytest
 
 from conftest import Lab
+from faildiff.compare import compare
+from faildiff.loading import load_runs
+from faildiff.ranking import HIGH
+from faildiff.report.content import build_report
+from faildiff.report.terminal import render_terminal
+from faildiff.scope import Selection
 from programs import acme
-from rundiff.compare import compare
-from rundiff.loading import load_runs
-from rundiff.ranking import HIGH
-from rundiff.report.content import build_report
-from rundiff.report.terminal import render_terminal
-from rundiff.scope import Selection
 from synth import Capture, play, reads, runs, script
 
 

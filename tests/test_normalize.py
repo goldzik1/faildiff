@@ -7,8 +7,8 @@ from time import perf_counter
 
 import pytest
 
-from rundiff.model import Host, Process, Run
-from rundiff.normalize import Normalizer, NumberedForms, Places, Surroundings, arguments, render, shape
+from faildiff.model import Host, Process, Run
+from faildiff.normalize import Normalizer, NumberedForms, Places, Surroundings, arguments, render, shape
 
 SID = "S-1-5-21-1111-2222-3333"
 

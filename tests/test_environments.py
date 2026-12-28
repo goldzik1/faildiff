@@ -10,8 +10,8 @@ from typing import Any
 import pytest
 
 from conftest import Lab
-from rundiff.aliases import find_aliases
-from rundiff.report.content import Report
+from faildiff.aliases import find_aliases
+from faildiff.report.content import Report
 from synth import MORNING, PC, SECOND, VM, Capture, Machine, play, reads, runs, script
 
 BEFORE, AFTER = reads(20, "before"), reads(20, "after")
@@ -68,7 +68,7 @@ def test_same_work_on_another_computer(lab: Lab) -> None:
 
 
 def test_other_integrity_level_is_named(lab: Lab) -> None:
-    """User against administrator. rundiff cannot tell which of the denials matters, but it says why they are there."""
+    """User against administrator. faildiff cannot tell which of the denials matters, but it says why they are there."""
 
     def app(log: Capture) -> None:
         denied = log.machine.integrity == "Low"

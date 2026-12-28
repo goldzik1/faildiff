@@ -8,10 +8,10 @@ from dataclasses import replace
 import pytest
 
 from conftest import Lab
-from rundiff.identity import Role, title_of
-from rundiff.model import InputError
-from rundiff.report.content import Report
-from rundiff.report.terminal import render_terminal
+from faildiff.identity import Role, title_of
+from faildiff.model import InputError
+from faildiff.report.content import Report
+from faildiff.report.terminal import render_terminal
 from synth import SECOND, Capture, Program, play, reads, runs, script
 
 HELPER = r"C:\Acme\helper.exe"

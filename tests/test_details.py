@@ -10,8 +10,8 @@ from uuid import UUID
 import pytest
 
 from conftest import Lab
-from rundiff.report.content import Report
-from rundiff.report.terminal import render_terminal
+from faildiff.report.content import Report
+from faildiff.report.terminal import render_terminal
 from synth import Capture, Script, play, reads, runs, script
 
 BIOS = r"HKLM\HARDWARE\Description\System\SystemBiosVersion"

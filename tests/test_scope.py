@@ -6,8 +6,8 @@ from time import perf_counter
 
 import pytest
 
-from rundiff.model import Process
-from rundiff.scope import Selection, matches, select
+from faildiff.model import Process
+from faildiff.scope import Selection, matches, select
 
 
 @pytest.mark.parametrize(

@@ -122,7 +122,7 @@ class Redactor:
         self._names = re.compile(rf"(?<![^\W_]){names}(?![^\W_])", re.IGNORECASE)
 
     def names(self, text: str) -> str:
-        """For names and for sentences that rundiff has written. Nothing is replaced for its form alone."""
+        """For names and for sentences that faildiff has written. Nothing is replaced for its form alone."""
         # The expression takes U+017F for an "s", lower() does not: such a spelling has no mark of its own.
         text = self._names.sub(lambda match: self._marks.get(_lower(match.group()), HIDDEN), text)
         return self._number(_SID, "sid", text)

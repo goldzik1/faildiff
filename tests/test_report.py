@@ -9,10 +9,10 @@ from typing import Any
 import pytest
 
 from conftest import Lab
+from faildiff.report.content import Report
+from faildiff.report.jsonfile import render_json
+from faildiff.report.terminal import render_terminal, safe
 from programs import acme
-from rundiff.report.content import Report
-from rundiff.report.jsonfile import render_json
-from rundiff.report.terminal import render_terminal, safe
 from synth import PC, VM, Capture, Script, play, reads, runs, script
 
 TARGET = r"C:\Acme\db.sqlite"

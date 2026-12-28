@@ -1,4 +1,4 @@
-# rundiff
+# faildiff
 
 **`git diff` for runs of the same program on Windows.**
 
@@ -7,7 +7,7 @@ A program works here and fails there. You record both runs with
 hundred thousand events each. Comparing them line by line is hopeless: every PID, time stamp and
 temporary name differs, and the threads run in another order each time.
 
-rundiff takes a few logs of runs that work and at least one of a run that does not. It learns from
+faildiff takes a few logs of runs that work and at least one of a run that does not. It learns from
 the good runs what varies anyway, and prints the first significant difference that is left:
 
 ```text
@@ -58,7 +58,7 @@ a noise check follow.
   from the noise of your good runs. An earlier difference with fewer points can matter too. It is
   listed further down.
 - **Score** is a sum of points, not a probability. **Confidence** (high, medium or low) compares it
-  with the false differences that rundiff finds between your good runs.
+  with the false differences that faildiff finds between your good runs.
 - **Called from** is the code that asked for the operation, as module+RVA, innermost call first. Add
   the image base and you are at the place in IDA or Ghidra, whatever ASLR did. It is a return address,
   so the call is the instruction before it.
@@ -79,12 +79,12 @@ You need Git, Python 3.11 or newer and [pipx](https://pipx.pypa.io). The package
 
 ```console
 git clone <this repository>
-cd rundiff
+cd faildiff
 pipx install .
-rundiff compare --good tests/data/synthetic/good*.pml --bad tests/data/synthetic/bad1.pml --process app.exe
+faildiff compare --good tests/data/synthetic/good*.pml --bad tests/data/synthetic/bad1.pml --process app.exe
 ```
 
-rundiff is developed on Windows. Other systems are not tested.
+faildiff is developed on Windows. Other systems are not tested.
 
 ## Record your own runs
 
@@ -112,11 +112,11 @@ Path and Result, and should also have Detail, TID, Parent PID, Command Line and 
 (*Options > Select Columns*). Do not sort it: the order of the rows counts.
 
 **Record at least three good runs and, if you can, two bad ones, alternating: good, bad, good, bad,
-good.** Start each of them from the same state. The good runs teach rundiff what is noise, and the
+good.** Start each of them from the same state. The good runs teach faildiff what is noise, and the
 second bad run removes what merely happened by chance in the first.
 
 ```console
-rundiff compare --good g1.pml g2.pml g3.pml --bad b1.pml b2.pml --process app.exe
+faildiff compare --good g1.pml g2.pml g3.pml --bad b1.pml b2.pml --process app.exe
 ```
 
 | Option | |
@@ -156,10 +156,10 @@ every difference gives 1, because there is nothing to rate it by.
 - It shows a correlation. The first significant difference is a good place to start looking, not a
   proven reason.
 - It sees only what Process Monitor records. When a program checks the CPU, the clock or its own
-  memory, no event is written, and what DNS answers is not in the log either. Then rundiff can only
+  memory, no event is written, and what DNS answers is not in the log either. Then faildiff can only
   show where the runs diverge and which code ran last in that thread.
 - When good and bad runs come from different computers, accounts or builds, everything that depends on
-  these differs too, and no number of good runs can filter it. rundiff lists such conditions and trusts
+  these differs too, and no number of good runs can filter it. faildiff lists such conditions and trusts
   early differences less, but it cannot tell them from the one you are looking for.
 - A file, folder or registry key counts as the same place when only a date, a GUID or a number of four
   or more digits in its name is another one in the bad run, unless two folders have nothing in common. So
@@ -169,13 +169,13 @@ every difference gives 1, because there is nothing to rate it by.
   and numbers with four or more digits are not seen at all.
 - Work that a service or a scheduled task does for the program is invisible without
   `--include-process`. The same goes for threads that the program starts in another process. In PML
-  logs rundiff reports that they were started.
+  logs faildiff reports that they were started.
 - A CSV log says less than a PML log. It has no call sites, and without the TID column threads are not
   compared. It holds only the first names of a directory listing and no 64-bit registry numbers
   (REG_QWORD). Servers sometimes appear by name and sometimes by address, so one can look like two. PML
   logs are compared by address.
 - Process Monitor keeps only the first 16 bytes of binary registry data. It writes SUCCESS for every
-  network event. Only the operation TCP Reconnect tells that an attempt to connect failed, so rundiff
+  network event. Only the operation TCP Reconnect tells that an attempt to connect failed, so faildiff
   takes it as another result of TCP Connect.
 - PML files of 4 GB and more cannot be read. Speed and memory have not been measured on very large
   logs.
@@ -212,7 +212,7 @@ ruff check src tests
 
 Tests use only synthetic logs, which `tests/synth.py` writes. Please never commit a real one.
 
-rundiff reads PML files with [procmon-parser](https://github.com/eronnen/procmon-parser). It is not
+faildiff reads PML files with [procmon-parser](https://github.com/eronnen/procmon-parser). It is not
 affiliated with Microsoft, and Process Monitor is not included. License: [MIT](LICENSE).
 
 Built with [Claude Code](https://claude.com/claude-code).

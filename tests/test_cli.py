@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
-import rundiff
+import faildiff
+from faildiff.cli import main
 from programs import SETTINGS, acme
-from rundiff.cli import main
 from synth import Capture, play, runs, script
 
-SOURCE = Path(rundiff.__file__).parents[1]
+SOURCE = Path(faildiff.__file__).parents[1]
 
 
 def save(folder: Path, *logs: Capture) -> list[str]:
@@ -119,7 +119,7 @@ def test_problem_with_the_input_is_one_line(good: list[str], bad: str, capsys: p
         assert main(["compare", *arguments]) == 2
         output = capsys.readouterr()
         assert output.out == ""
-        assert output.err.startswith("rundiff: ")
+        assert output.err.startswith("faildiff: ")
         assert output.err.count("\n") == 1
 
 
@@ -138,7 +138,7 @@ def test_mistakes_in_file_names_are_found_first(
     ):
         assert main(["compare", "--good", *good, *arguments, "--process", "app.exe"]) == 2
         output = capsys.readouterr()
-        assert (output.out, output.err) == ("", f"rundiff: {message}\n")
+        assert (output.out, output.err) == ("", f"faildiff: {message}\n")
     assert Path(bad).read_bytes() == content
 
 
@@ -146,7 +146,7 @@ def test_missing_log_is_noticed_before_the_others_are_read(tmp_path: Path, capsy
     (tmp_path / "damaged.pml").write_bytes(b"PML_")
     logs = [str(tmp_path / name) for name in ("damaged.pml", "missing.pml")]
     assert main(["compare", "--good", logs[0], "--bad", logs[1], "--process", "app.exe"]) == 2
-    assert capsys.readouterr().err == f"rundiff: {logs[1]}: No such file or directory\n"
+    assert capsys.readouterr().err == f"faildiff: {logs[1]}: No such file or directory\n"
 
 
 @pytest.mark.parametrize("option", ["--process", "--include-process"])
@@ -156,7 +156,7 @@ def test_name_that_matches_no_process(
     """After a typo, "No difference found" would look as if that process had been compared."""
     assert main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe", option, "servise.exe"]) == 2
     assert capsys.readouterr().err == (
-        "rundiff: no process matches servise.exe in any log. Processes in the logs: app.exe, explorer.exe\n"
+        "faildiff: no process matches servise.exe in any log. Processes in the logs: app.exe, explorer.exe\n"
     )
 
 
@@ -183,16 +183,16 @@ def test_crash_does_not_look_like_a_difference(
     def compare(*_: object) -> None:
         raise ValueError("C:\\Users\\kim\\secret.txt \x1b[2J")
 
-    monkeypatch.setattr("rundiff.cli.compare", compare)
-    monkeypatch.delenv("RUNDIFF_DEBUG", raising=False)
+    monkeypatch.setattr("faildiff.cli.compare", compare)
+    monkeypatch.delenv("FAILDIFF_DEBUG", raising=False)
     arguments = ["compare", "--good", *good, "--bad", bad, "--process", "app.exe"]
     assert main(arguments) == 2
     output = capsys.readouterr()
     assert output.out == ""
-    assert output.err.startswith("rundiff: internal error, ValueError in cli.py line ")
+    assert output.err.startswith("faildiff: internal error, ValueError in cli.py line ")
     assert output.err.count("\n") == 1
     assert "kim" not in output.err
-    monkeypatch.setenv("RUNDIFF_DEBUG", "1")
+    monkeypatch.setenv("FAILDIFF_DEBUG", "1")
     with pytest.raises(ValueError, match="kim"):
         main(arguments)
 
@@ -203,12 +203,12 @@ def test_ctrl_c_ends_in_one_line(
     def compare(*_: object) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("rundiff.cli.compare", compare)
+    monkeypatch.setattr("faildiff.cli.compare", compare)
     try:
         assert main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe"]) == 2
     except KeyboardInterrupt:  # would end the whole test run
         pytest.fail("the user sees a traceback")
-    assert capsys.readouterr().err == "rundiff: interrupted\n"
+    assert capsys.readouterr().err == "faildiff: interrupted\n"
 
 
 def test_json_file(good: list[str], bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -231,13 +231,13 @@ def test_report_is_shown_even_when_the_json_file_cannot_be_written(
     assert main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe", "--json", str(target)]) == 2
     output = capsys.readouterr()
     assert output.out.startswith("First significant difference: ")
-    assert output.err == f"rundiff: {target}: No space left on device\n"
+    assert output.err == f"faildiff: {target}: No space left on device\n"
 
 
 def test_report_that_does_not_fit_on_the_disk(
     good: list[str], bad: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """As in `rundiff ... > report.txt`. Exit code 1 would mean that the report is there."""
+    """As in `faildiff ... > report.txt`. Exit code 1 would mean that the report is there."""
 
     class FullDisk(io.StringIO):
         def flush(self) -> None:
@@ -245,12 +245,12 @@ def test_report_that_does_not_fit_on_the_disk(
 
     monkeypatch.setattr("sys.stdout", FullDisk())
     assert main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe"]) == 2
-    assert capsys.readouterr().err == "rundiff: cannot write the report: No space left on device\n"
+    assert capsys.readouterr().err == "faildiff: cannot write the report: No space left on device\n"
 
 
 def test_reader_that_stops_early(good: list[str], bad: str) -> None:
-    """As in `rundiff ... | head -1`."""
-    command = [sys.executable, "-m", "rundiff", "compare", "--good", *good, "--bad", bad, "--process", "app.exe"]
+    """As in `faildiff ... | head -1`."""
+    command = [sys.executable, "-m", "faildiff", "compare", "--good", *good, "--bad", bad, "--process", "app.exe"]
     environment = os.environ | {"PYTHONPATH": str(SOURCE)}
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment) as process:
         assert process.stdout and process.stderr
@@ -277,7 +277,7 @@ def test_colours_and_short_lines_are_for_terminals(
         monkeypatch.delenv(name, raising=False)
     if variable:
         monkeypatch.setenv(variable, "dumb")
-    monkeypatch.setattr("rundiff.cli._enable_windows_colours", lambda: True)
+    monkeypatch.setattr("faildiff.cli._enable_windows_colours", lambda: True)
     monkeypatch.setattr("sys.stdout", screen := Terminal())
     main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe"])
     assert ("\x1b[" in screen.getvalue()) is has_colours
@@ -300,7 +300,7 @@ def test_equal_file_names_are_told_apart_by_their_folder(tmp_path: Path, capsys:
     assert "Bad run run3/log.pml: exit code 5" in text
     assert "run0/log.pml: none" in text
     main(["compare", "--good", *paths[:3], "--bad", paths[3], "--process", "other.exe"])
-    assert capsys.readouterr().err.startswith(f"rundiff: {paths[0]}: no process matches other.exe")
+    assert capsys.readouterr().err.startswith(f"faildiff: {paths[0]}: no process matches other.exe")
 
 
 def test_equal_folder_names_are_told_apart_as_well(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -324,7 +324,7 @@ def test_wrong_usage(lacks: str, capsys: pytest.CaptureFixture[str], monkeypatch
         main(["compare", *given] if lacks else [])
     assert stop.value.code == 2
     error = capsys.readouterr().err
-    assert "usage: rundiff" in error
+    assert "usage: faildiff" in error
     assert f"the following arguments are required: {lacks or 'command'}\n" in error
 
 
@@ -337,7 +337,7 @@ def test_impossible_number_of_differences(number: str, capsys: pytest.CaptureFix
 
 def test_output_does_not_depend_on_the_hash_seed(good: list[str], bad: str) -> None:
     """Sets of strings have another order in every Python process. The report must not."""
-    command = [sys.executable, "-m", "rundiff", "compare", "--good", *good, "--bad", bad, "--process", "app.exe"]
+    command = [sys.executable, "-m", "faildiff", "compare", "--good", *good, "--bad", bad, "--process", "app.exe"]
     outputs = set()
     for seed in ("0", "1", "2", "3"):
         environment = os.environ | {"PYTHONHASHSEED": seed, "PYTHONPATH": str(SOURCE), "PYTHONIOENCODING": "utf-8"}
@@ -358,7 +358,7 @@ def test_console_that_cannot_show_every_character(tmp_path: Path) -> None:
         process.exit()
 
     good, bad = save(tmp_path, *runs(app)), save(tmp_path, play(app, 9, result="ACCESS DENIED"))
-    command = [sys.executable, "-m", "rundiff", "compare", "--good", *good, "--bad", *bad, "--process", "app.exe"]
+    command = [sys.executable, "-m", "faildiff", "compare", "--good", *good, "--bad", *bad, "--process", "app.exe"]
     environment = os.environ | {"PYTHONPATH": str(SOURCE), "PYTHONIOENCODING": "cp1250"}
     done = subprocess.run(command, capture_output=True, env=environment, check=False)
     assert done.returncode == 1, done.stderr

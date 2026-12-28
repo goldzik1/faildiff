@@ -1,4 +1,4 @@
-# How rundiff finds and scores differences
+# How faildiff finds and scores differences
 
 This page describes what the code does, including the numbers. The points were chosen by
 judgement. They are not fitted to data, and a score is not a probability.
@@ -87,7 +87,7 @@ confidence*), not always the earliest one. Of two with equal points the earlier 
 | 5 | status | Only an intermediate status such as `BUFFER OVERFLOW` or `REPARSE` changed. |
 
 Process Monitor writes SUCCESS for every network event. When an attempt to connect fails and Windows
-tries again, the event is called TCP Reconnect instead of TCP Connect. rundiff takes it as another
+tries again, the event is called TCP Reconnect instead of TCP Connect. faildiff takes it as another
 result of TCP Connect, unless a later attempt of the same connection succeeds. If the log has no
 attempt at all, the connection counts as missing.
 

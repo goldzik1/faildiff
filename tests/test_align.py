@@ -8,7 +8,7 @@ from time import perf_counter
 
 import pytest
 
-from rundiff.align import align, longest_increasing
+from faildiff.align import align, longest_increasing
 
 
 def exact_length(a: list[int], b: list[int]) -> int:

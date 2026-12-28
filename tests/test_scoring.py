@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from conftest import Lab
-from rundiff.report.content import Report
+from faildiff.report.content import Report
 from synth import Capture, play, reads, runs, script
 
 FILE = r"C:\Acme\file.dat"

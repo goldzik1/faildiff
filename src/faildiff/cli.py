@@ -55,14 +55,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
     try:
         return _compare(options)
     except InputError as error:
-        print(f"rundiff: {safe(str(error))}", file=sys.stderr)
+        print(f"faildiff: {safe(str(error))}", file=sys.stderr)
     except KeyboardInterrupt:
-        print("rundiff: interrupted", file=sys.stderr)
+        print("faildiff: interrupted", file=sys.stderr)
     except Exception as error:  # Python would exit with 1, which means "difference found"
-        if os.environ.get("RUNDIFF_DEBUG"):
+        if os.environ.get("FAILDIFF_DEBUG"):
             raise
         print(
-            f"rundiff: internal error, {_place(error)}. Please report it. RUNDIFF_DEBUG=1 shows the traceback, "
+            f"faildiff: internal error, {_place(error)}. Please report it. FAILDIFF_DEBUG=1 shows the traceback, "
             "which can contain names from the logs.",
             file=sys.stderr,
         )
@@ -70,7 +70,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
 
 
 def _place(error: Exception) -> str:
-    """Kind of the error and the last line of rundiff that was reached."""
+    """Kind of the error and the last line of faildiff that was reached."""
     package = Path(__file__).parent
     lines = [step for step in traceback.extract_tb(error.__traceback__) if Path(step.filename).is_relative_to(package)]
     return f"{type(error).__name__} in {Path(lines[-1].filename).name} line {lines[-1].lineno}"
@@ -78,9 +78,9 @@ def _place(error: Exception) -> str:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="rundiff", description="git diff for runs of the same program on Windows, based on Process Monitor logs."
+        prog="faildiff", description="git diff for runs of the same program on Windows, based on Process Monitor logs."
     )
-    parser.add_argument("--version", action="version", version=f"rundiff {__version__}")
+    parser.add_argument("--version", action="version", version=f"faildiff {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser(
         "compare",

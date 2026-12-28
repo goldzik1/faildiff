@@ -9,7 +9,7 @@ from dataclasses import replace
 import pytest
 
 from conftest import Lab
-from rundiff.report.terminal import render_terminal
+from faildiff.report.terminal import render_terminal
 from synth import PC, VM, Capture, Machine, play, reads, runs, script
 
 SERVER = "203.0.113.7:443"

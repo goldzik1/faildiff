@@ -11,10 +11,10 @@ from time import perf_counter
 import pytest
 
 from conftest import Lab
-from rundiff.details import REMOTE_THREAD
-from rundiff.loading import load_runs
-from rundiff.model import InputError, Run
-from rundiff.scope import Selection
+from faildiff.details import REMOTE_THREAD
+from faildiff.loading import load_runs
+from faildiff.model import InputError, Run
+from faildiff.scope import Selection
 from synth import Capture, play, reads, runs, script
 
 APP = script(*reads(20))
@@ -87,7 +87,7 @@ def test_unknown_class_of_a_registry_query_costs_only_its_detail(lab: Lab, tmp_p
 
 
 def test_unknown_information_class_costs_one_event(lab: Lab, tmp_path: Path) -> None:
-    """Windows 11 uses directory classes that procmon-parser does not know. It raises, rundiff goes on."""
+    """Windows 11 uses directory classes that procmon-parser does not know. It raises, faildiff goes on."""
     app = script(*reads(10), ("QueryDirectory", r"C:\Acme\*", {"names": ("a", "b")}), *reads(10, "after"))
     log = play(app, 9)
     row = next(i for i, event in enumerate(log.writer.events, 1) if event.op == "QueryDirectory")
@@ -177,7 +177,7 @@ def test_log_that_was_cut_off(tmp_path: Path, share: float) -> None:
 def test_log_that_is_too_large_for_the_parser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """It would read the wrong events: positions behind 4 GB do not fit into its numbers."""
     data = play(APP, 1).to_bytes()
-    monkeypatch.setattr("rundiff.loading.pml._MAX_SIZE", len(data))
+    monkeypatch.setattr("faildiff.loading.pml._MAX_SIZE", len(data))
     with pytest.raises(InputError, match="4 GB and more cannot be read yet"):
         load(data, tmp_path)
 

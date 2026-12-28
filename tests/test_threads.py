@@ -11,11 +11,11 @@ from typing import Any
 import pytest
 
 from conftest import Lab
-from rundiff.loading import load_runs
-from rundiff.prepare import Prepared
-from rundiff.scope import Selection
-from rundiff.seqdiff import Sequences
-from rundiff.views import Lens
+from faildiff.loading import load_runs
+from faildiff.prepare import Prepared
+from faildiff.scope import Selection
+from faildiff.seqdiff import Sequences
+from faildiff.views import Lens
 from synth import PC, Capture, play, reads, runs, script
 
 LICENCE = r"C:\Acme\licence.dat"

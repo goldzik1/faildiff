@@ -11,13 +11,13 @@ from time import perf_counter
 import pytest
 
 from conftest import Lab
+from faildiff.details import compared_fields
+from faildiff.endings import endings_of
+from faildiff.loading import load_runs
+from faildiff.loading.csvlog import parse_detail
+from faildiff.model import InputError, Run
+from faildiff.scope import Selection
 from programs import SETTINGS, acme
-from rundiff.details import compared_fields
-from rundiff.endings import endings_of
-from rundiff.loading import load_runs
-from rundiff.loading.csvlog import parse_detail
-from rundiff.model import InputError, Run
-from rundiff.scope import Selection
 from synth import VM, Capture, play, reads, runs, script
 
 BASIC = ("Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail")

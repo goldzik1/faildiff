@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 
 from conftest import Lab
-from rundiff.model import Event, Host, Process, Run
-from rundiff.passwords import HIDDEN
-from rundiff.redact import Redactor
-from rundiff.report.content import Report, build_report
-from rundiff.report.jsonfile import render_json
-from rundiff.report.terminal import render_terminal
+from faildiff.model import Event, Host, Process, Run
+from faildiff.passwords import HIDDEN
+from faildiff.redact import Redactor
+from faildiff.report.content import Report, build_report
+from faildiff.report.jsonfile import render_json
+from faildiff.report.terminal import render_terminal
 from synth import PC, VM, Capture, Machine, Script, play, reads, runs, script
 
 OWNER = Machine("ANNAS-LAPTOP", "Anna Kowalska", "S-1-5-21-1111-2222-3333-1001")

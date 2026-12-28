@@ -69,7 +69,7 @@ class _Writer:
             yield ""
         if report.items:
             yield from self._main(report)
-        if report.split and not (report.split.is_explained and _shows(report.items, report.split)):
+        if report.split and _adds_something(report.split, report.items):
             yield from self._split(report.split, report.items)
         yield from self._others(report)
         if not report.bad_runs_differ:
@@ -289,8 +289,14 @@ def _is_elsewhere(item: Item, main: Item) -> bool:
     return item.process != main.process and not is_named
 
 
+def _adds_something(split: Split, items: list[Item]) -> bool:
+    """False when the main difference shows where the runs part, in its listing or as a process that is gone."""
+    if not split.last_common and not split.instead:
+        return False
+    return not (split.is_explained and _shows(items, split))
+
+
 def _shows(items: list[Item], split: Split) -> bool:
-    """The listing of the main difference already contains the point where the runs part."""
     first = split.only_in_good
     step = request_of(first.operation, first.result)[0], first.path
     return bool(items) and any(line.mark == "-" and (line.operation, line.path) == step for line in items[0].context)

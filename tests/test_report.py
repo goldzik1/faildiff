@@ -236,7 +236,7 @@ def test_parting_in_a_child_that_windows_does_not_start(lab: Lab, csv: bool) -> 
 
 
 def test_parting_in_a_process_that_never_starts(lab: Lab) -> None:
-    """The first step of the good runs that is worth a mention follows the birth of the process. Nobody shares it."""
+    """No process of the bad run has anything to do with it. That it is missing says all there is to say."""
 
     def app(log: Capture, *, is_there: bool = True) -> None:
         helper = log.start(r"C:\Acme\helper.exe") if is_there else None
@@ -247,9 +247,9 @@ def test_parting_in_a_process_that_never_starts(lab: Lab) -> None:
         process.exit()
 
     report = lab.compare(runs(app), play(app, 9, is_there=False), include=["helper.exe"])
+    assert report.items[0].summary.startswith("Process Start of helper.exe never happens in the bad run.")
     assert report.split and report.split.last_common is None and report.split.instead is None
-    text = section(report, "Where the runs diverge")
-    assert [line.split("  ")[-1].strip() for line in text if "nothing" in line] == ["(nothing)", "(nothing)"]
+    assert "Where the runs diverge" not in render_terminal(report)
 
 
 def test_last_common_step_of_a_loop_that_ends_early(lab: Lab) -> None:

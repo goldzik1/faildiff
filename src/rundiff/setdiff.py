@@ -28,7 +28,7 @@ class SetComparison:
         self._sequences = sequences
         self._with_details = with_details
         self.partial = 0  # differences that only some bad runs show
-        self.hidden = 0  # new names that were recognised as noise
+        self.hidden = set(lens.invented)  # new names that were recognised as noise
         self.found: list[Difference] = []
         self.bookkeeping: list[Difference] = []  # done by Windows around every start, not ranked
         good_roles = [set(view.cast.values()) for view in lens.good]
@@ -62,11 +62,11 @@ class SetComparison:
         return min(found, key=lambda d: _STRENGTH[d.weight]) if found else self._more_names(key, present)
 
     def _new(self, key: Key, bad: list[Facts]) -> Difference | None:
+        if all(self._noise.hides(key, view) for view in self._lens.bad if key in view.facts):
+            self.hidden.add(key.path)
+            return None
         if len(bad) < len(self._lens.bad):
             self.partial += 1
-            return None
-        if all(self._noise.hides(key, view) for view in self._lens.bad):
-            self.hidden += 1
             return None
         failed = all(is_failure(key.operation, key.path, facts.results) for facts in bad)
         return self._difference(Kind.NEW, Weight.FAILED if failed else Weight.NEW, key)

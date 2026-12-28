@@ -63,6 +63,18 @@ def test_change_in_only_one_bad_run_is_left_out(lab: Lab, usual: list[Step], odd
     assert (report.differences, report.noise.only_in_some_bad_runs) == (0, 1)
 
 
+def test_each_bad_run_invents_its_own_name(lab: Lab) -> None:
+    """These are no differences that only some of the bad runs show."""
+    words = {"run1": "orange", "run2": "two words", "run3": "fig-tree", "run8": "x.y", "run9": "melon_9"}
+
+    def app(log: Capture) -> None:
+        name = rf"C:\Acme\cache\{words[log.label[:4]]}.bin"
+        script(*reads(10), ("CreateFile", name, {"at": 0x1700}), ("WriteFile", name, {"at": 0x1710}))(log)
+
+    report = lab.compare(runs(app), [play(app, 8), play(app, 9)])
+    assert (report.differences, report.noise.only_in_some_bad_runs, report.noise.hidden_new_names) == (0, 0, 2)
+
+
 def test_detail_that_one_bad_run_does_not_have(lab: Lab) -> None:
     """Its CSV was exported without that column. Nobody knows what it was answered, so the change is not shared."""
     good, bad = script(*reads(10), mode("fast"), *WORK), script(*reads(10), mode("slow"), *WORK)

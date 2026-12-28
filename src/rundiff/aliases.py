@@ -12,7 +12,7 @@ place. The report lists every such pair, because the change itself can be the re
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from .names import Tree, tree_of
@@ -58,10 +58,10 @@ def find_aliases(always: Iterable[str], ever: Iterable[str], bad: Iterable[str])
 
 
 class Renamer:
-    """Rewrites paths of the bad run with the names of the good runs."""
+    """Rewrites paths of one run, and all paths below them, with the names of the other runs."""
 
-    def __init__(self, aliases: Iterable[Alias]):
-        self._names = {alias.bad: alias.good for alias in aliases}
+    def __init__(self, names: Mapping[str, str]):
+        self._names = names
 
     def __call__(self, path: str) -> str:
         head = path

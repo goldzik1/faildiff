@@ -102,7 +102,7 @@ def analyse(good: Sequence[Prepared], bad: Sequence[Prepared], baseline: Baselin
         entries=rank(lens, noise, sequences, timeline, found, baseline),
         bookkeeping=sets.bookkeeping,
         partial=sets.partial,
-        hidden=sets.hidden,
+        hidden=len(sets.hidden),
     )
 
 

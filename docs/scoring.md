@@ -25,7 +25,9 @@ judgement. They are not fitted to data, and a score is not a probability.
    the report shows the recorded text.
 4. **Noise.** Whatever differs between the good runs is noise. An operation is *stable* when every
    good run performs it. Where the code makes up another name in every good run, a new name in the
-   bad run is noise too, as long as the request ends as it usually does there.
+   bad run is noise too, as long as the request ends as it usually does there. If the names of the good
+   runs have a pattern, the new one counts as another name of this pattern, even when it is longer or
+   has a hyphen in it. This needs call sites, so it works in PML logs only.
 5. **Two comparisons.** The first one compares sets of operations and ignores order, so thread
    scheduling cannot disturb it. The second one pairs threads by the work they do and aligns their
    steps on operations that occur only once. It needs thread IDs. It also finds threads that repeat

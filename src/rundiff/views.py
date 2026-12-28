@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from .aliases import Alias, Renamer, find_aliases
 from .details import ENTRIES, ENTRY_SEPARATOR, NAME_LISTS, is_compared, is_network
 from .identity import Key, Role, RoleTable
+from .invented import InventedNames
 from .names import NamePatterns
 from .normalize import Masked, constants, render
 from .pools import Pools
@@ -160,6 +161,12 @@ class Lens:
         if pools := Pools(self.roles, [view.facts for view in (self.good if len(good) > 1 else views)]):
             for view in views:
                 view.rewrite(pools, self)
+        self.invented: set[str] = set()  # new names of bad runs that belong to a pattern although they do not fit it
+        known = InventedNames([view.facts for view in self.good])
+        for view in views:
+            if names := known.find(view.facts, is_good=view in self.good):
+                view.rename(Renamer(names), self)
+                self.invented |= {name for name in names if not known.seen[name]}
         self.aliases: list[Alias] = []  # as recorded
         self._apply_aliases()
         self._bookkeeping = {key for view in views for key, facts in view.facts.items() if facts.is_bookkeeping}
@@ -208,7 +215,7 @@ class Lens:
             if aliases:
                 good = self.good[0].recorded_paths({alias.good for alias in aliases})
                 bad = view.recorded_paths({alias.bad for alias in aliases})
-                view.rename(Renamer(aliases), self)
+                view.rename(Renamer({alias.bad: alias.good for alias in aliases}), self)
                 for alias in aliases:
                     recorded = replace(alias, good=good[alias.good], bad=bad[alias.bad])
                     self.aliases += [] if recorded in self.aliases else [recorded]

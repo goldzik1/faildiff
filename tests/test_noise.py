@@ -125,6 +125,44 @@ def test_changed_result_behind_a_random_name_is_found(lab: Lab, kind: str) -> No
     assert main.good.path != main.bad.path
 
 
+UNUSUAL_FORMS = {
+    "longer": ("EyMxByGP", "QwhzKptr", "LkjhGfds", "AbcdEfghIjk"),
+    "with a separator": ("7z9t8BSN7X6K", "NIiNOWyrOwEq", "Y8H0l3vHYI19", "LfZ6fDI-gt_s"),
+    "without a separator": ("7z9t-BSN7X6K", "NI-NOWyrOwEq", "Y8H0l3v-YI19", "LfZ6fDILgtxs"),
+    "after a word": ("job-7z9t8B", "job-NIiN3O", "job-Y8H0l3", "job-LfZ6_f-DI"),
+}
+
+
+def temporary(log: Capture, *, names: Sequence[str], result: str = "SUCCESS", goes_on: bool = True) -> None:
+    paths = [rf"{TEMP}\{name}.tmp" for name in names]
+    steps = [
+        (op, path, result, {"at": 0x1700 + n}) for path in paths for n, op in enumerate(("CreateFile", "WriteFile"))
+    ]
+    script(*BEFORE, *steps, *(AFTER if goes_on else ()))(log)
+
+
+@pytest.mark.parametrize("form", UNUSUAL_FORMS)
+def test_random_name_of_a_form_that_no_good_run_shows(lab: Lab, form: str) -> None:
+    """The place in the code tells what it is. If the program stops later, this name must not take the blame."""
+    *known, other = UNUSUAL_FORMS[form]
+    good = [play(temporary, seed, names=[name]) for seed, name in enumerate(known, 1)]
+    assert lab.compare(good, play(temporary, 9, names=[other])).differences == 0
+    stopped = lab.compare(good, play(temporary, 9, names=[other], goes_on=False))
+    assert stopped.items[0].path == AFTER[0][1]
+    denied = lab.compare(good, play(temporary, 9, names=[other], result="ACCESS DENIED"))
+    assert (denied.items[0].kind, denied.items[0].good is not None) == ("RESULT_CHANGED", True)
+
+
+def test_new_name_from_the_code_that_invents_names(lab: Lab) -> None:
+    """It is only another random name if there are not more of them than usual, and if it looks like them."""
+    good = [play(temporary, seed, names=[name]) for seed, name in enumerate(UNUSUAL_FORMS["after a word"][:3], 1)]
+    more = lab.compare(good, play(temporary, 9, names=["job-LfZ6fD", "job-out-of-order"]))
+    assert [(item.kind, item.path) for item in more.items] == [("NEW", rf"{TEMP}\job-out-of-order.tmp")]
+    other = lab.compare(good, play(temporary, 9, names=["crash"]))
+    texts = [text for item in other.items for text in (item.summary, *item.followed_by)]
+    assert any(r"\crash.tmp happens only in the bad run" in text for text in texts)
+
+
 def test_new_name_is_noise_only_if_the_request_succeeds(lab: Lab) -> None:
     """The same code opens another document in every run. In the bad run it may not."""
     names = {"run1": "letter.docx", "run2": "plan.docx", "run3": "taxes 2026.docx", "run9": "offer.docx"}
@@ -172,7 +210,7 @@ def test_new_names_do_not_make_a_harmless_step_significant(lab: Lab) -> None:
         script(*BEFORE, *extra, *steps, *AFTER)(log)
 
     report = lab.compare(runs(app), play(app, 9, extra=[("ReadFile", r"C:\Acme\tip.txt")]))
-    assert report.noise.hidden_new_names == 12
+    assert report.noise.hidden_new_names == 3
     assert [(item.path, item.confidence) for item in report.items] == [(r"C:\Acme\tip.txt", "low")]
 
 

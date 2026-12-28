@@ -160,6 +160,11 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
         size = detail.get("EndOfFile", 0)
         extra = struct.pack("<QQIBB", (size + 4095) // 4096 * 4096, size, 1, 0, 0) if ok else b""
         return FILE, 25, _file_detail(5, path), extra
+    if op == "QueryNetworkOpenInformationFile":
+        times = [detail.get(name, 0) for name in ("CreationTime", "LastAccessTime", "LastWriteTime", "ChangeTime")]
+        size = detail.get("EndOfFile", 0)
+        extra = struct.pack("<6QI", *times, (size + 4095) // 4096 * 4096, size, 0x20) if ok else b""
+        return FILE, 25, _file_detail(0x22, path), extra
     if op == "QueryDirectory":
         names = [_text(n) for n in detail.get("names", ())]
         entries = bytearray()

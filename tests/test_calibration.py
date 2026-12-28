@@ -39,9 +39,64 @@ def test_good_runs_that_differ_raise_the_bar(lab: Lab) -> None:
     assert main.reasons[-1] == "-10  good runs differ from each other in the same way"
     assert not report.is_significant
     assert report.headline == (
-        f"No significant difference found. The strongest candidate scores {strongest - 10}, "
+        "No significant difference found. Good runs differ from each other in the same way as in the strongest "
+        r"candidate: CreateFile C:\Acme\9.db returns SHARING VIOLATION instead of SUCCESS."
+    )
+
+
+def test_smaller_change_than_between_good_runs(lab: Lab) -> None:
+    """The last twelve steps are missing. That is news, but it weighs less than what good runs do to each other."""
+
+    def app(log: Capture, *, last: int = 40) -> None:
+        number = int(log.label[3])
+        files = [
+            ("CreateFile", rf"C:\Acme\{n}.db", "SHARING VIOLATION" if n == number else "SUCCESS") for n in range(4)
+        ]
+        script(*files, *reads(last))(log)
+
+    report = lab.compare(runs(app), play(app, 9, last=28))
+    strongest = max(fold.strongest for fold in report.calibration)
+    main = report.items[0]
+    assert (main.kind, main.confidence) == ("MISSING", "low")
+    assert report.headline == (
+        f"No significant difference found. The strongest candidate scores {main.score}, "
         f"and good runs alone differ from each other with a score of {strongest}."
     )
+
+
+def test_known_noise_never_comes_first(lab: Lab) -> None:
+    """Another locked file scores more than the answer that matters, because it comes long before the end."""
+
+    def app(log: Capture, *, vendor: str = "ALASKA") -> None:
+        number = int(log.label[3])
+        files = [
+            ("CreateFile", rf"C:\Acme\{n}.db", "SHARING VIOLATION" if n == number else "SUCCESS") for n in range(12)
+        ]
+        bios = ("RegQueryValue", r"HKLM\HARDWARE\BIOS", "SUCCESS", {"Data": vendor})
+        script(*files, *reads(5), bios, *(reads(40) if vendor == "ALASKA" else ()))(log)
+
+    report = lab.compare(runs(app), play(app, 9, vendor="VBOX"))
+    first, second = report.items[:2]
+    assert (first.path, first.confidence) == (r"HKLM\HARDWARE\BIOS", "high")
+    assert (second.path, second.confidence) == (r"C:\Acme\9.db", "low")
+    assert second.score > first.score
+
+
+def test_early_end_is_significant_next_to_that_noise(lab: Lab) -> None:
+    """What is missing can never score as much as a changed result, however much it is."""
+
+    def app(log: Capture, *, last: int = 60) -> None:
+        number = int(log.label[3])
+        files = [
+            ("CreateFile", rf"C:\Acme\{n}.db", "SHARING VIOLATION" if n == number else "SUCCESS") for n in range(4)
+        ]
+        script(*files, *reads(last))(log)
+
+    report = lab.compare(runs(app), play(app, 9, last=20))
+    main = report.items[0]
+    assert (main.kind, main.path, main.confidence) == ("MISSING", r"C:\Acme\part20.bin", "medium")
+    assert main.score < max(fold.strongest for fold in report.calibration)
+    assert report.is_significant
 
 
 def test_real_failure_stands_out_from_that_noise(lab: Lab) -> None:
@@ -49,7 +104,7 @@ def test_real_failure_stands_out_from_that_noise(lab: Lab) -> None:
     assert report.items[0].path == r"C:\Acme\main.db"
     assert report.items[0].confidence == "high"
     usual = next(item for item in report.items if item.path == r"C:\Acme\9.db")
-    assert (usual.points["unrest"], usual.confidence) == (-10, "medium")
+    assert (usual.points["unrest"], usual.confidence) == (-10, "low")
 
 
 def test_false_differences_are_counted_not_turned_into_percent(lab: Lab) -> None:

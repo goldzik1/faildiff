@@ -10,12 +10,13 @@ from statistics import median_low
 from typing import NamedTuple
 
 from .differences import Difference, Kind
+from .identity import Key
 from .noise import Noise
 from .seqdiff import Sequences
-from .views import Key, Lens
+from .views import Lens
 
 _NEIGHBOURS = 5
-_CAUTION = 10  # with only a few lost operations the runs have hardly parted
+CAUTION = 10  # with only a few lost operations the runs have hardly parted
 _MIN_PART = 3
 _NOTABLE_PART = 0.1
 
@@ -60,7 +61,7 @@ class Ahead:
         """
         index = (bisect_left if inclusive else bisect_right)(self._positions, position)
         ahead = self.peak if early_is_free and index <= self._start else self._best[index]
-        return ahead / (self.peak + _CAUTION)
+        return ahead / (self.peak + CAUTION)
 
     def lost_from(self, position: int) -> tuple[int, int]:
         """Number of lost operations at or after a position, and the number of all operations there."""
@@ -98,6 +99,7 @@ class Timeline:
         self._gained = Ahead(sorted((bad[key].first, self._mark_new(key)) for key in done))
         self._anchors = self._find_anchors() if sequences else {}
         self._threads: dict[int, Ahead | None] = {}
+        self.parted = max(self.lost.peak, self._gained.peak)  # most operations that are lost or new in one go
 
     def moment(self, difference: Difference) -> Moment:
         if difference.good_event is not None and difference.kind is not Kind.NEW:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from conftest import Lab
 from rundiff.callsite import Module, ModuleMap, is_direct
 from synth import KERNEL, Capture, play, reads, runs
@@ -53,6 +55,21 @@ def test_program_that_belongs_to_windows() -> None:
     image = rf"{SYSTEM}\rundll32.exe"
     path = resolve((rf"{SYSTEM}\ntdll.dll", 1), (r"C:\Defender\MpOAV.dll", 0x10), (image, 0x20), image=image)
     assert [str(frame) for frame in path.frames] == ["MpOAV.dll+0x10", "rundll32.exe+0x20"]
+
+
+@pytest.mark.parametrize(
+    ("path", "is_named"),
+    [
+        (r"C:\Windows\Temp\evil.dll", True),
+        (r"C:\Windows\Tasks\evil.dll", True),
+        (r"C:\Windows\hook.dll", False),
+        (r"C:\Windows\SysWOW64\wbem\fastprox.dll", False),
+        (r"C:\Windows\WinSxS\amd64_common-controls\comctl32.dll", False),
+    ],
+)
+def test_only_some_folders_of_windows_hold_its_dlls(path: str, is_named: bool) -> None:
+    frames = resolve((rf"{SYSTEM}\ntdll.dll", 1), (path, 0x1C40), (APP, 0x20)).frames
+    assert (path.rpartition("\\")[2] in {frame.module for frame in frames}) is is_named
 
 
 def test_code_outside_every_module() -> None:

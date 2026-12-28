@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from conftest import Lab
 from rundiff.report.terminal import render_terminal
-from synth import Capture, play, reads, runs, script
+from synth import Capture, Script, play, reads, runs, script
 
 WORK = reads(25, "work")
 
@@ -99,6 +99,18 @@ def test_one_good_run_cannot_filter_noise(lab: Lab) -> None:
     assert report.calibration == []
     assert report.headline.startswith("Strongest difference, noise not filtered: ")
     assert any("only one good run: noise cannot be told from real differences" in text for text in report.warnings)
+
+
+def test_one_good_run_cannot_tell_which_numbers_vary(lab: Lab) -> None:
+    """With three good runs this is a difference. With one it could be a process ID, and the report says so."""
+
+    def app(value: str) -> Script:
+        return script(*reads(5), ("RegQueryValue", r"HKLM\Software\Acme\Limit", "SUCCESS", {"Data": value}), *WORK)
+
+    one, three = (lab.compare(runs(app("5000"), count), play(app("1000"), 9)) for count in (1, 3))
+    assert three.items[0].summary.endswith("Data is 1000 instead of 5000.")
+    assert one.differences == 0
+    assert any("numbers with four or more digits that differ between the runs are ignored" in w for w in one.warnings)
 
 
 def test_two_good_runs_give_no_rating(lab: Lab) -> None:

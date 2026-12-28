@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from ..differences import Kind
 from ..model import counted
 from .content import BadRun, Item, NoiseSummary, Report, Side, Split
 from .context import Line
@@ -49,7 +50,7 @@ class _Writer:
             yield ""
         if report.items:
             yield from self._main(report)
-        if report.split and not _shows(report.items, report.split):
+        if report.split and not (report.split.is_explained and _shows(report.items, report.split)):
             yield from self._split(report.split)
         yield from self._others(report)
         if not report.bad_runs_differ:
@@ -86,7 +87,8 @@ class _Writer:
         yield from self._field("Bad", self._behaviour(item, bad, is_good=False, runs=len(report.bad)))
         for change in item.changes:
             if change.field != "Result":
-                yield from self._field(change.field, f"{_listed(change.good)}  ->  {_listed(change.bad)}")
+                both = f"  (both: {_listed(change.same)})" if change.same else ""
+                yield from self._field(change.field, f"{_listed(change.good)}  ->  {_listed(change.bad)}{both}")
         for number, folder in enumerate(item.searched[:_LISTED_FOLDERS]):
             yield from self._field("" if number else "Not found in", folder)
         if (more := len(item.searched) - _LISTED_FOLDERS) > 0:
@@ -105,12 +107,15 @@ class _Writer:
 
     @staticmethod
     def _behaviour(item: Item, side: Side | None, *, is_good: bool, runs: int) -> str:
-        if side is None:
-            return "does not happen"
-        results = next((c.good if is_good else c.bad for c in item.changes if c.field == "Result"), [side.result])
-        count = f"{item.seen_in_good if is_good else runs} of {runs}"
-        text = " or ".join(result or "(no result)" for result in results)
-        return f"{text}  [{count} runs; {side.run} row {side.row}, PID {side.pid}]"
+        if side is None and not (is_good and item.seen_in_good):
+            return "does not happen again" if item.kind == Kind.MISSING and item.changes else "does not happen"
+        change = next((change for change in item.changes if change.field == "Result"), None)
+        results = [*(change.good if is_good else change.bad), *change.same] if change else []
+        text = " or ".join(result or "(no result)" for result in results or ([side.result] if side else []))
+        count = f"{item.seen_in_good if is_good else runs} of {runs} runs"
+        # An operation that only some good runs perform can be absent from the one that is shown.
+        where = f"; {side.run} row {side.row}, PID {side.pid}" if side else ""
+        return f"{text}  [{count}{where}]"
 
     def _call_site(self, good: Side | None, bad: Side | None) -> Iterator[str]:
         shown = [_callers(side) for side in (good, bad) if side and side.called_from]
@@ -145,7 +150,7 @@ class _Writer:
         return f"{text[:head]}...{text[len(text) - (room - 3 - head) :]}"
 
     def _split(self, split: Split) -> Iterator[str]:
-        yield self.paint("Where the runs part", "bold")
+        yield self.paint("Where the runs diverge", "bold")
         for title, side in (
             ("Last in common", split.last_common),
             ("Good runs do", split.only_in_good),
@@ -175,7 +180,7 @@ class _Writer:
         rest = report.items[1:]
         for title, items in (
             ("Later differences, possibly consequences", [item for item in rest if item.is_later]),
-            ("Other differences, weaker", [item for item in rest if not item.is_later]),
+            ("Other differences, weaker; some may come earlier", [item for item in rest if not item.is_later]),
         ):
             if not items:
                 continue
@@ -195,19 +200,19 @@ class _Writer:
         yield self.paint("Each bad run compared by itself", "bold")
         for run in runs:
             if not run.item:
-                yield f"  {safe(run.run)}: no difference"
+                text = f"no difference before the end, but {run.other_ending}" if run.other_ending else "no difference"
             elif run.is_same:
-                rating = f"score {run.item.score}, {run.item.confidence}"
-                yield f"  {safe(run.run)}: the same difference comes first ({rating})"
+                text = f"the same difference comes first (score {run.item.score}, {run.item.confidence})"
             else:
-                yield f"  {safe(run.run)}: score {run.item.score}, {run.item.confidence}: {safe(run.item.summary)}"
+                text = f"score {run.item.score}, {run.item.confidence}: {run.item.summary}"
+            yield f"  {safe(run.run)}: {safe(text)}"
         yield ""
 
     def _conditions(self, report: Report) -> Iterator[str]:
         if not report.conditions:
             return
         yield self.paint("The runs were not made under the same conditions", "bold")
-        yield "  Differences caused by the items below look significant, and more good runs cannot filter them."
+        yield "  What depends on the items below looks like a significant difference. More good runs cannot filter it."
         for condition in report.conditions[:_LISTED_CONDITIONS]:
             yield f"  {safe(condition.name)}: {safe(_listed(condition.good))}  ->  {safe(_listed(condition.bad))}"
         if (more := len(report.conditions) - _LISTED_CONDITIONS) > 0:

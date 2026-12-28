@@ -93,7 +93,49 @@ def test_folder_named_after_a_version(lab: Lab) -> None:
     main = report.items[0]
     assert main.good and main.bad
     assert (main.good.path, main.bad.path) == (r"C:\Vendor\1.2.0\9.dll", r"C:\Vendor\1.3.0\9.dll")
-    assert conditions(report)["Name in 10 paths"] == ([r"c:\vendor\1.2.0"], [r"c:\vendor\1.3.0"])
+    assert conditions(report)["Name in 10 paths"] == ([r"C:\Vendor\1.2.0"], [r"C:\Vendor\1.3.0"])
+
+
+def test_other_name_of_the_same_form_is_shown_as_recorded(lab: Lab) -> None:
+    """Both count as the same file, because the number may mean anything. The report has to say so."""
+
+    def app(log: Capture, *, profile: int = 1001) -> None:
+        script(*BEFORE, ("CreateFile", rf"C:\Acme\Profile_{profile}.json"), *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9, profile=2002))
+    assert report.differences == 0
+    assert report.headline == "No difference found apart from the conditions listed below."
+    assert conditions(report) == {"Name in 1 path": ([r"C:\Acme\Profile_1001.json"], [r"C:\Acme\Profile_2002.json"])}
+
+
+def test_file_that_was_edited_before_the_bad_run(lab: Lab) -> None:
+    """The size is the same. Only the time of the last change tells."""
+    first, second = 133_965_440_000_000_000, 133_999_136_000_000_000
+
+    def app(log: Capture, *, changed: int = first, **other: object) -> None:
+        asks = [
+            ("QueryNetworkOpenInformationFile", path, {"LastWriteTime": time, "EndOfFile": 120})
+            for path, time in (
+                (r"C:\Acme\Settings.ini", changed),
+                (r"C:\Acme\app.log", log.clock),
+                (r"C:\Windows\win.ini", first),
+            )
+        ]
+        script(*BEFORE, *asks, *AFTER)(log)
+
+    report = lab.compare(runs(app), play(app, 9, changed=second))
+    assert report.differences == 0
+    assert conditions(report) == {
+        r"Last change of C:\Acme\Settings.ini": (["2025-07-09 14:13:20 UTC"], ["2025-08-17 14:13:20 UTC"])
+    }
+    # With one good run every log file would look like that, and on another computer every file.
+    assert conditions(lab.compare(runs(app, 1), play(app, 9, changed=second))) == {}
+    assert not any(name.startswith("Last") for name in conditions(lab.compare(runs(app), play(app, 9, on=VM))))
+
+
+def test_argument_that_only_one_side_has(lab: Lab) -> None:
+    report = lab.compare(runs(script(*BEFORE)), play(script(*BEFORE, arguments="--safe-mode"), 9))
+    assert conditions(report) == {"Arguments": (["(none)"], ["--safe-mode"])}
 
 
 def test_identifier_of_the_machine(lab: Lab) -> None:
@@ -106,7 +148,7 @@ def test_identifier_of_the_machine(lab: Lab) -> None:
     bad = play(app, 9, on=VM, card="99999999-8888-7777-6666-555555555555")
     report = lab.compare(good, bad)
     assert report.differences == 0
-    assert "Name in 1 paths" in conditions(report)
+    assert "Name in 1 path" in conditions(report)
 
 
 def test_day_in_a_file_name(lab: Lab) -> None:

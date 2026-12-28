@@ -61,6 +61,24 @@ def test_changed_result_behind_a_random_name_is_found(lab: Lab, kind: str) -> No
     assert main.good.path != main.bad.path
 
 
+def test_new_name_is_noise_only_if_the_request_succeeds(lab: Lab) -> None:
+    """The same code opens another document in every run. In the bad run it may not."""
+    names = {"run1": "letter.docx", "run2": "plan.docx", "run3": "taxes 2026.docx", "run9": "offer.docx"}
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        document = ("CreateFile", rf"C:\Users\kim\Documents\{names[log.label[:4]]}", result, {"at": 0x1700})
+        script(*BEFORE, document, *(AFTER if result == "SUCCESS" else ()))(log)
+
+    calm = lab.compare(runs(app), play(app, 9))
+    assert (calm.differences, calm.noise.hidden_new_names) == (0, 1)
+    report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
+    main = report.items[0]
+    assert (
+        main.summary == r"CreateFile C:\Users\kim\Documents\offer.docx fails with ACCESS DENIED; no good run tries it."
+    )
+    assert (main.confidence, main.points.get("unrest")) == ("medium", None)
+
+
 def test_payload_with_a_random_name_is_missed(lab: Lab) -> None:
     """Six letters could be a word, but three good runs with three different ones say otherwise."""
 

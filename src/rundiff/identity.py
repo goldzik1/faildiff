@@ -8,8 +8,10 @@ strictest rule to the loosest, and among twins what a process did counts before 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from .normalize import Masked
 from .prepare import Prepared
@@ -18,6 +20,14 @@ _SIMILAR = 0.5
 _MAX_CELLS = 10_000
 
 Content = frozenset[tuple[str, str]]
+
+
+class Key(NamedTuple):
+    """Identity of an operation across runs."""
+
+    role: int
+    operation: str
+    path: str
 
 
 @dataclass(eq=False, slots=True)
@@ -37,6 +47,7 @@ class RoleTable:
     def __init__(self, general_form: Callable[[Masked], str]):
         """`general_form` turns a masked text into its key, with invented names replaced by patterns."""
         self.roles: list[Role] = []
+        self._siblings: dict[tuple[int | None, str], list[Role]] = {}  # number of the parent and kind -> roles
         self._general_form = general_form
 
     def cast(self, prepared: Prepared) -> dict[int, int]:
@@ -61,41 +72,40 @@ class RoleTable:
         return cast
 
     def _pair(self, run: Prepared, group: list[int], parent: Role | None, kind: str) -> dict[int, Role]:
-        free = [role for role in self.roles if role.parent is parent and role.kind == kind]
-        left = [self._candidate(run, index) for index in group]
+        siblings = self._siblings.setdefault((parent.number if parent else None, kind), [])
+        twins = Counter(role.image for role in siblings)
+        free = {role.number: role for role in siblings}
+        left = {index: self._candidate(run, index) for index in group}
         found: dict[int, Role] = {}
 
         def settle(pairs: list[tuple[_Candidate, Role]]) -> None:
             for candidate, role in pairs:
                 found[candidate.index] = role
-                left.remove(candidate)
-                free.remove(role)
+                del left[candidate.index], free[role.number]
 
-        for signature in dict.fromkeys((c.image, c.arguments) for c in left):
-            settle(
-                _by_content(
-                    [c for c in left if (c.image, c.arguments) == signature],
-                    [r for r in free if (r.image, r.arguments) == signature],
-                )
-            )
-        for image in dict.fromkeys(c.image for c in left):
-            settle(_by_arguments([c for c in left if c.image == image], [r for r in free if r.image == image]))
-            settle(_by_content([c for c in left if c.image == image], [r for r in free if r.image == image]))
+        for mine, theirs in _grouped(left.values(), free.values(), lambda each: (each.image, each.arguments)):
+            settle(_by_content(mine, theirs))
+        for mine, theirs in _grouped(left.values(), free.values(), lambda each: each.image):
+            settle(_by_arguments(mine, theirs))
+        for mine, theirs in _grouped(left.values(), free.values(), lambda each: each.image):
+            settle(_by_content(mine, theirs))
         if kind == "target":  # the program itself may be renamed: app_v1.exe and app_v2.exe
-            settle(list(zip(left, free)))
+            settle(list(zip(left.values(), free.values())))
         else:  # a child with a random name
-            settle(_by_content(left, free, at_least=_SIMILAR))
-        for candidate in list(left):
+            settle(_by_content(list(left.values()), list(free.values()), at_least=_SIMILAR))
+        for candidate in left.values():
             role = Role(
                 number=len(self.roles),
                 kind=kind,
                 image=candidate.image,
                 arguments=candidate.arguments,
                 parent=parent,
-                name=self._name(candidate, parent, kind),
+                name=_name(candidate, parent, twins[candidate.image]),
                 content=candidate.content,
             )
             self.roles.append(role)
+            siblings.append(role)
+            twins[role.image] += 1
             found[candidate.index] = role
         return found
 
@@ -108,12 +118,6 @@ class RoleTable:
             content=run.content(index),
         )
 
-    def _name(self, candidate: _Candidate, parent: Role | None, kind: str) -> str:
-        siblings = (role for role in self.roles if role.parent is parent and role.kind == kind)
-        twins = sum(role.image == candidate.image for role in siblings)
-        name = f"{candidate.name} #{twins + 1}" if twins else candidate.name
-        return f"{parent.name} > {name}" if parent else name
-
 
 @dataclass(frozen=True, slots=True)
 class _Candidate:
@@ -122,6 +126,24 @@ class _Candidate:
     image: str
     arguments: str
     content: Content = field(repr=False)
+
+
+def _name(candidate: _Candidate, parent: Role | None, twins: int) -> str:
+    name = f"{candidate.name} #{twins + 1}" if twins else candidate.name
+    return f"{parent.name} > {name}" if parent else name
+
+
+def _grouped(
+    mine: Iterable[_Candidate], theirs: Iterable[Role], key: Callable[[_Candidate | Role], Hashable]
+) -> list[tuple[list[_Candidate], list[Role]]]:
+    """The members of both sides that are equal in one respect."""
+    groups: dict[Hashable, tuple[list[_Candidate], list[Role]]] = {}
+    for candidate in mine:
+        groups.setdefault(key(candidate), ([], []))[0].append(candidate)
+    for role in theirs:
+        if group := groups.get(key(role)):
+            group[1].append(role)
+    return list(groups.values())
 
 
 def _by_content(

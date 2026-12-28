@@ -15,6 +15,9 @@ from .model import NO_CALL_PATH, Build, CallPath, Frame
 MAX_FRAMES = 5
 _KEY_FRAMES = 3  # the first frame alone is often a shared wrapper such as fopen in a runtime DLL
 
+# Windows keeps its own DLLs here. Other folders below it, such as Temp and Tasks, hold files of anybody.
+_SYSTEM_FOLDERS = ("system32", "syswow64", "sysnative", "winsxs", "microsoft.net", "assembly", "systemapps", "system")
+
 # These say nothing about the caller even when they are installed next to the program.
 _RUNTIME = re.compile(
     r"(?:ucrtbase|vcruntime|msvcp|msvcr|concrt|vcomp|mfc)\d*\w*\.dll|api-ms-win-.*\.dll", re.IGNORECASE
@@ -101,7 +104,11 @@ class ModuleMap:
         path = path.lower()
         if path == self._image:  # rundll32.exe is the program under test when the user names it
             return False
-        return path.startswith(self._system) or _RUNTIME.fullmatch(_file_name(path)) is not None
+        if path.startswith(self._system):
+            folder, _, rest = path.removeprefix(self._system).partition("\\")
+            if not rest or folder in _SYSTEM_FOLDERS:
+                return True
+        return _RUNTIME.fullmatch(_file_name(path)) is not None
 
 
 def is_direct(path: CallPath) -> bool:

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Set
 
-from .differences import Difference, Kind
-from .views import Key, Lens, View
+from .details import outcome
+from .differences import Difference, Kind, Weight
+from .identity import Key
+from .views import Facts, Lens, View
 
 Habit = tuple[str, ...]
+Site = tuple[int, str, str]  # role, operation and place in the code
 
 
 class Noise:
@@ -22,6 +25,7 @@ class Noise:
         self.patterns = lens.patterns.learned
         self._unrest = self._measure_unrest()
         self._restless = self._find_restless_callers()
+        self._ends = self._collect_ends()
 
     def is_stable(self, key: Key) -> bool:
         return self._seen[key] == self.runs
@@ -29,23 +33,27 @@ class Noise:
     def seen_in(self, key: Key) -> int:
         return self._seen[key]
 
+    def facts(self, key: Key) -> list[Facts]:
+        """What each good run that performs the operation did there."""
+        return [view.facts[key] for view in self._good if key in view.facts]
+
     def results(self, key: Key) -> tuple[set[str], set[str]]:
         """Results that every good run got, and results that any good run got."""
-        return _always_and_ever(set(v.facts[key].results) for v in self._good if key in v.facts)
+        return _always_and_ever(set(facts.results) for facts in self.facts(key))
 
     def outcomes(self, key: Key) -> tuple[str, ...] | None:
         """How the operation ended each time, in order. None if the good runs do not agree."""
-        stories = {v.facts[key].outcomes for v in self._good if key in v.facts}
+        stories = {facts.outcomes for facts in self.facts(key)}
         return stories.pop() if len(stories) == 1 else None
 
     def values(self, key: Key, name: str) -> tuple[set[str], set[str]]:
         """Values of one Detail field. Nothing is known if a good run lacks the field."""
-        sets = [set(v.facts[key].fields.get(name, ())) for v in self._good if key in v.facts]
+        sets = [set(facts.fields.get(name, ())) for facts in self.facts(key)]
         return _always_and_ever(sets) if all(sets) else (set(), set())
 
     def most_names(self, key: Key) -> int:
         """Largest number of different names behind one pattern in any good run."""
-        return max((len(v.facts[key].names) for v in self._good if key in v.facts), default=0)
+        return max((len(facts.names) for facts in self.facts(key)), default=0)
 
     def unrest(self, key: Key) -> float:
         """Share of names in the same directory that come and go between good runs, 0 to 1."""
@@ -56,14 +64,16 @@ class Noise:
         return not self._habits.isdisjoint(habits_of(self._lens, difference))
 
     def hides(self, key: Key, view: View) -> bool:
-        """True for a new name made by code that invents a new name in every good run."""
-        callers = view.facts[key].callers
+        """True for a new name made by code that invents a new name in every good run, if the request ends as usual."""
+        facts = view.facts[key]
         folder, kind = _folder(key.path), _extension(key.path)
-        for caller in callers:
-            places = self._restless.get((key.role, key.operation, caller))
-            if places is None or not places & {(folder, kind), (folder, None)}:
+        ends = set(map(outcome, facts.results)) - {""}
+        for caller in facts.callers:
+            site = (key.role, key.operation, caller)
+            places = self._restless.get(site)
+            if places is None or not places & {(folder, kind), (folder, None)} or not ends <= self._ends[site]:
                 return False
-        return bool(callers)
+        return bool(facts.callers)
 
     def _measure_unrest(self) -> dict[tuple[int, str], float]:
         names: dict[tuple[int, str], dict[str, bool]] = {}
@@ -72,13 +82,23 @@ class Noise:
             group[key.path] = group.get(key.path, True) and count < self.runs
         return {place: sum(group.values()) / len(group) for place, group in names.items() if any(group.values())}
 
-    def _find_restless_callers(self) -> dict[tuple[int, str, str], set[tuple[str, str | None]]]:
+    def _collect_ends(self) -> dict[Site, set[str]]:
+        """How the requests of each restless call site end in good runs."""
+        ends: dict[Site, set[str]] = {site: set() for site in self._restless}
+        for view in self._good if ends else ():
+            for key, facts in view.facts.items():
+                for caller in facts.callers:
+                    if (site := (key.role, key.operation, caller)) in ends:
+                        ends[site].update(map(outcome, facts.results))
+        return ends
+
+    def _find_restless_callers(self) -> dict[Site, set[tuple[str, str | None]]]:
         """Call sites whose paths never repeat between good runs, with the places they write to."""
         if self.runs < 2:
             return {}
-        per_run: list[dict[tuple[int, str, str], set[str]]] = []
+        per_run: list[dict[Site, set[str]]] = []
         for view in self._good:
-            paths: dict[tuple[int, str, str], set[str]] = {}
+            paths: dict[Site, set[str]] = {}
             for key, facts in view.facts.items():
                 for caller in facts.callers:
                     paths.setdefault((key.role, key.operation, caller), set()).add(key.path)
@@ -98,11 +118,11 @@ class Noise:
 def habits_of(lens: Lens, difference: Difference) -> set[Habit]:
     """The kind of a change without the name: once with its directory, once with each place in the code."""
     key, kind = difference.key, difference.kind
-    what: list[str] = []
+    what = [change.field for change in difference.changes]
     if kind is Kind.RESULT_CHANGED:
-        what = [result for change in difference.changes for result in change.bad if result not in change.good]
-    elif kind is Kind.DETAIL_CHANGED:
-        what = [change.field for change in difference.changes]
+        what += [result for change in difference.changes for result in change.bad]
+    elif difference.weight is Weight.FAILED:
+        what = ["failed"]  # that new names are usual does not excuse one that fails
     places = {_folder(key.path)}
     for view in (*lens.good, *lens.bad):
         if key in view.facts:

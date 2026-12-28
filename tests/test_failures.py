@@ -6,6 +6,7 @@ import pytest
 
 from conftest import Lab
 from programs import ENGINE, LICENSE, SEARCH_ORDER, SETTINGS, acme
+from rundiff.differences import Weight
 from rundiff.report.terminal import render_terminal
 from synth import Capture, play, reads, runs, script
 
@@ -36,6 +37,19 @@ def test_another_good_run_shows_no_difference(lab: Lab, seed: int) -> None:
     assert not report.is_significant
     assert report.headline == "No difference found."
     assert [fold.differences for fold in report.calibration] == [0, 0, 0]
+
+
+def test_dll_that_is_found_in_the_next_folder(lab: Lab) -> None:
+    """The error box loads a DLL that lies in System32. That Windows looks elsewhere first is no failure."""
+    dialog = [
+        ("CreateFile", r"C:\Acme\dbghelp.dll", "NAME NOT FOUND"),
+        ("CreateFile", r"C:\Windows\System32\dbghelp.dll"),
+    ]
+    report = lab.compare(runs(script(*reads(10), *reads(60, "model"))), play(script(*reads(10), *dialog, status=1), 9))
+    assert report.items[0].path == r"C:\Acme\model0.bin"
+    assert lab.comparison
+    weights = {d.key.path: d.weight for d in lab.comparison.analysis.differences if d.key.path.endswith("dbghelp.dll")}
+    assert set(weights.values()) == {Weight.NEW}
 
 
 def test_what_follows_is_grouped_and_marked_as_later(lab: Lab) -> None:

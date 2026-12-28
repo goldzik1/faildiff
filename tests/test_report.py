@@ -9,7 +9,7 @@ from programs import acme
 from rundiff.report.content import Report
 from rundiff.report.jsonfile import render_json
 from rundiff.report.terminal import render_terminal, safe
-from synth import VM, play, reads, runs, script
+from synth import PC, VM, play, reads, runs, script
 
 TARGET = r"C:\Acme\db.sqlite"
 GOOD = script(*reads(8, "before"), ("CreateFile", TARGET, {"at": 0x1C40}), *reads(8, "after"))
@@ -125,8 +125,9 @@ def test_weak_difference_is_not_announced_as_significant(lab: Lab) -> None:
     assert report.differences == 1
     assert report.items[0].confidence == "low"
     assert not report.is_significant
-    assert report.headline.startswith(
-        "No significant difference found. The strongest candidate changes nothing that follows"
+    assert report.headline == (
+        "No significant difference found. Little else changes after the strongest candidate, so it may be harmless: "
+        r"ReadFile C:\x happens only in the bad run."
     )
 
 
@@ -138,9 +139,8 @@ def test_other_conditions_are_listed(lab: Lab) -> None:
 
 def test_word_cause_is_never_used(lab: Lab) -> None:
     """It is a correlation. The report must not sound like more."""
-    reports: list[Report] = [
-        lab.compare(runs(acme), play(acme, 9, failure=f)) for f in ("", "registry", "config", "dll")
-    ]
+    cases = [("", PC), ("registry", PC), ("config", PC), ("dll", PC), ("dll", VM)]
+    reports: list[Report] = [lab.compare(runs(acme), play(acme, 9, failure=f, on=place)) for f, place in cases]
     for report in reports:
         text = render_terminal(report).lower()
         assert "cause" not in text.replace("because", "")

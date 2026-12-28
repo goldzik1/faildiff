@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence, Set
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from statistics import median
 
@@ -11,14 +11,15 @@ from .conditions import Condition, find_conditions, places_of
 from .details import event_class
 from .differences import Difference, Kind
 from .endings import endings_of
+from .identity import Key
 from .model import InputError, Run
 from .noise import Habit, Noise, habits_of
 from .prepare import Prepared
-from .ranking import HIGH, Entry, rank
+from .ranking import NO_BASELINE, Baseline, Entry, rank
 from .seqdiff import Sequences
 from .setdiff import SetComparison
 from .timeline import Timeline
-from .views import Key, Lens
+from .views import Lens
 
 _MIN_FOLDS = 3  # with two good runs each check learns from a single run, so it proves nothing
 _ODD_FACTOR = 5
@@ -52,7 +53,8 @@ class Fold:
 
     label: str
     differences: int
-    strongest: int
+    strongest: int  # score of one difference
+    parted: int  # most operations lost or new in one go
     kinds: dict[str, int]
 
 
@@ -68,31 +70,27 @@ def compare(good: Sequence[Run], bad: Sequence[Run]) -> Comparison:
     if not good or not bad:
         raise InputError("at least one good run and one bad run are needed")
     runs, warnings = _drop_filtered_classes([*good, *bad])
-    prepared = [Prepared(run, places) for run, places in zip(runs, places_of(runs))]
+    runs, more_warnings = _drop_undecoded_operations(runs)
+    with_details = all(run.has_details for run in runs)
+    prepared = [Prepared(run, places, with_details=with_details) for run, places in zip(runs, places_of(runs))]
     first, second = prepared[: len(good)], prepared[len(good) :]
-    folds: list[Fold] = []
-    habits: set[Habit] = set()
-    for i, run in enumerate(first if len(first) > 1 else ()):
-        check = analyse(first[:i] + first[i + 1 :], [run])
-        folds.append(_fold(run.label, check))
-        habits |= {habit for difference in check.differences for habit in habits_of(check.lens, difference)}
-    analysis = analyse(first, second, habits)
-    alone = [analyse(first, [run], habits) for run in second] if len(second) > 1 else []
-    if len(folds) >= _MIN_FOLDS:
-        for each in (analysis, *alone):
-            _rate(each, folds)
-    warnings = _warnings(good, bad, analysis, folds) + warnings
+    folds, baseline = _calibrate(first)
+    analysis = analyse(first, second, baseline)
+    alone = [analyse(first, [run], baseline) for run in second] if len(second) > 1 else []
+    warnings = _warnings(good, bad, analysis, folds) + warnings + more_warnings
     return Comparison(analysis, alone, folds, warnings + [text for run in runs for text in run.warnings])
 
 
-def analyse(good: Sequence[Prepared], bad: Sequence[Prepared], habits: Set[Habit] = frozenset()) -> Analysis:
+def analyse(good: Sequence[Prepared], bad: Sequence[Prepared], baseline: Baseline = NO_BASELINE) -> Analysis:
     runs = [run.run for run in (*good, *bad)]
     lens = Lens(good, bad)
-    noise = Noise(lens, habits)
+    noise = Noise(lens, baseline.habits)
     conditions = find_conditions(lens)
-    sets = SetComparison(lens, noise, with_details=len({run.format for run in runs}) == 1)
     sequences = Sequences(lens) if all(run.has_threads for run in runs) else None
-    found = _merge(sets.found, sequences.result_changes(noise)) if sequences else sets.found
+    sets = SetComparison(lens, noise, sequences, with_details=len({run.format for run in runs}) == 1)
+    found = sets.found
+    if sequences:
+        found = _merge(found, sequences.result_changes(noise)) + sequences.shortened()
     timeline = Timeline(lens, noise, sequences, comparable=not any(c.is_broad for c in conditions))
     return Analysis(
         lens=lens,
@@ -100,7 +98,7 @@ def analyse(good: Sequence[Prepared], bad: Sequence[Prepared], habits: Set[Habit
         sequences=sequences,
         timeline=timeline,
         conditions=conditions,
-        entries=rank(lens, noise, sequences, timeline, found),
+        entries=rank(lens, noise, sequences, timeline, found, baseline),
         bookkeeping=sets.bookkeeping,
         partial=sets.partial,
         hidden=sets.hidden,
@@ -117,23 +115,45 @@ def _merge(found: list[Difference], in_threads: dict[Key, Difference]) -> list[D
     return found + list(in_threads.values())
 
 
+def _calibrate(good: Sequence[Prepared]) -> tuple[list[Fold], Baseline]:
+    """Compare each good run with the other good runs as if it were bad."""
+    folds: list[Fold] = []
+    habits: set[Habit] = set()
+    for i, run in enumerate(good if len(good) > 1 else ()):
+        check = analyse([*good[:i], *good[i + 1 :]], [run])
+        folds.append(_fold(run.label, check))
+        habits |= {habit for difference in check.differences for habit in habits_of(check.lens, difference)}
+    baseline = Baseline(
+        habits=frozenset(habits),
+        strongest=max((fold.strongest for fold in folds), default=0),
+        parted=max((fold.parted for fold in folds), default=0),
+        is_rated=len(folds) >= _MIN_FOLDS,
+    )
+    return folds, baseline
+
+
 def _fold(label: str, check: Analysis) -> Fold:
     kinds = Counter(difference.kind.value for difference in check.differences)
     strongest = max((entry.score.total for entry in check.entries), default=0)
-    return Fold(label, kinds.total(), strongest, dict(sorted(kinds.items())))
+    return Fold(label, kinds.total(), strongest, check.timeline.parted, dict(sorted(kinds.items())))
 
 
-def _rate(analysis: Analysis, folds: Sequence[Fold]) -> None:
-    """A score means little by itself. It has to beat everything that pure noise produced."""
-    strongest = max(fold.strongest for fold in folds)
-    for entry in analysis.entries:
-        score = entry.score.total
-        if score <= strongest or not entry.matters:
-            entry.confidence = "low"
-        elif score < HIGH or analysis.noise.is_habit(entry.lead):
-            entry.confidence = "medium"
-        else:
-            entry.confidence = "high"
+def _drop_undecoded_operations(runs: Sequence[Run]) -> tuple[list[Run], list[str]]:
+    """An operation that only some logs have in full would look missing in the others."""
+    warnings = []
+    dropped = set()
+    for operation in sorted(set().union(*(run.undecoded for run in runs))):
+        lacking = [run.label for run in runs if operation in run.undecoded]
+        if len(lacking) < len(runs):
+            dropped.add(operation)
+            warnings.append(
+                f"some {operation} events in {', '.join(lacking)} could not be decoded, so {operation} is not compared"
+            )
+    if not dropped:
+        return list(runs), warnings
+    return [
+        replace(run, events=[event for event in run.events if event.operation not in dropped]) for run in runs
+    ], warnings
 
 
 def _drop_filtered_classes(runs: Sequence[Run]) -> tuple[list[Run], list[str]]:
@@ -167,7 +187,10 @@ def _warnings(good: Sequence[Run], bad: Sequence[Run], analysis: Analysis, folds
     runs = [*good, *bad]
     found = []
     if len(good) == 1:
-        found.append("only one good run: noise cannot be told from real differences. Record at least three good runs.")
+        found.append(
+            "only one good run: noise cannot be told from real differences, and GUIDs, dates, hex strings and numbers "
+            "with four or more digits that differ between the runs are ignored. Record at least three good runs."
+        )
     elif len(good) == 2:
         found.append(
             "only two good runs: too few to check the method, so differences are not rated. Record a third one."

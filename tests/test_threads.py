@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import random
+import re
+from dataclasses import replace
+
+import pytest
 
 from conftest import Lab
-from synth import Capture, play, reads, runs, script
+from synth import PC, Capture, play, reads, runs, script
 
 LICENCE = r"C:\Acme\licence.dat"
 
@@ -31,6 +35,33 @@ def test_thread_that_dies_early_is_still_paired(lab: Lab) -> None:
     assert report.items[0].path == LICENCE
     assert report.items[0].points["agreement"] == 10
     assert report.items[0].followers == 180
+
+
+@pytest.mark.parametrize("step", [0, 1, 2])
+def test_thread_that_dies_at_once_is_still_paired(lab: Lab, step: int) -> None:
+    """There is hardly any work to recognise it by. The denied keys in the main thread do no harm."""
+
+    def app(log: Capture) -> None:
+        is_admin = log.machine.integrity == "High"
+        process = log.start()
+        for number in range(12):
+            key = rf"HKLM\Software\Acme\Machine{number}"
+            process.main.do("RegOpenKey", key, "SUCCESS" if is_admin else "ACCESS DENIED")
+        for operation, path in reads(12, "main"):
+            process.main.do(operation, path)
+        worker = process.thread()
+        for number in range(step):
+            worker.do("CreateFile", rf"C:\Acme\db\{number}.wal", at=0x2000)
+        worker.do("CreateFile", r"C:\Acme\db\main.db", "SUCCESS" if is_admin else "ACCESS DENIED", at=0x2000)
+        for operation, path in reads(60, "page") if is_admin else ():
+            worker.do(operation, path, at=0x2100)
+        worker.do("Thread Exit", at=None)
+        process.exit(0 if is_admin else 5)
+
+    good = runs(app, on=replace(PC, integrity="High"))
+    main = lab.compare(good, play(app, 9, on=replace(PC, integrity="Low"))).items[0]
+    assert main.path == r"C:\Acme\db\main.db"
+    assert main.points["agreement"] == 10
 
 
 def test_the_thread_that_failed_comes_before_the_one_that_waits(lab: Lab) -> None:
@@ -117,6 +148,71 @@ def test_change_behind_a_long_uneven_loop(lab: Lab) -> None:
     assert main.path == LICENCE
     assert main.points["agreement"] == 10
     assert any(line.is_main and line.mark == "!" for line in main.context)
+
+
+def test_agreement_needs_the_same_step_of_the_same_thread(lab: Lab) -> None:
+    """Every job opens the same database, and a free worker takes the next job. One open fails."""
+
+    def app(log: Capture, *, fails: int = -1) -> None:
+        process = log.start()
+        workers = [process.thread() for _ in range(4)]
+        for job in range(24):
+            worker = log.random.choice(workers)
+            worker.do("CreateFile", r"C:\Acme\main.db", "ACCESS DENIED" if job == fails else "SUCCESS", at=0x2000)
+            worker.do("ReadFile", rf"C:\Acme\job{job}.bin", at=0x2100)
+        process.exit()
+
+    for seed in (7, 8, 9):
+        report = lab.compare(runs(app), play(app, seed, fails=12))
+        assert lab.comparison and lab.comparison.analysis.sequences
+        difference = lab.comparison.analysis.entries[0].lead
+        assert difference.key.path.endswith("main.db")
+        pair = lab.comparison.analysis.sequences.bad[0].twin.get(difference.good_event or 0)
+        assert ("agreement" in report.items[0].points) <= (pair == difference.bad_event)
+        assert all(line.mark in " !" for line in report.items[0].context)
+
+
+def test_loop_that_stops_early(lab: Lab) -> None:
+    """Every operation still occurs, so the sets are equal. Only the number of rounds tells."""
+
+    def copy(log: Capture, *, blocks: int = 300, status: int = 0) -> None:
+        rounds = [
+            (operation, path, {"at": at, "Offset": 4096 * block, "Length": 4096})
+            for block in range(blocks)
+            for operation, path, at in (("ReadFile", r"C:\in.dat", 0x2100), ("WriteFile", r"C:\out.dat", 0x2200))
+        ]
+        script(*reads(10), *rounds, ("CloseFile", r"C:\out.dat"), status=status)(log)
+
+    assert lab.compare(runs(copy), play(copy, 9)).differences == 0
+    assert lab.compare(runs(copy), play(copy, 9, blocks=298)).differences == 0
+    report = lab.compare(runs(copy), play(copy, 9, blocks=200, status=0xC0000005))
+    assert report.headline == (
+        "No significant difference found before the end, but the runs end differently: "
+        "exit code 0xC0000005 (access violation) instead of exit code 0."
+    )
+    main = report.items[0]
+    assert re.fullmatch(
+        r"A thread repeats its work less often: 200 of its 6\d\d steps are missing, first ReadFile C:\\in\.dat\.",
+        main.summary,
+    )
+    assert main.good and main.good.detail["Offset"] == str(4096 * 200)
+    assert main.confidence == "low"
+
+
+def test_one_of_two_equal_threads_stops_early(lab: Lab) -> None:
+    def app(log: Capture, *, files: int = 40) -> None:
+        process = log.start()
+        for name, at, count in (("reader", 0x2000, 40), ("uploader", 0x3000, files)):
+            thread = process.thread(at=0x1500)
+            thread.do("CreateFile", rf"C:\Acme\{name}.cfg", at=at)
+            for number in range(count):
+                thread.do("ReadFile", rf"C:\Photos\{number}.jpg", at=at)
+        process.exit()
+
+    report = lab.compare(runs(app), play(app, 9, files=1))
+    assert [item.summary for item in report.items] == [
+        r"A thread repeats its work less often: 39 of its 41 steps are missing, first ReadFile C:\Photos\1.jpg."
+    ]
 
 
 def test_waiting_for_something_that_never_comes(lab: Lab) -> None:

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from .views import Key
+from .identity import Key
 
 
 class Kind(StrEnum):
@@ -16,7 +17,7 @@ class Kind(StrEnum):
 
 
 class Weight(StrEnum):
-    """How much a difference says on its own. The points are in ranking.py."""
+    """How much a difference says on its own, from much to little. The points are in ranking.py."""
 
     OUTCOME = "outcome"  # success became an error, or the other way round
     NOT_FOUND = "not_found"  # a file was looked for in several folders and found in none
@@ -32,13 +33,17 @@ class Weight(StrEnum):
     STATUS = "status"  # only intermediate statuses changed
 
 
+STEPS = "Steps of the thread"  # not a column of Procmon: a thread that repeats its work less often
+
+
 @dataclass(slots=True)
 class FieldChange:
-    """One value that differs. Values are raw, exactly as recorded."""
+    """One column or Detail field that differs. Values are raw, exactly as recorded."""
 
     field: str
-    good: list[str]
-    bad: list[str]
+    good: list[str]  # only good runs have these
+    bad: list[str]  # only bad runs have these
+    same: list[str] = dataclasses.field(default_factory=list)  # both have these; not filled for listings of names
 
 
 @dataclass(slots=True)
@@ -48,7 +53,7 @@ class Difference:
     key: Key
     good_event: int | None = None  # position in the events of the reference run
     bad_event: int | None = None  # position in the events of the first bad run
-    changes: list[FieldChange] = field(default_factory=list)
+    changes: list[FieldChange] = field(default_factory=list)  # for MISSING: what a repeated request brings
     seen_in_good: int = 0  # number of good runs with this event
     folded: int = 0  # operations of a whole process that this difference stands for
     searched: list[str] = field(default_factory=list)  # folders in which the bad run looked for the file in vain

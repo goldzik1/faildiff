@@ -17,7 +17,7 @@ _CLOSING = frozenset({"RegCloseKey", "CloseFile"})  # they only repeat an earlie
 
 @dataclass(slots=True)
 class Line:
-    mark: str  # " " both, "-" good runs only, "+" bad run only, "!" same operation, another result
+    mark: str  # "-" never in the bad run, "+" never in a good run, "!" another result here, " " anything else
     operation: str
     path: str
     good_result: str | None
@@ -38,6 +38,7 @@ class Surroundings:
     """Looks up what happened before and after an event in the reference run and in the first bad run."""
 
     def __init__(self, analysis: Analysis):
+        self._noise = analysis.noise
         self._good = _Stream(analysis, analysis.lens.reference)
         self._bad = _Stream(analysis, analysis.lens.bad[0])
 
@@ -47,10 +48,9 @@ class Surroundings:
         good_place, bad_place = self._places(good_event, bad_event)
         above = self._merge(good.before(good_place, size), bad.before(bad_place, size))
         below = self._merge(good.after(good_place, size), bad.after(bad_place, size))
-        main = _line(good.event(good_event), bad.event(bad_event))
+        mark = "+" if good_event is None else "-" if bad_event is None else "!"
+        main = _line(mark, good.event(good_event), bad.event(bad_event))
         main.is_main = True
-        if good_event is not None and bad_event is not None:
-            main.mark = "!"
         return [*above[-size:], main, *below[:size]]
 
     def neighbours(self, good_event: int) -> tuple[int | None, int | None]:
@@ -76,12 +76,20 @@ class Surroundings:
             return [codes.setdefault(stream.view.key_at(event), len(codes)) for event in events]
 
         lines = []
+        here = {good.view.key_at(event) for event in a}
         i_from = j_from = 0
         for i, j in [*align(encode(good, a), encode(bad, b)), (len(a), len(b))]:
-            lines += [_line(good.event(event), None) for event in a[i_from:i]]
-            lines += [_line(None, bad.event(event)) for event in b[j_from:j]]
+            # A step without a partner in this small window may still have one elsewhere in the other run.
+            for event in a[i_from:i]:
+                mark = " " if good.view.key_at(event) in bad.view.facts else "-"
+                lines.append(_line(mark, good.event(event), None))
+            for event in b[j_from:j]:
+                key = bad.view.key_at(event)
+                if key not in here:
+                    lines.append(_line(" " if self._noise.seen_in(key) else "+", None, bad.event(event)))
             if i < len(a) and j < len(b):
-                lines.append(_line(good.event(a[i]), bad.event(b[j])))
+                first, second = good.run.events[a[i]], bad.run.events[b[j]]
+                lines.append(_line(" " if first.result == second.result else "!", first, second))
             i_from, j_from = i + 1, j + 1
         return lines
 
@@ -91,21 +99,22 @@ class _Stream:
 
     def __init__(self, analysis: Analysis, view: View):
         self.view = view
+        self.run = view.run
         self.is_reference = view is analysis.lens.reference
         self._lens = analysis.lens
         self.sequences = analysis.sequences
         self._noise = analysis.noise
-        self._by_role: dict[int, list[int]] = {}
+        self._by_process: dict[int, list[int]] = {}
 
     def event(self, position: int | None) -> Event | None:
-        return None if position is None else self.view.run.events[position]
+        return None if position is None else self.run.events[position]
 
     def place(self, position: int) -> _Place:
         events: Sequence[int] = ()
         if self.sequences:
             thread = self.view.prepared.threads[self.view.prepared.thread_of[position]]
             events = thread.events if thread.tid else ()  # network events have no thread
-        events = events or self._siblings(self.view.key_at(position).role)
+        events = events or self._siblings(self.run.events[position].process)
         return _Place(events, bisect_left(events, position), 1)
 
     def before(self, place: _Place | None, size: int) -> list[int]:
@@ -114,11 +123,10 @@ class _Stream:
     def after(self, place: _Place | None, size: int) -> list[int]:
         return self._pick(place, range(place.index + place.skip, len(place.events)), size) if place else []
 
-    def _siblings(self, role: int) -> list[int]:
-        if role not in self._by_role:
-            cast = self.view.cast
-            self._by_role[role] = [i for i, event in enumerate(self.view.run.events) if cast[event.process] == role]
-        return self._by_role[role]
+    def _siblings(self, process: int) -> list[int]:
+        if process not in self._by_process:
+            self._by_process[process] = [i for i, event in enumerate(self.run.events) if event.process == process]
+        return self._by_process[process]
 
     def _pick(self, place: _Place, order: range, size: int) -> list[int]:
         found: list[int] = []
@@ -131,7 +139,7 @@ class _Stream:
 
     def _matters(self, position: int) -> bool:
         key = self.view.key_at(position)
-        if self.view.run.events[position].operation in _CLOSING or self._lens.is_bookkeeping(key):
+        if self.run.events[position].operation in _CLOSING or self._lens.is_bookkeeping(key):
             return False
         if self.is_reference or self._noise.seen_in(key):
             return self._noise.is_stable(key)
@@ -154,8 +162,7 @@ def _counterpart(known: _Stream, place: _Place, other: _Stream) -> _Place | None
     return _Place(found.events, found.index + 1, 0)
 
 
-def _line(good: Event | None, bad: Event | None) -> Line:
+def _line(mark: str, good: Event | None, bad: Event | None) -> Line:
     shown = good or bad
     assert shown
-    mark = "-" if not bad else "+" if not good else " " if good.result == bad.result else "!"
     return Line(mark, shown.operation, shown.path, good.result if good else None, bad.result if bad else None)

@@ -2,23 +2,29 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
+from itertools import islice
 
-from .details import ENTRIES, NAME_LISTS, NOT_THERE, is_answer, is_failure, outcome
+from .details import NAME_LISTS, NOT_THERE, is_answer, is_failure, outcome
 from .differences import Difference, FieldChange, Kind, Weight
+from .identity import Key
 from .noise import Noise
-from .views import Facts, Key, Lens, View
+from .seqdiff import Sequences
+from .views import Facts, Lens, View
 
 _SHOWN_VALUES = 8
+_STRENGTH = {weight: place for place, weight in enumerate(Weight)}
 _PROGRAM_FILES = (".exe", ".dll", ".sys", ".ps1", ".bat", ".cmd", ".vbs", ".js", ".hta", ".scr", ".com", ".msi", ".lnk")
 
 
 class SetComparison:
     """Differences that hold in every bad run. The ones that hold in only some are counted."""
 
-    def __init__(self, lens: Lens, noise: Noise, *, with_details: bool):
+    def __init__(self, lens: Lens, noise: Noise, sequences: Sequences | None, *, with_details: bool):
+        """`sequences` decide nothing here. They only tell which event of the other run to show."""
         self._lens = lens
         self._noise = noise
+        self._sequences = sequences
         self._with_details = with_details
         self.partial = 0  # differences that only some bad runs show
         self.hidden = 0  # new names that were recognised as noise
@@ -51,7 +57,8 @@ class SetComparison:
         if len(present) < len(bad):
             self.partial += self._noise.is_stable(key)
             return None
-        return self._result_change(key, present) or self._detail_change(key, present) or self._more_names(key, present)
+        found = [d for d in (self._result_change(key, present), *self._detail_changes(key, present)) if d]
+        return min(found, key=lambda d: _STRENGTH[d.weight]) if found else self._more_names(key, present)
 
     def _new(self, key: Key, bad: list[Facts]) -> Difference | None:
         if len(bad) < len(self._lens.bad):
@@ -72,15 +79,15 @@ class SetComparison:
             return None
         difference = self._difference(Kind.NEW, Weight.NEW, key)
         good = self._lens.reference.facts.get(key)
-        names = good.names if good else []
-        difference.changes = [FieldChange("Names", names[:_SHOWN_VALUES], bad[0].names[:_SHOWN_VALUES])]
+        names = [list(facts.names)[:_SHOWN_VALUES] if facts else [] for facts in (good, bad[0])]
+        difference.changes = [FieldChange("Names", *names)]
         return difference
 
     def _result_change(self, key: Key, bad: list[Facts]) -> Difference | None:
         always, ever = self._noise.results(key)
         got = [set(facts.results) for facts in bad]
         if self._is_left_open(key, always, ever, got):
-            return self._changed(key, Weight.PENDING, bad, lost=_completed(always), gained={""})
+            return self._changed(key, Weight.PENDING, bad, lost=always, gained={""})
         # Otherwise an empty result only means that the log ended first. It fits every other result.
         always, ever = _completed(always), _completed(ever)
         got = [_completed(results) or ever for results in got]
@@ -91,12 +98,17 @@ class SetComparison:
         if not lost and not gained:
             self.partial += any(results - ever or always - results for results in got)
             return self._other_order(key, bad)
-        remaining = set().union(*got)
-        outcomes_lost = {outcome(r) for r in lost} - {outcome(r) for r in remaining} - {""}
-        outcomes_gained = {outcome(r) for r in gained} - {outcome(r) for r in ever} - {""}
+        remaining = _outcomes(set().union(*got))
+        outcomes_lost = _outcomes(lost) - remaining
+        outcomes_gained = _outcomes(gained) - _outcomes(ever)
         if not outcomes_lost and not outcomes_gained:
-            weight = Weight.STATUS
-        elif not self._noise.is_stable(key):
+            return self._changed(key, Weight.STATUS, bad, lost=lost, gained=gained)
+        if not gained:
+            ends = {result for result in lost if outcome(result) in outcomes_lost}
+            firsts = [_first(facts.results, ends) for facts in self._noise.facts(key)]
+            if self._stops_asking(key, bad, firsts):
+                return self._not_repeated(key, firsts, "Result", ends)
+        if not self._noise.is_stable(key):
             weight = Weight.UNSTABLE
         elif outcomes_lost and outcomes_gained:
             weight = Weight.OUTCOME
@@ -112,12 +124,12 @@ class SetComparison:
 
     def _changed(self, key: Key, weight: Weight, bad: list[Facts], *, lost: set[str], gained: set[str]) -> Difference:
         difference = self._difference(Kind.RESULT_CHANGED, weight, key)
-        always, ever = self._noise.results(key)
-        if good := self._lens.reference.facts.get(key):
-            difference.good_event = _first(good.results, lost)
-        difference.bad_event = _first(bad[0].results, gained)
-        remaining = set().union(*(facts.results for facts in bad))
-        difference.changes = [FieldChange("Result", sorted(always or ever), sorted(remaining))]
+        good = self._lens.reference.facts.get(key)
+        self._show(difference, good.results if good else {}, lost, bad[0].results, gained)
+        _, ever = self._noise.results(key)
+        got = set().union(*(_completed(facts.results) for facts in bad)) | gained
+        new = (got - ever) | gained
+        difference.changes = [FieldChange("Result", sorted(_completed(lost) - got), sorted(new), sorted(got - new))]
         return difference
 
     def _other_order(self, key: Key, bad: list[Facts]) -> Difference | None:
@@ -129,24 +141,34 @@ class SetComparison:
         story = stories.pop()
         if not story or story == expected:
             return None
+        reference = self._lens.reference
+        good, other = reference.facts[key].spot, bad[0].spot
+        assert good and other
+        shorter = min(len(story), len(expected))
+        same = next((i for i in range(shorter) if story[i] != expected[i]), shorter)
+        if same == len(story):
+            firsts = [facts.spot.turns[same] for facts in self._noise.facts(key) if facts.spot]
+            if self._stops_asking(key, bad, firsts):
+                return self._not_repeated(key, firsts, "Result", {reference.run.events[good.turns[same]].result})
         weight = Weight.PARTIAL if story[-1] != expected[-1] else Weight.ORDER
         difference = self._difference(Kind.RESULT_CHANGED, weight, key)
+        difference.good_event = good.turns[min(same, len(expected) - 1)]
+        difference.bad_event = other.turns[min(same, len(story) - 1)]
         difference.changes = [FieldChange("Results in order", list(expected), list(story))]
         return difference
 
-    def _detail_change(self, key: Key, bad: list[Facts]) -> Difference | None:
-        reference = self._lens.reference.facts.get(key)
-        if not self._with_details or reference is None or not self._noise.is_stable(key):
-            return None
-        changes: list[FieldChange] = []
-        answered = False
-        for name in reference.fields:
+    def _detail_changes(self, key: Key, bad: list[Facts]) -> Iterator[Difference | None]:
+        good = self._lens.reference.facts.get(key)
+        if not self._with_details or good is None or not self._noise.is_stable(key):
+            return
+        changed: list[tuple[str, set[str], set[str]]] = []
+        unasked: list[tuple[str, set[str], list[int]]] = []
+        for name in sorted(good.fields, key=lambda name: not is_answer(key.operation, name)):
             always, ever = self._noise.values(key, name)
             values = [facts.fields.get(name) for facts in bad]
             if not always or not all(values):
                 continue
-            is_list = (name, key.operation) in NAME_LISTS
-            if not is_list and always != ever:
+            if always != ever and (name, key.operation) not in NAME_LISTS:
                 continue  # differs between good runs already
             found = [set(v) for v in values if v]
             lost = always.difference(*found)
@@ -154,43 +176,116 @@ class SetComparison:
             if not lost and not gained:
                 self.partial += any(always - v or v - ever for v in found)
                 continue
-            answer = is_answer(key.operation, name)
-            change = FieldChange(
-                name,
-                _raw(self._lens.reference, reference.fields[name], lost or (set() if is_list else always), name),
-                _raw(self._lens.bad[0], bad[0].fields[name], gained or (set() if is_list else found[0]), name),
-            )
-            changes.insert(0 if answer else len(changes), change)
-            if (answer and not answered) or len(changes) == 1:
-                good_event = _first(reference.fields[name], lost)
-                bad_event = _first(bad[0].fields[name], gained)
-            answered |= answer
-        if not changes:
+            firsts = [] if gained else [_first(facts.fields[name], lost) for facts in self._noise.facts(key)]
+            if firsts and self._stops_asking(key, bad, firsts):
+                unasked.append((name, lost, firsts))
+            else:
+                changed.append((name, lost, gained))
+        if unasked:
+            name, lost, firsts = unasked[0]
+            yield self._not_repeated(key, firsts, name, lost)
+        if changed:
+            name, lost, gained = changed[0]
+            weight = Weight.ANSWER if is_answer(key.operation, name) else Weight.REQUEST
+            difference = self._difference(Kind.DETAIL_CHANGED, weight, key)
+            self._show(difference, good.fields[name], lost, bad[0].fields[name], gained)
+            difference.changes = [self._field_change(key, name, lost) for name, lost, _ in changed]
+            yield difference
+
+    def _field_change(self, key: Key, name: str, lost: Set[str]) -> FieldChange:
+        reference, bad = self._lens.reference, self._lens.bad
+        _, ever = self._noise.values(key, name)
+        got = set().union(*(view.facts[key].fields[name] for view in bad))
+        same = set() if (name, key.operation) in NAME_LISTS else got & ever
+        texts = [(lost, [reference]), (got - ever, bad), (same, [reference])]
+        return FieldChange(name, *(self._recorded(key, name, wanted, views) for wanted, views in texts))
+
+    def _recorded(self, key: Key, name: str, wanted: Set[str], views: Sequence[View]) -> list[str]:
+        """The text in the logs behind normalized values of a Detail field, in log order."""
+        found: dict[str, tuple[int, View]] = {}
+        for view in views:
+            values = view.facts[key].fields[name]
+            for value in sorted(wanted & values.keys(), key=lambda value: (values[value], value)):
+                found.setdefault(value, (values[value], view))
+        texts = [
+            view.recorded(key, name, value, position, self._lens)
+            for value, (position, view) in islice(found.items(), _SHOWN_VALUES)
+        ]
+        return texts + ([f"... {len(found) - _SHOWN_VALUES} more"] if len(found) > _SHOWN_VALUES else [])
+
+    def _stops_asking(self, key: Key, bad: list[Facts], firsts: Sequence[int]) -> bool:
+        """The good runs had to ask more often than any bad run before they got the lost answer.
+
+        So nothing shows that Windows would have answered differently. `firsts` are the requests
+        that got it, one for each good run.
+        """
+        good = [facts.spot for facts in self._noise.facts(key)]
+        needed = [spot.number_of(first) for spot, first in zip(good, firsts) if spot]
+        asked = [len(facts.spot.requests) for facts in bad if facts.spot]
+        return len(needed) == len(good) and len(asked) == len(bad) and max(asked) < max(needed)
+
+    def _not_repeated(self, key: Key, firsts: Sequence[int], name: str, lost: Set[str]) -> Difference | None:
+        if not self._noise.is_stable(key):
             return None
-        difference = self._difference(Kind.DETAIL_CHANGED, Weight.ANSWER if answered else Weight.REQUEST, key)
-        difference.good_event, difference.bad_event = good_event, bad_event
-        difference.changes = changes
+        difference = self._difference(Kind.MISSING, Weight.MISSING, key)
+        difference.good_event, difference.bad_event = firsts[self._lens.good.index(self._lens.reference)], None
+        change = FieldChange(name, sorted(lost), []) if name == "Result" else self._field_change(key, name, lost)
+        difference.changes = [change]
         return difference
+
+    def _show(
+        self, difference: Difference, good: Mapping[str, int], lost: Set[str], bad: Mapping[str, int], gained: Set[str]
+    ) -> None:
+        """Show the new answer next to the answer that the same request gets in the good run, or the other way round."""
+        if gained & bad.keys():
+            difference.bad_event = _first(bad, gained)
+            twin = self._same_request(difference.key, difference.bad_event, of_good=False)
+            difference.good_event = twin if twin is not None or not good else _first(good, lost)
+        elif good:
+            difference.good_event = _first(good, lost)
+            twin = self._same_request(difference.key, difference.good_event, of_good=True)
+            difference.bad_event = _first(bad, gained) if twin is None else twin
+
+    def _same_request(self, key: Key, event: int, *, of_good: bool) -> int | None:
+        """The step that the thread comparison paired with this one, or else the request with the same number."""
+        good, bad = self._lens.reference.facts.get(key), self._lens.bad[0].facts.get(key)
+        if self._sequences:
+            track = self._sequences.bad[0]
+            twin = (track.twin if of_good else track.twin_back).get(event)
+            if twin is not None:
+                return twin
+        if not good or not bad or not good.spot or not bad.spot:
+            return None
+        mine, other = (good.spot, bad.spot) if of_good else (bad.spot, good.spot)
+        return other.requests[min(mine.number_of(event), len(other.requests)) - 1]
 
     def _join_searches(self) -> None:
         """Windows looks for a DLL folder by folder. A file that is nowhere is one difference, not eight."""
         searches: dict[tuple[int, str], list[Difference]] = {}
+        changed: dict[tuple[int, str], list[Difference]] = {}
         for difference in self.found:
-            if difference.weight is Weight.FAILED and self._bad_results(difference.key) <= NOT_THERE:
-                folder, _, name = difference.key.path.rpartition("\\")
-                if folder and name:
-                    searches.setdefault((difference.key.role, name), []).append(difference)
+            folder, _, name = difference.key.path.rpartition("\\")
+            if difference.weight is Weight.OUTCOME:
+                changed.setdefault((difference.key.role, name), []).append(difference)
+            elif (
+                difference.weight is Weight.FAILED
+                and self._bad_results(difference.key) <= NOT_THERE
+                and folder
+                and name
+            ):
+                searches.setdefault((difference.key.role, name), []).append(difference)
+        present = self._files_present() if searches else set()
         joined: set[int] = set()
-        for (role, name), probes in searches.items():
-            if self._is_found(role, name):
+        for file, probes in searches.items():
+            if file in present:
+                for probe in probes:
+                    probe.weight = Weight.NEW  # it was found in the next folder, so nothing failed
                 continue
-            outcomes = (d for d in self.found if d.weight is Weight.OUTCOME and d.key.role == role)
-            changed = [d for d in outcomes if _file_name(d) == name]
-            lead = min(changed or probes, key=lambda d: d.bad_event or 0)
+            lead = min(changed.get(file, probes), key=lambda d: d.bad_event or 0)
             folders = dict.fromkeys(self._folder(d) for d in probes)
-            if not changed and len(folders) < 2:
-                continue
-            if not changed:
+            if file not in changed:
+                if len(folders) < 2:
+                    continue
                 lead.weight = Weight.NOT_FOUND
             lead.searched = list(folders)
             joined |= {id(d) for d in probes if d is not lead}
@@ -199,12 +294,14 @@ class SetComparison:
     def _bad_results(self, key: Key) -> set[str]:
         return set().union(*(view.facts[key].results for view in self._lens.bad if key in view.facts))
 
-    def _is_found(self, role: int, name: str) -> bool:
-        return any(
-            key.role == role and key.path.endswith("\\" + name) and "SUCCESS" in map(outcome, facts.results)
+    def _files_present(self) -> set[tuple[int, str]]:
+        """Role and name of every file that a bad run opened somewhere."""
+        return {
+            (key.role, _file_name(key))
             for view in self._lens.bad
             for key, facts in view.facts.items()
-        )
+            if "SUCCESS" in map(outcome, facts.results)
+        }
 
     def _folder(self, difference: Difference) -> str:
         assert difference.bad_event is not None
@@ -240,7 +337,7 @@ class SetComparison:
             difference.key.operation == "Process Create"
             and role.parent is not None
             and difference.key.role == role.parent.number
-            and _file_name(difference) == role.image
+            and _file_name(difference.key) == role.image
         )
 
     def _topmost(self, number: int, roles: set[int]) -> int:
@@ -265,24 +362,15 @@ def _completed(results: Iterable[str]) -> set[str]:
     return {result for result in results if result}
 
 
-def _file_name(difference: Difference) -> str:
-    return difference.key.path.rpartition("\\")[2]
+def _outcomes(results: Iterable[str]) -> set[str]:
+    return set(map(outcome, results)) - {""}
 
 
-def _first(positions: dict[str, int], wanted: Iterable[str]) -> int:
+def _file_name(key: Key) -> str:
+    return key.path.rpartition("\\")[2]
+
+
+def _first(positions: Mapping[str, int], wanted: Iterable[str]) -> int:
     """First event with one of the wanted values, or the first event at all."""
     chosen = [positions[value] for value in wanted if value in positions]
     return min(chosen or positions.values())
-
-
-def _raw(view: View, positions: dict[str, int], wanted: set[str], name: str) -> list[str]:
-    """The recorded text behind normalized values, in log order."""
-    chosen = sorted((position, value) for value, position in positions.items() if value in wanted)
-    if name == ENTRIES:
-        return [value for _, value in chosen[:_SHOWN_VALUES]] + _more(len(chosen))
-    texts = dict.fromkeys((view.run.events[position].detail or {}).get(name, "") for position, _ in chosen)
-    return list(texts)[:_SHOWN_VALUES] + _more(len(texts))
-
-
-def _more(count: int) -> list[str]:
-    return [f"... {count - _SHOWN_VALUES} more"] if count > _SHOWN_VALUES else []

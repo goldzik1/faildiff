@@ -10,6 +10,7 @@ from .model import CallPath, Event
 ENTRIES = "Entries"  # all names of a directory listing
 ENTRY_SEPARATOR = "|"  # cannot occur in a Windows file name
 EXIT_STATUS = "Exit Status"
+LAST_CHANGE = "LastWriteTime"
 REMOTE_THREAD = "Thread Create (remote)"
 
 # Fields that list names below the path of the event, one element at a time.
@@ -19,7 +20,7 @@ NAME_LISTS = frozenset({(ENTRIES, "QueryDirectory"), ("Name", "RegEnumKey"), ("N
 # one good run there is nothing to learn from.
 _VOLATILE = frozenset(
     {
-        "CreationTime", "LastAccessTime", "LastWriteTime", "ChangeTime", "VolumeCreationTime", "AllocationSize",
+        "CreationTime", "LastAccessTime", LAST_CHANGE, "ChangeTime", "VolumeCreationTime", "AllocationSize",
         "IndexNumber", "Index", "Offset", "EndingOffset", "PID", "Parent PID", "Thread ID", "Image Base", "Image Size",
         "User Time", "Kernel Time", "Context Switches", "Private Bytes", "Peak Private Bytes", "Working Set",
         "Peak Working Set", "seqnum", "connid", "startime", "endtime", "mss", "sackopt", "tsopt", "wsopt", "rcvwin",

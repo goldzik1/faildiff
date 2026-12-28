@@ -12,7 +12,7 @@ from ..callsite import is_direct
 from ..compare import Analysis, Comparison, Fold
 from ..conditions import Condition
 from ..differences import FieldChange, Kind
-from ..endings import endings_of
+from ..endings import endings_of, other_ending
 from ..model import TICKS_PER_SECOND, Event
 from ..ranking import Entry
 from ..redact import HIDDEN, Redactor
@@ -85,6 +85,7 @@ class BadRun:
     run: str
     is_same: bool  # its strongest difference is the one that all bad runs share
     is_significant: bool
+    other_ending: str
     item: Item | None
 
 
@@ -114,6 +115,7 @@ class Report:
     good: list[str]
     bad: list[str]
     endings: list[RunEnd]
+    other_ending: str  # how the bad runs end and how the good ones do, "" when that is no difference
     differences: int  # including the ones folded into an item
     items: list[Item]
     not_shown: int
@@ -133,13 +135,14 @@ def build_report(comparison: Comparison, *, top: int, redactor: Redactor | None 
     lens, entries = analysis.lens, analysis.entries
     items = _items(analysis, top)
     bad_runs = [_bad_run(analysis, alone) for alone in comparison.alone]
+    ending = _other_ending(analysis)
     dropped: Counter[str] = Counter()
     for view in (*lens.good, *lens.bad):
         dropped += view.run.dropped
     report = Report(
         rundiff=__version__,
-        headline=_headline(comparison, items, bad_runs),
-        is_significant=_is_significant(entries) or any(run.is_significant for run in bad_runs),
+        headline=_headline(comparison, items, bad_runs, ending),
+        is_significant=_is_rated(items) or bool(ending) or any(run.is_significant for run in bad_runs),
         program=lens.reference.run.processes[lens.reference.run.targets[0]].name,
         good=[view.label for view in lens.good],
         bad=[view.label for view in lens.bad],
@@ -149,6 +152,7 @@ def build_report(comparison: Comparison, *, top: int, redactor: Redactor | None 
             for view in views
             for ending in endings_of(view.run)
         ],
+        other_ending=ending,
         differences=len(analysis.differences),
         items=items,
         not_shown=len(entries) - len(items),
@@ -170,40 +174,55 @@ def build_report(comparison: Comparison, *, top: int, redactor: Redactor | None 
     return _map_text(report, redactor) if redactor else report
 
 
-def _is_significant(entries: Sequence[Entry]) -> bool:
-    return bool(entries) and entries[0].confidence != "low"
+def _is_rated(items: Sequence[Item]) -> bool:
+    """The strongest difference is more than noise, or nobody can tell."""
+    return bool(items) and items[0].confidence != "low"
+
+
+def _other_ending(analysis: Analysis) -> str:
+    good, bad = ([view.run for view in views] for views in (analysis.lens.good, analysis.lens.bad))
+    return other_ending(good, bad)
 
 
 def _fail_differently(shared: Sequence[Item], bad_runs: Sequence[BadRun]) -> bool:
     """What two failures have in common is often only the reaction: the same error message, the same early end."""
     limit = shared[0].score if shared else 0
     return bool(bad_runs) and all(
-        run.is_significant and not run.is_same and run.item is not None and run.item.score > limit for run in bad_runs
+        run.item and _is_rated([run.item]) and not run.is_same and run.item.score > limit for run in bad_runs
     )
 
 
-def _headline(comparison: Comparison, items: Sequence[Item], bad_runs: Sequence[BadRun]) -> str:
-    folds = comparison.folds
+def _headline(comparison: Comparison, items: Sequence[Item], bad_runs: Sequence[BadRun], ending: str) -> str:
     if _fail_differently(items, bad_runs):
         return "The bad runs fail in different ways: each has a stronger difference of its own than the one they share."
-    if (not items or items[0].confidence == "low") and any(run.is_significant for run in bad_runs):
+    if _is_rated(items):
+        summary = items[0].summary
+        if items[0].confidence != "unrated":
+            return f"First significant difference: {summary}"
+        return f"Strongest difference, noise {'only partly' if comparison.folds else 'not'} filtered: {summary}"
+    if any((run.item and _is_rated([run.item])) or (run.other_ending and not ending) for run in bad_runs):
         return "The bad runs share no significant difference. They may fail for different reasons, see each one below."
-    if not items:
-        return "No difference found."
-    main = items[0]
-    if main.confidence == "unrated":
-        return f"Strongest difference, noise {'only partly' if folds else 'not'} filtered: {main.summary}"
-    if main.confidence == "low":
-        noise = max(fold.strongest for fold in folds)
-        if main.score > noise:
-            return (
-                f"No significant difference found. The strongest candidate changes nothing that follows: {main.summary}"
-            )
-        return (
-            f"No significant difference found. The strongest candidate scores {main.score}, "
-            f"and good runs alone differ from each other with a score of {noise}."
-        )
-    return f"First significant difference: {main.summary}"
+    found = "No significant difference found" if items else "No difference found"
+    if ending:
+        return f"{found} before the end, but the runs end differently: {ending}."
+    if items:
+        return f"{found}. {_doubt(comparison)}"
+    return f"{found} apart from the conditions listed below." if comparison.analysis.conditions else f"{found}."
+
+
+def _doubt(comparison: Comparison) -> str:
+    """Why the strongest candidate is not called significant."""
+    entry = comparison.analysis.entries[0]
+    summary = summary_of(comparison.analysis, entry.lead)
+    if entry.is_known:
+        return f"Good runs differ from each other in the same way as in the strongest candidate: {summary}"
+    if not entry.matters:
+        return f"Little else changes after the strongest candidate, so it may be harmless: {summary}"
+    noise = max(fold.strongest for fold in comparison.folds)
+    return (
+        f"The strongest candidate scores {entry.score.total}, "
+        f"and good runs alone differ from each other with a score of {noise}."
+    )
 
 
 def _items(analysis: Analysis, top: int) -> list[Item]:
@@ -277,9 +296,10 @@ def _split(analysis: Analysis) -> Split | None:
 
 
 def _bad_run(common: Analysis, alone: Analysis) -> BadRun:
-    items = _items(alone, 1)
+    items, ending = _items(alone, 1), _other_ending(alone)
     is_same = bool(common.entries and alone.entries) and common.entries[0].lead.key == alone.entries[0].lead.key
-    return BadRun(alone.lens.bad[0].label, is_same, _is_significant(alone.entries), items[0] if items else None)
+    is_significant = _is_rated(items) or bool(ending)
+    return BadRun(alone.lens.bad[0].label, is_same, is_significant, ending, items[0] if items else None)
 
 
 def _side(view: View, position: int | None) -> Side | None:

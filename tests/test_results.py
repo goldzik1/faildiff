@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import Lab
+from rundiff.report.terminal import render_terminal
 from synth import play, reads, runs, script
 
 KEY = r"HKLM\Software\Acme\Value"
@@ -56,6 +57,50 @@ def test_file_that_disappears_again(lab: Lab) -> None:
     assert (main.kind, main.path) == ("RESULT_CHANGED", FILE)
     assert main.good and main.bad
     assert (main.good.result, main.bad.result) == ("SUCCESS", "NAME NOT FOUND")
+
+
+def test_early_end_is_no_other_answer(lab: Lab) -> None:
+    """The bad run never asks for the lock file again. So nothing shows that Windows would answer differently."""
+    lock = "CreateFile", r"C:\Acme\work.lock"
+    start = [*BEFORE, (*lock, "NAME NOT FOUND"), lock, *reads(20)]
+    good = script(*start, (*lock, "NAME NOT FOUND"), *AFTER, *reads(30, "end"))
+    report = lab.compare(runs(good), play(script(*start), 9))
+    main = report.items[0]
+    assert main.summary == (
+        r"CreateFile C:\Acme\work.lock is not repeated in the bad run; good runs do it again later and get NAME NOT "
+        "FOUND."
+    )
+    assert (main.kind, main.confidence, main.bad) == ("MISSING", "medium", None)
+    assert main.good and main.good.result == "NAME NOT FOUND"
+    assert main.reasons[0] == "+25  every good run does this again later and no bad run does"
+    assert report.split and not report.split.is_explained
+    assert "  Bad          does not happen again\n" in render_terminal(report)
+
+
+def test_answer_that_comes_too_early_counts(lab: Lab) -> None:
+    """The bad run asks less often as well, but already its first answer is not what good runs get."""
+    start = [*BEFORE, ("CreateFile", FILE, "NAME NOT FOUND")]
+    good = script(*start, ("CreateFile", FILE), *AFTER)
+    bad = script(*BEFORE, ("CreateFile", FILE), *AFTER[:3])
+    report = lab.compare(runs(good), play(bad, 9))
+    main = report.items[0]
+    assert main.summary == rf"CreateFile {FILE} never returns NAME NOT FOUND."
+    assert main.kind == "RESULT_CHANGED"
+
+
+def test_same_request_is_shown_on_both_sides(lab: Lab) -> None:
+    """The file is opened twice and only the second time fails. The default CSV export has no thread ID."""
+    first, second = [("CreateFile", FILE), *reads(10, "first")], [("CreateFile", FILE), *reads(10, "second")]
+    denied = [("CreateFile", FILE, "ACCESS DENIED")]
+    logs = [*runs(script(*BEFORE, *first, *second, *AFTER)), play(script(*BEFORE, *first, *denied), 9)]
+    for without in ([], ["TID"]):
+        *good, bad = lab.save(logs, csv=True, without=without)
+        main = lab.compare(good, bad).items[0]
+        assert main.summary == rf"CreateFile {FILE} also returns ACCESS DENIED, which no good run gets."
+        assert main.good and main.bad
+        assert main.good.row == main.bad.row
+        marks = [(line.mark, line.path) for line in main.context]
+        assert marks[4:7] == [(" ", r"C:\Acme\first9.bin"), ("!", FILE), ("-", r"C:\Acme\second0.bin")]
 
 
 def test_key_that_only_the_bad_machine_has(lab: Lab) -> None:

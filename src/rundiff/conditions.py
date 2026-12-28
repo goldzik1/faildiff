@@ -11,7 +11,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .model import Build, Process, Run
+from .details import LAST_CHANGE
+from .model import Build, Process, Run, counted, whole_number
 from .normalize import Normalizer, Places, arguments, shape
 from .prepare import Prepared
 from .views import Lens
@@ -19,6 +20,7 @@ from .views import Lens
 _NAMED_FILES = 5
 _BROAD = frozenset({"Computer", "Windows", "User", "Integrity", "Program build", "Architecture"})
 _UNSET = "\0"
+_OF_WINDOWS = "<windir>\\"
 _END_OF_CALENDAR = 2_650_000_000_000_000_000  # ticks from 1601 to the year 9998
 
 
@@ -57,8 +59,11 @@ def find_conditions(lens: Lens) -> list[Condition]:
     found = [_differs(name, [read(p.run) for p in good], [read(p.run) for p in bad]) for name, read in _ATTRIBUTES]
     found.append(_differs("Program path", [_program_path(p.run) for p in good], [_program_path(p.run) for p in bad]))
     found += [_differs(name, [_text(p, read) for p in good], [_text(p, read) for p in bad]) for name, read in _TEXTS]
-    renamed = [Condition(f"Name in {alias.names} paths", [alias.good], [alias.bad]) for alias in lens.aliases]
-    return [condition for condition in found if condition] + renamed + _environment(good, bad) + _modules(good, bad)
+    known = [condition for condition in found if condition]
+    known += [Condition(f"Name in {counted(alias.names, 'path')}", [alias.good], [alias.bad]) for alias in lens.aliases]
+    if len(good) > 1 and not any(condition.is_broad for condition in known):
+        known += _changed_files(good, bad)
+    return known + _environment(good, bad) + _modules(good, bad)
 
 
 def _target(run: Run) -> Process:
@@ -87,10 +92,18 @@ def _architecture(run: Run) -> str:
 
 
 def _date(run: Run) -> str:
-    ticks = run.events[0].time if run.has_date and run.events else 0
+    return _calendar(run.events[0].time, "%Y-%m-%d") if run.has_date and run.events else ""
+
+
+def _calendar(ticks: int, form: str) -> str:
     if not 0 < ticks < _END_OF_CALENDAR:
         return ""
-    return f"{datetime(1601, 1, 1) + timedelta(microseconds=ticks // 10):%Y-%m-%d} UTC"
+    return f"{datetime(1601, 1, 1) + timedelta(microseconds=ticks // 10):{form}} UTC"
+
+
+def _arguments(process: Process) -> str:
+    """No arguments are something else than no command line in the log."""
+    return arguments(process.command_line) or ("(none)" if process.command_line else "")
 
 
 _ATTRIBUTES: tuple[tuple[str, Callable[[Run], str]], ...] = (
@@ -105,7 +118,7 @@ _ATTRIBUTES: tuple[tuple[str, Callable[[Run], str]], ...] = (
     ("Date", _date),
 )
 _TEXTS: tuple[tuple[str, Callable[[Process], str]], ...] = (
-    ("Arguments", lambda process: arguments(process.command_line)),
+    ("Arguments", _arguments),
     ("Current directory", lambda process: process.current_directory.rstrip("\\")),
 )
 
@@ -155,6 +168,27 @@ def _value(run: Prepared, value: str | None) -> tuple[str, str]:
     return shape(run.normalizer.mask(value)), value or "(empty)"
 
 
+def _changed_files(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Condition]:
+    """Files that were the same in all good runs and had been written again before the bad run."""
+    groups = [[{shape(path): event for path, event in run.dated.items()} for run in runs] for runs in (good, bad)]
+    common = set.intersection(*(set(block) for group in groups for block in group))
+    found = []
+    for path in sorted(common, key=lambda path: (path.startswith(_OF_WINDOWS), path)):
+        times = [[_last_change(run, block[path]) for run, block in zip(*each)] for each in zip((good, bad), groups)]
+        name = good[0].run.events[groups[0][0][path]].path
+        if condition := _differs(f"Last change of {name}", *times):
+            found.append(condition)
+    if (rest := len(found) - _NAMED_FILES) > 0:
+        found[_NAMED_FILES:] = [Condition("Last change of other files", [f"{rest} more files"], ["at another time"])]
+    return found
+
+
+def _last_change(run: Prepared, event: int) -> str:
+    text = (run.run.events[event].detail or {}).get(LAST_CHANGE, "")
+    ticks = whole_number(text)  # PML has a number here, CSV a date
+    return (_calendar(ticks, "%Y-%m-%d %H:%M:%S") if ticks else "") or text
+
+
 def _modules(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Condition]:
     """DLLs that both groups load, but in another build."""
     groups = [[_loaded(run) for run in runs] for runs in (good, bad)]
@@ -167,7 +201,7 @@ def _modules(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Conditio
         first, second = ({block[path].identity for block in group} for group in groups)
         if len(first) != 1 or first & second or "" in first | second:
             continue
-        if path.startswith("<windir>\\"):
+        if path.startswith(_OF_WINDOWS):
             of_windows += 1
         else:
             own.append((path, groups[0][0][path], groups[1][0][path]))

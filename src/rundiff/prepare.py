@@ -6,10 +6,10 @@ each further comparison proportional to the number of distinct operations, not e
 
 from __future__ import annotations
 
-from collections import Counter
+from bisect import bisect_right
 from dataclasses import dataclass, field
 
-from .details import ENTRIES, ENTRY_SEPARATOR, compared_fields, is_bookkeeping, operation_of, outcome
+from .details import ENTRIES, ENTRY_SEPARATOR, LAST_CHANGE, compared_fields, is_bookkeeping, operation_of, outcome
 from .model import Run, whole_number
 from .normalize import Masked, Normalizer, Places, arguments, shape
 
@@ -22,19 +22,35 @@ _MAX_OUTCOMES = 32  # a longer story of one operation is a polling loop
 
 @dataclass(slots=True)
 class Spot:
-    """All events of one process that perform the same operation on the same path."""
+    """All requests of one process for the same operation on the same path, as positions in Run.events."""
 
     process: int
     operation: str
     path: Masked
-    first: int  # position in Run.events
     is_bookkeeping: bool
-    results: Counter[str] = field(default_factory=Counter)
-    first_by_result: dict[str, int] = field(default_factory=dict)
+    requests: list[int] = field(default_factory=list)
+    results: dict[str, int] = field(default_factory=dict)  # result -> first request with it
     outcomes: list[str] = field(default_factory=list)  # in order, repetitions collapsed
-    fields: dict[str, dict[Masked, int]] = field(default_factory=dict)  # field -> value -> first event
+    turns: list[int] = field(default_factory=list)  # the request that began each of the outcomes
+    fields: dict[str, dict[Masked, int]] = field(default_factory=dict)  # field -> value -> first request with it
     crowded: set[str] = field(default_factory=set)  # fields with too many values
     callers: set[str] = field(default_factory=set)
+
+    @property
+    def first(self) -> int:
+        return self.requests[0]
+
+    def number_of(self, request: int) -> int:
+        """1 for the first request, 2 for the second, and so on."""
+        return bisect_right(self.requests, request)
+
+    def add(self, position: int, result: str) -> None:
+        self.requests.append(position)
+        self.results.setdefault(result, position)
+        end = outcome(result)
+        if end and len(self.outcomes) <= _MAX_OUTCOMES and (not self.outcomes or self.outcomes[-1] != end):
+            self.outcomes.append(end)
+            self.turns.append(position)
 
     def note(self, name: str, value: Masked, position: int) -> None:
         values = self.fields.setdefault(name, {})
@@ -42,13 +58,6 @@ class Spot:
             values.setdefault(value, position)
         elif value not in values:
             self.crowded.add(name)
-
-    def add_result(self, result: str, position: int) -> None:
-        self.results[result] += 1
-        self.first_by_result.setdefault(result, position)
-        end = outcome(result)
-        if end and len(self.outcomes) <= _MAX_OUTCOMES and (not self.outcomes or self.outcomes[-1] != end):
-            self.outcomes.append(end)
 
 
 @dataclass(slots=True)
@@ -62,9 +71,11 @@ class Thread:
 
 
 class Prepared:
-    def __init__(self, run: Run, places: Places | None = None):
+    def __init__(self, run: Run, places: Places | None = None, *, with_details: bool = True):
+        """`with_details`: every log of the comparison has a Detail column, so it may be part of an operation's name."""
         self.run = run
         self.normalizer = Normalizer.for_run(run, places)
+        self._with_details = with_details
         self.spots: list[Spot] = []
         self.spot_of: list[int] = []  # event position -> spot
         self.threads: list[Thread] = []
@@ -72,6 +83,7 @@ class Prepared:
         self.place_in_thread: list[int] = []
         self.arguments: dict[int, Masked] = {}  # process -> command line without the program
         self.images: dict[int, Masked] = {}  # process -> path of the program
+        self.dated: dict[Masked, int] = {}  # file -> first event that tells when it was last changed
         self._content: dict[int, frozenset[tuple[str, str]]] = {}
         self._collect_spots()
         self.literals = frozenset(self.normalizer.literals)
@@ -96,21 +108,22 @@ class Prepared:
         mask = self.normalizer.mask
         numbers: dict[tuple[int, str, str], int] = {}
         for position, event in enumerate(self.run.events):
-            operation = operation_of(event)
+            operation = operation_of(event) if self._with_details else event.operation
             key = (event.process, operation, event.path.lower())
             number = numbers.get(key)
             if number is None:
                 number = numbers[key] = len(self.spots)
                 path = mask(event.path, network=operation.startswith(("TCP ", "UDP ")))
-                bookkeeping = is_bookkeeping(event.path, event.caller)
-                self.spots.append(Spot(event.process, operation, path, position, bookkeeping))
+                self.spots.append(Spot(event.process, operation, path, is_bookkeeping(event.path, event.caller)))
             self.spot_of.append(number)
             spot = self.spots[number]
-            spot.add_result(event.result, position)
+            spot.add(position, event.result)
             if spot.is_bookkeeping:
                 spot.is_bookkeeping = is_bookkeeping(event.path, event.caller)
             if event.caller.key:
                 spot.callers.add(event.caller.key)
+            if event.detail and event.detail.get(LAST_CHANGE) and not spot.is_bookkeeping:
+                self.dated.setdefault(spot.path, position)
             for name, value in compared_fields(event).items():
                 for item in value.split(ENTRY_SEPARATOR) if name == ENTRIES else (value,):
                     spot.note(name, mask(item, is_value=True), position)

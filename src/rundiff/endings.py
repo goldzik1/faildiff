@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .details import EXIT_STATUS
@@ -52,6 +53,25 @@ def endings_of(run: Run) -> list[Ending]:
         else:
             found.append(Ending(label, False, "", f"no exit in the log, {_last_sign(run, target)}"))
     return found
+
+
+def other_ending(good: Sequence[Run], bad: Sequence[Run]) -> str:
+    """How the bad runs end, and how the good ones do. Empty unless the good runs agree and no bad run is like them."""
+    groups = [[endings_of(run) for run in runs] for runs in (good, bad)]
+    has_codes = all(end.status or not end.has_exited for runs in groups for ends in runs for end in ends)
+    usual, *others = ([_in_short(end, has_codes) for end in ends] for ends in groups[0])
+    unusual = [[_in_short(end, has_codes) for end in ends] for ends in groups[1]]
+    if any(set(ends) != set(usual) for ends in others) or any(set(ends) == set(usual) for ends in unusual):
+        return ""
+    # A program can start several times. The start that ends in another way tells the most.
+    odd = dict.fromkeys(next((end for end in ends if end not in usual), ends[0]) for ends in unusual)
+    return f"{' or '.join(odd)} instead of {next((end for end in usual if end not in odd), usual[0])}"
+
+
+def _in_short(ending: Ending, has_codes: bool) -> str:
+    if not ending.has_exited:
+        return "no exit in the log"
+    return describe_exit(ending.status) if has_codes else "an exit"
 
 
 def describe_exit(status: str) -> str:

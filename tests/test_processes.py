@@ -68,6 +68,47 @@ def test_twins_are_told_apart_by_their_work(lab: Lab) -> None:
     assert any("The whole process is missing" in item.summary for item in report.items)
 
 
+@pytest.mark.parametrize("workers", [(4, 4), (4, 6)])
+def test_identical_processes_that_share_work(lab: Lab, workers: tuple[int, int]) -> None:
+    """Whoever is free takes the next job. Every good run opens each file, only in another process."""
+
+    def app(log: Capture, *, denied: int = -1) -> None:
+        parent = log.start()
+        pool = [log.start(HELPER, "--worker", by=parent) for _ in range(log.random.randint(*workers))]
+        for job in range(24):
+            result = "ACCESS DENIED" if job == denied else "SUCCESS"
+            log.random.choice(pool).main.do("CreateFile", rf"C:\Acme\{job}.bin", result, at=0x2000)
+        for child in pool:
+            child.exit()
+        for operation, path in reads(30) if denied < 0 else ():
+            parent.main.do(operation, path)
+        parent.exit()
+
+    assert not lab.compare(runs(app), play(app, 9)).is_significant
+    report = lab.compare(runs(app), play(app, 9, denied=17))
+    main = report.items[0]
+    assert main.summary == r"CreateFile C:\Acme\17.bin returns ACCESS DENIED instead of SUCCESS."
+    assert (main.process, main.confidence) == ("app.exe > helper.exe (any of them)", "high")
+    assert main.good and main.bad and main.context
+
+
+def test_process_without_a_path_is_named(lab: Lab) -> None:
+    """The log starts after the helper, so its creation is not in it."""
+
+    def app(log: Capture, *, starts: bool = True) -> None:
+        parent = log.start()
+        if starts:
+            log.start(HELPER, by=parent).exit()
+        for operation, path in reads(10):
+            parent.main.do(operation, path)
+        parent.exit()
+        log.writer.events = [event for event in log.writer.events if event.op != "Process Create"]
+
+    report = lab.compare(runs(app), play(app, 9, starts=False))
+    summary = "Process Start of app.exe > helper.exe never happens in the bad run. The whole process is missing"
+    assert report.items[0].summary.startswith(summary)
+
+
 def test_program_whose_parent_is_not_in_the_log(lab: Lab) -> None:
     app = script(*reads(10))
     bad = play(app, 9)

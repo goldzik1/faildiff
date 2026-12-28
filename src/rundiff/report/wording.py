@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from ..compare import Analysis
-from ..differences import Difference, Kind, Weight
+from ..details import EXIT_STATUS, NAME_LISTS, is_answer, outcome
+from ..differences import STEPS, Difference, FieldChange, Kind, Weight
+from ..endings import describe_exit
 from ..model import counted
 from ..ranking import OWN_REQUEST, Entry
 
@@ -15,7 +17,7 @@ _DIFFERENCE_REASONS = {
     Weight.OUTCOME: "the outcome of an operation that every good run performs has changed",
     Weight.NOT_FOUND: "a file is looked for in several folders and found in none of them",
     Weight.PENDING: "the request is still without an answer when the log ends",
-    Weight.PARTIAL: "one possible outcome of the operation appeared or disappeared",
+    Weight.PARTIAL: "some of the requests ended differently",
     Weight.ANSWER: "the system returned different data",
     Weight.FAILED: "no good run makes this request, and it fails",
     Weight.ORDER: "the same outcomes, but at other moments",
@@ -29,68 +31,107 @@ _DIFFERENCE_REASONS = {
 
 def summary_of(analysis: Analysis, d: Difference) -> str:
     lens = analysis.lens
-    many = len(lens.bad) > 1
+    bad_runs = "the bad runs" if len(lens.bad) > 1 else "the bad run"
     view, position = (lens.reference, d.good_event) if d.good_event is not None else (lens.bad[0], d.bad_event)
     assert position is not None
     path = view.run.events[position].path
-    what = f"{d.key.operation} {path}".strip()
+    # The start of a process and a few others have no path. Then only the process tells what is meant.
+    what = f"{d.key.operation} {path}" if path else f"{d.key.operation} of {lens.roles[d.key.role].name}"
     if d.weight is Weight.NOT_FOUND:
         return f"{_file_name(path)} is looked for in {len(d.searched)} folders and found in none of them."
     if d.kind is Kind.RESULT_CHANGED:
         return _result_text(what, d)
     if d.kind is Kind.DETAIL_CHANGED:
         change = d.changes[0]
-        if not change.good or not change.bad:
-            text = f"has {_values(change.bad)} in addition" if change.bad else f"lacks {_values(change.good)}"
-            return f"{what}: {change.field} {text}."
-        return f"{what}: {change.field} is {_values(change.bad)} instead of {_values(change.good)}."
+        if change.field == EXIT_STATUS:
+            return f"{lens.roles[d.key.role].name} {_exit_text(change)}."
+        return f"{what}: {change.field} {_values_text(change, is_list=(change.field, d.key.operation) in NAME_LISTS)}."
     if d.kind is Kind.MISSING:
         whole = f" The whole process is missing, {counted(d.folded, 'operation')}." if d.folded else ""
-        return f"{what} never happens in {'any bad run' if many else 'the bad run'}.{whole}"
+        if d.changes:
+            return f"{_repeated_text(what, d, bad_runs)}{whole}"
+        return f"{what} never happens in {'any bad run' if len(lens.bad) > 1 else 'the bad run'}.{whole}"
     if d.changes:
-        return f"{what}: more names of this form than in any good run, {_values(d.changes[0].bad)}."
+        return f"{what}: more names of this form than in any good run, {_listed(d.changes[0].bad)}."
     whole = f" The whole process is new, {counted(d.folded, 'operation')}." if d.folded else ""
-    if d.weight is Weight.FAILED:
-        assert d.bad_event is not None
-        result = lens.bad[0].run.events[d.bad_event].result
-        return f"{what} fails with {result}; no good run tries it.{whole}"
-    return f"{what} happens only in the bad run{'s' if many else ''}.{whole}"
+    return f"{what} {_new_text(lens.bad[0].run.events[position].result, d, bad_runs)}{whole}"
 
 
 def _result_text(what: str, d: Difference) -> str:
     change = d.changes[0]
-    lost = [result for result in change.good if result not in change.bad]
-    gained = [result for result in change.bad if result not in change.good]
     if change.field != "Result":
         text = f"gives {_results(change.bad, ', then ')} instead of {_results(change.good, ', then ')}"
     elif d.weight is Weight.PENDING:
-        others = len(change.bad) > 1
-        text = "is still waiting when the log ends; " if others else "never completes; "
-        text += f"good runs get {_results(change.good)}"
-    elif (lost and gained) or not d.in_sets:
+        text = "is still waiting when the log ends; " if change.same else "never completes; "
+        text += f"good runs get {_results([*change.good, *change.same])}"
+    elif change.good and change.bad:
         text = f"returns {_results(change.bad)} instead of {_results(change.good)}"
-    elif gained:
-        text = f"also returns {_results(gained)}, which no good run gets"
+    elif change.bad:
+        text = f"also returns {_results(change.bad)}, which no good run gets"
     else:
-        text = f"never returns {_results(lost)}"
+        text = f"never returns {_results(change.good)}"
     elsewhere = f", and it is not in {counted(len(d.searched), 'other folder')} either" if d.searched else ""
     return f"{what} {text}{elsewhere}."
 
 
+def _values_text(change: FieldChange, *, is_list: bool) -> str:
+    good, bad = _listed(change.good), _listed(change.bad)
+    if is_list:
+        if change.good and change.bad:
+            return f"has {bad} instead of {good}"
+        return f"has {bad} in addition" if change.bad else f"lacks {good}"
+    if change.good and change.bad:
+        return f"is {bad} instead of {good}"
+    return f"is also {bad}, unlike in any good run" if change.bad else f"is never {good}, only {_listed(change.same)}"
+
+
+def _exit_text(change: FieldChange) -> str:
+    good, bad = (" or ".join(map(describe_exit, values)) for values in (change.good, change.bad))
+    if good and bad:
+        return f"ends with {bad} instead of {good}"
+    return f"also ends with {bad}, unlike in any good run" if bad else f"never ends with {good}"
+
+
+def _repeated_text(what: str, d: Difference, bad_runs: str) -> str:
+    """The operation itself happens, but not as often as in good runs."""
+    change = d.changes[0]
+    if change.field == STEPS:
+        steps, kept = int(change.good[0]), int(change.bad[0])
+        return f"A thread repeats its work less often: {steps - kept} of its {steps} steps are missing, first {what}."
+    value = change.good[0] or "(empty)"
+    if change.field == "Result":
+        purpose = f"and get {value}"
+    else:
+        verb = "and get" if is_answer(d.key.operation, change.field) else "with"
+        purpose = f"{verb} {change.field} {_listed([value])}"
+    return f"{what} is not repeated in {bad_runs}; good runs do it again later {purpose}."
+
+
+def _new_text(result: str, d: Difference, bad_runs: str) -> str:
+    end = outcome(result)
+    if d.weight is Weight.FAILED and end != "SUCCESS":
+        return f"fails with {result}; no good run tries it."
+    return f"happens only in {bad_runs}{f' and ends with {result}' if end not in ('', 'SUCCESS') else ''}."
+
+
 def reasons_of(analysis: Analysis, entry: Entry) -> list[str]:
-    score = entry.score
-    found = [(score.difference, _DIFFERENCE_REASONS[entry.lead.weight])]
-    lost, total, gained = analysis.timeline.aftermath(entry.lead)
+    score, lead = entry.score, entry.lead
+    is_repeated = lead.kind is Kind.MISSING and bool(lead.changes)
+    kind = (
+        "every good run does this again later and no bad run does" if is_repeated else _DIFFERENCE_REASONS[lead.weight]
+    )
+    found = [(score.difference, kind)]
+    lost, total, gained = analysis.timeline.aftermath(lead)
     after = f"{lost} of {total} later operations of the good runs never happen"
     if gained:
         after += f", {gained} new ones do"
-    found.append((score.divergence, f"the runs part from here on: {after}"))
+    found.append((score.divergence, f"the runs diverge from here on: {after}"))
     found.append((score.agreement, "both comparisons agree, sets and thread order"))
     is_request = score.origin == OWN_REQUEST
     origin = "the program's own code asked for it" if is_request else "reached from the program's own code"
     found.append((score.origin, origin))
     found.append((score.early, "early among the differences"))
-    is_habit = analysis.noise.is_habit(entry.lead)
+    is_habit = analysis.noise.is_habit(lead)
     unrest = "good runs differ from each other in the same way" if is_habit else "names here vary between good runs"
     found.append((score.unrest, unrest))
     return [f"{points:+}  {text}" for points, text in found if points]
@@ -104,6 +145,6 @@ def _results(results: Sequence[str], joint: str = " or ") -> str:
     return joint.join(result or "(no result)" for result in results)
 
 
-def _values(values: Sequence[str]) -> str:
+def _listed(values: Sequence[str]) -> str:
     text = ", ".join(value or "(empty)" for value in values)
     return text if len(text) <= _MAX_VALUES_TEXT else f"{text[: _MAX_VALUES_TEXT - 3]}..."

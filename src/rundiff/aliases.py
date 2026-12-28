@@ -87,6 +87,7 @@ def _pair(lost: Tree, gained: Tree) -> list[tuple[str, str]]:
         (-likeness, a, b)
         for form, names in _by_form(mine, _WEAK).items()
         for a in names
+        if mine[a]  # nothing below it, so nothing to compare
         for b in by_form.get(form, ())
         if (likeness := _likeness(mine[a], theirs[b])) >= _SAME_CONTENT
     )

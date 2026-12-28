@@ -7,9 +7,9 @@ from dataclasses import dataclass, field
 
 from .callsite import is_direct
 from .differences import Difference, Weight
-from .noise import Noise
+from .noise import Habit, Noise
 from .seqdiff import Sequences
-from .timeline import Moment, Timeline
+from .timeline import CAUTION, Moment, Timeline
 from .views import Lens
 
 POINTS = {
@@ -34,8 +34,22 @@ MAX_EARLY = 5
 MAX_UNREST = -10
 HIGH = 80  # out of reach for a difference after which everything goes on as before
 VISIBLE_EFFECT = 10  # points for divergence that show that something followed from a difference
+FAR = 2  # times as far as good runs part from each other is no longer noise
 
 _HUNK_GAP = 3  # as in a unified diff: closer differences belong together
+
+
+@dataclass(frozen=True, slots=True)
+class Baseline:
+    """What calibration found between good runs. All of it is noise."""
+
+    habits: frozenset[Habit] = frozenset()  # kinds of change
+    strongest: int = 0  # score of one difference
+    parted: int = 0  # most operations lost or new in one go
+    is_rated: bool = False  # False with too few good runs for a judgement
+
+
+NO_BASELINE = Baseline()
 
 
 @dataclass(slots=True)
@@ -60,6 +74,7 @@ class Entry:
     lead: Difference
     score: Score
     moment: Moment
+    is_known: bool  # good runs differ from each other in the same way
     followers: list[Difference] = field(default_factory=list)
     confidence: str = "unrated"  # "high", "medium", "low", or "unrated" without calibration
 
@@ -70,20 +85,45 @@ class Entry:
 
 
 def rank(
-    lens: Lens, noise: Noise, sequences: Sequences | None, timeline: Timeline, found: Sequence[Difference]
+    lens: Lens,
+    noise: Noise,
+    sequences: Sequences | None,
+    timeline: Timeline,
+    found: Sequence[Difference],
+    baseline: Baseline,
 ) -> list[Entry]:
+    """What good runs do to each other comes last, however many points it has."""
+    stands_apart = timeline.parted > FAR * (baseline.parted + CAUTION)
     scores = {id(d): _score(lens, noise, sequences, timeline, d) for d in found}
     entries = []
     for group in _group(timeline, found):
         lead = group[0]
         if not lead.is_input:  # max() keeps the first of equals, and groups are in time order
             lead = max(group, key=lambda d: scores[id(d)].total)
-        entries.append(Entry(lead, scores[id(lead)], timeline.moment(lead), [d for d in group if d is not lead]))
+        # Operations come and go between good runs, too, but not that many at once.
+        is_known = noise.is_habit(lead) and (lead.is_input or not stands_apart)
+        followers = [d for d in group if d is not lead]
+        entries.append(Entry(lead, scores[id(lead)], timeline.moment(lead), is_known, followers))
     entries.sort(key=lambda entry: (entry.moment, entry.lead.key))
     for place, entry in enumerate(entries):
         entry.score.early = round(MAX_EARLY * (1 - place / len(entries)))
-    entries.sort(key=lambda entry: (-entry.score.total, entry.moment, entry.lead.key))
+    entries.sort(key=lambda entry: (entry.is_known, -entry.score.total, entry.moment, entry.lead.key))
+    for entry in entries if baseline.is_rated else ():
+        entry.confidence = _confidence(entry, baseline, stands_apart=stands_apart)
     return entries
+
+
+def _confidence(entry: Entry, baseline: Baseline, *, stands_apart: bool) -> str:
+    """A score means little by itself. The difference has to stand out from everything that pure noise produced.
+
+    Between good runs nothing gets lost afterwards, so their scores lack these points. A run that
+    parts much further than they do stands out by that alone.
+    """
+    score = entry.score.total
+    stands_out = score > baseline.strongest or (stands_apart and entry.score.divergence >= VISIBLE_EFFECT)
+    if entry.is_known or not entry.matters or not stands_out:
+        return "low"
+    return "high" if score >= HIGH and score > baseline.strongest else "medium"
 
 
 def _score(lens: Lens, noise: Noise, sequences: Sequences | None, timeline: Timeline, difference: Difference) -> Score:
@@ -94,8 +134,16 @@ def _score(lens: Lens, noise: Noise, sequences: Sequences | None, timeline: Time
         divergence=round(MAX_DIVERGENCE * timeline.divergence(difference)),
         agreement=AGREEMENT if difference.in_sets and difference.in_sequence else 0,
         origin=_origin(lens, difference),
-        unrest=MAX_UNREST if noise.is_habit(difference) else round(MAX_UNREST * noise.unrest(difference.key)),
+        unrest=_unrest(noise, difference),
     )
+
+
+def _unrest(noise: Noise, difference: Difference) -> int:
+    if noise.is_habit(difference):
+        return MAX_UNREST
+    if difference.weight is Weight.FAILED:
+        return 0  # that names come and go here explains a new name, not a request that fails
+    return round(MAX_UNREST * noise.unrest(difference.key))
 
 
 def _origin(lens: Lens, difference: Difference) -> int:

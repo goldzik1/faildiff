@@ -90,6 +90,69 @@ def test_other_file_size_is_an_answer(lab: Lab) -> None:
     assert report.items[0].points["difference"] == 35
 
 
+def test_file_that_stops_growing(lab: Lab) -> None:
+    """The program asks for the size of its own log before each line. All sizes up to the end are the same."""
+
+    def app(log: Capture, *, lines: int) -> None:
+        name = r"C:\Acme\app.log"
+        size = [("QueryStandardInformationFile", name, {"EndOfFile": 80 * line}) for line in range(lines)]
+        script(*BEFORE, *(step for ask in size for step in (ask, ("WriteFile", name))), *AFTER[:lines])(log)
+
+    report = lab.compare(runs(app, lines=30), play(app, 9, lines=4))
+    main = report.items[0]
+    assert main.kind == "MISSING"
+    assert main.summary == (
+        r"QueryStandardInformationFile C:\Acme\app.log is not repeated in the bad run; good runs do it again later "
+        "and get EndOfFile 320."
+    )
+    assert main.changes[0].good == [*(str(80 * line) for line in range(4, 12)), "... 18 more"]
+    assert main.changes[0].same == ["0", "80", "160", "240"]
+
+
+def test_value_that_only_later_answers_have(lab: Lab) -> None:
+    """The first answer is the same everywhere, the second is not. Both values that differ are named."""
+
+    def steps(second: str) -> list[tuple[Any, ...]]:
+        return [*BEFORE, query(BIOS, "first"), *AFTER, query(BIOS, second)]
+
+    main = lab.compare(runs(script(*steps("one"))), play(script(*steps("two")), 9)).items[0]
+    assert main.summary == f"RegQueryValue {BIOS}: Data is two instead of one."
+    assert (main.changes[0].good, main.changes[0].bad, main.changes[0].same) == (["one"], ["two"], ["first"])
+    assert main.good and main.bad and (main.good.detail["Data"], main.bad.detail["Data"]) == ("one", "two")
+
+
+def test_value_that_comes_or_goes(lab: Lab) -> None:
+    both, one = script(*BEFORE, query(BIOS, "a"), query(BIOS, "b")), script(*BEFORE, query(BIOS, "b"), query(BIOS, "b"))
+    assert lab.compare(runs(both), play(one, 9)).items[0].summary.endswith("Data is never a, only b.")
+    assert lab.compare(runs(one), play(both, 9)).items[0].summary.endswith("Data is also a, unlike in any good run.")
+
+
+def test_long_data_behind_an_intermediate_status(lab: Lab) -> None:
+    """More than 144 bytes need a second request. The status of the first one must not hide the other data."""
+    good = script(*BEFORE, query(BIOS, r"C:\Acme\plugins"), *AFTER)
+    longer = "D:\\backup\\" + 80 * "x"
+    bad = script(*BEFORE, ("RegQueryValue", BIOS, "BUFFER OVERFLOW", {"Length": 144}), query(BIOS, longer))
+    main = lab.compare(runs(good), play(bad, 9)).items[0]
+    assert (main.kind, main.confidence) == ("DETAIL_CHANGED", "high")
+    assert main.changes[0].bad == [longer]
+
+
+def test_command_line_that_is_not_used_again(lab: Lab) -> None:
+    """The program chose it, so the report does not say that Windows gave it."""
+
+    def app(log: Capture, *, modes: tuple[str, ...] = ("--scan", "--send")) -> None:
+        process = log.start()
+        for mode in modes:
+            log.start(r"C:\Acme\helper.exe", mode, by=process).exit()
+        process.exit()
+
+    main = lab.compare(runs(app), play(app, 9, modes=("--scan",))).items[0]
+    assert main.summary.startswith(
+        r"Process Create C:\Acme\helper.exe is not repeated in the bad run; good runs do it again later with "
+        r'Command line "C:\Acme\helper.exe" --send. The whole process is missing'
+    )
+
+
 def test_operation_whose_detail_the_parser_does_not_know(lab: Lab) -> None:
     """procmon-parser returns no fields for LockFile. The event itself is compared all the same."""
     lock = ("LockFile", r"C:\Acme\db.sqlite")

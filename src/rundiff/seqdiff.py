@@ -12,15 +12,18 @@ from collections.abc import Hashable, Sequence
 
 from .align import align
 from .details import outcome
-from .differences import Difference, FieldChange, Kind, Weight
+from .differences import STEPS, Difference, FieldChange, Kind, Weight
+from .identity import Key
 from .noise import Noise
-from .views import Key, Lens, View
+from .views import Lens, View
 
 _MIN_CONTAINMENT = 0.5
-_MIN_SHARED = 3  # operations; one or two in common are a coincidence
+_MIN_SHARED = 3  # operations; one or two in common are a coincidence, unless a thread does no more than that
 _COMMON = 16  # an operation done by more threads than this does not help to tell them apart
 _CONTEXT = 8
 _MOVES = 3  # rounds in which moved blocks are searched
+_MIN_CUT = 10  # steps; loops that run a few rounds less are nothing special
+_MIN_CUT_SHARE = 0.1
 
 
 class Track:
@@ -39,8 +42,8 @@ class Track:
         for mine, theirs in self.partner.items():
             a: Sequence[int] = left.prepared.threads[mine].events
             b: Sequence[int] = right.prepared.threads[theirs].events
-            self.forward |= {a[i]: b[j] for i, j in _align_twice(left, a, right, b, codes)}
-            found = self.forward
+            found = {a[i]: b[j] for i, j in _align_twice(left, a, right, b, codes)}
+            self.forward |= found
             for _ in range(_MOVES):
                 used = set(found.values())
                 a, b = [i for i in a if i not in found], [j for j in b if j not in used]
@@ -106,16 +109,48 @@ class Sequences:
             )
         return found
 
+    def shortened(self) -> list[Difference]:
+        """Threads that repeat their work far less often. The set comparison does not count, so it cannot see that."""
+        view = self._lens.reference
+        found = []
+        for number, thread in enumerate(view.prepared.threads):
+            if not thread.tid or not all(number in track.partner for track in self.bad):
+                continue
+            steps = [i for i in thread.events if i in self.steady and self._lens.is_ranked(view.key_at(i))]
+            cut = [i for i in steps if not any(i in track.twin for track in self.bad)]
+            if len(cut) < _MIN_CUT:
+                continue
+            cut = [i for i in cut if self._is_rarer(view.key_at(i))]  # otherwise another thread did it
+            if len(cut) < max(_MIN_CUT, _MIN_CUT_SHARE * len(steps)):
+                continue
+            difference = Difference(Kind.MISSING, Weight.MISSING, view.key_at(cut[0]), good_event=cut[0])
+            difference.changes = [FieldChange(STEPS, [str(len(steps))], [str(len(steps) - len(cut))])]
+            difference.seen_in_good = len(self._lens.good)
+            difference.in_sets, difference.in_sequence = False, True
+            found.append(difference)
+        return found
+
+    def _is_rarer(self, key: Key) -> bool:
+        """Every bad run performs the operation, but less often than any good run."""
+        good, bad = ([view.facts.get(key) for view in views] for views in (self._lens.good, self._lens.bad))
+        fewest = min(facts.requests if facts else 0 for facts in good)
+        return all(facts and facts.requests < fewest for facts in bad)
+
     def confirms(self, difference: Difference) -> bool:
         """The difference sits inside a thread whose previous steps are the same in both runs."""
-        if difference.good_event is not None and difference.kind is not Kind.NEW:
-            return difference.good_event in self.steady and all(
-                _follows(track.left, difference.good_event, track.partner, track.twin) for track in self.bad
-            )
-        if difference.bad_event is None:
-            return False
-        track = self.bad[0]
-        return _follows(track.right, difference.bad_event, track.partner_back, track.twin_back)
+        good, bad = difference.good_event, difference.bad_event
+        if good is None or difference.kind is Kind.NEW:
+            track = self.bad[0]
+            return bad is not None and _follows(track.right, bad, track.partner_back, track.twin_back)
+        if difference.kind is Kind.MISSING:
+            is_pair = not any(good in track.twin for track in self.bad)
+        else:
+            is_pair = self.bad[0].twin.get(good) == bad
+        return (
+            is_pair
+            and good in self.steady
+            and all(_follows(track.left, good, track.partner, track.twin) for track in self.bad)
+        )
 
 
 def _follows(view: View, event: int, partner: dict[int, int], matched: dict[int, int]) -> bool:
@@ -166,14 +201,16 @@ def _pair_threads(left: View, right: View) -> dict[int, int]:
     mine = {n: _work(left, n) for n in range(len(left.prepared.threads)) if n not in pairs}
     theirs = {n: _work(right, n) for n in range(len(right.prepared.threads)) if n not in taken}
     spread = Counter(key for work in (*mine.values(), *theirs.values()) for key in work)
+    mine, theirs = (
+        {n: {k for k in work if spread[k] <= _COMMON} for n, work in part.items()} for part in (mine, theirs)
+    )
     owners: dict[Key, list[int]] = {}
     for number, work in theirs.items():
         for key in work:
-            if spread[key] <= _COMMON:
-                owners.setdefault(key, []).append(number)
+            owners.setdefault(key, []).append(number)
 
     def value(work: set[Key]) -> float:
-        return sum(1 / spread[key] for key in work if spread[key] <= _COMMON)
+        return sum(1 / spread[key] for key in work)
 
     sizes = {n: value(work) for n, work in theirs.items()}
     candidates = []
@@ -187,7 +224,8 @@ def _pair_threads(left: View, right: View) -> dict[int, int]:
         size = value(work)
         for other, weight in shared.items():
             containment = weight / min(size, sizes[other])
-            if containment >= _MIN_CONTAINMENT and count[other] >= _MIN_SHARED:
+            enough = min(_MIN_SHARED, len(work), len(theirs[other]))  # a thread that dies at once does very little
+            if containment >= _MIN_CONTAINMENT and count[other] >= enough:
                 candidates.append((-round(weight * containment, 9), number, other))
     used: set[int] = set()
     for _, number, other in sorted(candidates):
@@ -212,4 +250,5 @@ def _pair_special_threads(left: View, right: View) -> dict[int, int]:
 
 
 def _work(view: View, number: int) -> set[Key]:
-    return {view.key_at(event) for event in view.prepared.threads[number].events}
+    """What the thread did, without the events that every thread has, such as its own exit."""
+    return {key for event in view.prepared.threads[number].events if (key := view.key_at(event)).path}

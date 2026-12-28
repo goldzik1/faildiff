@@ -3,24 +3,16 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
-from dataclasses import dataclass, field
-from typing import NamedTuple
+from collections.abc import Callable, Sequence, Set
+from dataclasses import dataclass, field, replace
 
 from .aliases import Alias, Renamer, find_aliases
-from .details import NAME_LISTS, is_compared
-from .identity import Role, RoleTable
+from .details import ENTRIES, ENTRY_SEPARATOR, NAME_LISTS, is_compared
+from .identity import Key, Role, RoleTable
 from .names import NamePatterns
 from .normalize import Masked, constants, render
+from .pools import Pools
 from .prepare import Prepared, Spot
-
-
-class Key(NamedTuple):
-    """Identity of an operation across runs."""
-
-    role: int
-    operation: str
-    path: str
 
 
 @dataclass(slots=True)
@@ -28,12 +20,18 @@ class Facts:
     """What one run did under one key. Positions point into Run.events."""
 
     first: int
+    spot: Spot | None  # tells the requests in order; None when several paths or processes share the key
+    is_bookkeeping: bool
+    requests: int = 0
     results: dict[str, int] = field(default_factory=dict)  # result -> first event with it
-    outcomes: tuple[str, ...] | None = None  # in order; None when several paths share the key
     fields: dict[str, dict[str, int]] = field(default_factory=dict)  # field -> value -> first event with it
     callers: set[str] = field(default_factory=set)
-    names: list[str] = field(default_factory=list)  # paths behind the key, more than one only for patterns
-    is_bookkeeping: bool = False
+    names: dict[str, None] = field(default_factory=dict)  # paths behind the key, more than one only for patterns
+
+    @property
+    def outcomes(self) -> tuple[str, ...] | None:
+        """How the operation ended each time, in order."""
+        return tuple(self.spot.outcomes) if self.spot else None
 
 
 class View:
@@ -58,22 +56,46 @@ class View:
         return self.keys[self.prepared.spot_of[position]]
 
     def rename(self, renamer: Renamer, lens: Lens) -> None:
-        names = {path: renamer(path) for path in self.paths}
-        self.keys = [key._replace(path=names[key.path]) for key in self.keys]
+        self.rewrite(lambda key: key._replace(path=renamer(key.path)), lens)
+
+    def rewrite(self, change: Callable[[Key], Key], lens: Lens) -> None:
+        """Give operations another identity, one that all runs share."""
+        changed = {key: change(key) for key in self.facts}
+        self.keys = [changed[key] for key in self.keys]
         self.facts = self._collect(lens)
+
+    def recorded_paths(self, wanted: Set[str]) -> dict[str, str]:
+        """The text in the log behind normalized paths. They may be folders of what the log contains."""
+        found: dict[str, str] = {}
+        for key, spot in zip(self.keys, self.prepared.spots):
+            path, below = key.path, 0
+            while path:
+                if path in wanted and path not in found:
+                    found[path] = self.run.events[spot.first].path.rsplit("\\", below)[0]
+                path, below = path.rpartition("\\")[0], below + 1
+        return found
+
+    def recorded(self, key: Key, name: str, value: str, position: int, lens: Lens) -> str:
+        """The text in the log behind a normalized value of a Detail field."""
+        text = (self.run.events[position].detail or {}).get(name, "")
+        if name != ENTRIES:
+            return text
+        folder, mask = _listed_folder(key, name), self.prepared.normalizer.mask
+        entries = text.split(ENTRY_SEPARATOR)
+        return next((entry for entry in entries if lens.value(mask(entry, is_value=True), folder) == value), value)
 
     def _collect(self, lens: Lens) -> dict[Key, Facts]:
         facts: dict[Key, Facts] = {}
         for key, spot in zip(self.keys, self.prepared.spots):
             found = facts.get(key)
             if found is None:
-                found = Facts(spot.first, outcomes=tuple(spot.outcomes), is_bookkeeping=spot.is_bookkeeping)
-                facts[key] = found
+                found = facts[key] = Facts(spot.first, spot, spot.is_bookkeeping)
             else:
-                found.outcomes = None
+                found.spot = None
                 found.is_bookkeeping &= spot.is_bookkeeping
-            found.names.append(self.run.events[spot.first].path)
-            for result, position in spot.first_by_result.items():
+            found.requests += len(spot.requests)
+            found.names[self.run.events[spot.first].path] = None
+            for result, position in spot.results.items():
                 found.results[result] = min(position, found.results.get(result, position))
             for name, value, position in _values(spot, key, lens):
                 values = found.fields.setdefault(name, {})
@@ -88,19 +110,24 @@ class View:
 def _values(spot: Spot, key: Key, lens: Lens) -> list[tuple[str, str, int]]:
     found = []
     for name, values in spot.fields.items():
-        folder = ""
-        if (name, spot.operation) in NAME_LISTS:
-            parent, _, last = key.path.rpartition("\\")
-            folder = parent if "*" in last or "?" in last else key.path
+        folder = _listed_folder(key, name)
         found += [(name, lens.value(value, folder), position) for value, position in values.items()]
     return found
+
+
+def _listed_folder(key: Key, name: str) -> str:
+    """The folder whose names this Detail field lists, "" for all other fields."""
+    if (name, key.operation) not in NAME_LISTS:
+        return ""
+    parent, _, last = key.path.rpartition("\\")
+    return parent if "*" in last or "?" in last else key.path
 
 
 class Lens:
     """Constants, name patterns and process roles for one set of good and bad runs."""
 
     def __init__(self, good: Sequence[Prepared], bad: Sequence[Prepared]):
-        # One good run cannot say which literals vary, so the bad run has to help.
+        # One good run cannot say which literals vary and which work moves, so the bad run has to help.
         self._constants = constants(run.literals for run in (good if len(good) > 1 else [*good, *bad]))
         if len(good) > 1:
             # Patterns of temporary names are learned more precisely than the fixed rule could mask them.
@@ -109,9 +136,12 @@ class Lens:
         self.table = RoleTable(self.general_form)
         self.good = [View(run, self) for run in good]
         self.bad = [View(run, self) for run in bad]
-        self.aliases: list[Alias] = []
-        self._apply_aliases()
         views = (*self.good, *self.bad)
+        if pools := Pools(self.roles, [view.facts for view in (self.good if len(good) > 1 else views)]):
+            for view in views:
+                view.rewrite(pools, self)
+        self.aliases: list[Alias] = []  # as recorded
+        self._apply_aliases()
         self._bookkeeping = {key for view in views for key, facts in view.facts.items() if facts.is_bookkeeping}
         self.seen = Counter(key for view in self.good for key in view.facts)
         self.reference = max(self.good, key=self._typicality)
@@ -147,5 +177,9 @@ class Lens:
         for view in self.bad:
             aliases = find_aliases(always, ever, view.paths)
             if aliases:
+                good = self.good[0].recorded_paths({alias.good for alias in aliases})
+                bad = view.recorded_paths({alias.bad for alias in aliases})
                 view.rename(Renamer(aliases), self)
-                self.aliases += [alias for alias in aliases if alias not in self.aliases]
+                for alias in aliases:
+                    recorded = replace(alias, good=good[alias.good], bad=bad[alias.bad])
+                    self.aliases += [] if recorded in self.aliases else [recorded]

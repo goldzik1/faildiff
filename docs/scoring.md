@@ -28,11 +28,12 @@ judgement. They are not fitted to data, and a score is not a probability.
    bad run is noise too, as long as the request ends as it usually does there. If the names of the good
    runs have a pattern, the new one counts as another name of this pattern, even when it is longer or
    has a hyphen in it. This needs call sites, so it works in PML logs only.
-5. **Two comparisons.** The first one compares sets of operations and ignores order, so thread
-   scheduling cannot disturb it. The second one pairs threads by the work they do and aligns their
-   steps on operations that occur only once. It needs thread IDs. It also finds threads that repeat
-   their work less often: at least 10 steps and a tenth of all steps are missing, and the whole
-   process performs these operations less often than in any good run.
+5. **Two comparisons.** The first one compares sets of operations and ignores order, so it does not
+   matter which thread comes first. A race that changes a result is still a difference. The second one
+   pairs threads by the work they do and aligns their steps on operations that occur only once. It needs
+   thread IDs. It also finds threads that repeat their work less often: at least 10 steps and a tenth of
+   all steps are missing, and the whole process performs these operations less often than in any good
+   run.
 6. **Several bad runs.** A difference has to occur in all of them. Each bad run is also compared by
    itself, because two runs can fail for different reasons. The events that the report shows come from
    the first bad run and from the most typical good run.
@@ -41,6 +42,9 @@ Some things are left out on purpose:
 
 - Events that only repeat an earlier one (`CloseFile`, `RegCloseKey`), and details that change by
   nature, such as times, offsets and process IDs.
+- Events that Process Monitor hides by default (profiling samples, `IRP_MJ_*`, `FASTIO_*`, `FAST IO`,
+  NTFS metadata, the page file), and paging I/O, which is how Windows reads a file that is mapped into
+  memory. The JSON report counts them.
 - Records that Windows keeps for itself around every program start (Prefetch, application
   compatibility). They are counted but not ranked.
 - Whatever one of the logs cannot tell: file, registry or process events that a capture filter kept
@@ -50,7 +54,8 @@ Some things are left out on purpose:
 ## Points
 
 A score is the sum of the following, at most 100. The *first significant difference* is the one with
-the most points, not always the earliest one. Of two with equal points the earlier comes first.
+the most points among the kinds of change that good runs do not show among themselves, not always the
+earliest one. Of two with equal points the earlier comes first.
 
 ### What changed
 
@@ -61,7 +66,7 @@ the most points, not always the earliest one. Of two with equal points the earli
 | 40 | pending | A request that is answered in good runs is still open when the bad log ends. |
 | 35 | partial | One outcome appeared or disappeared, the others stayed. |
 | 35 | answer | Windows returned other data: a registry value, a file size, fewer bytes than usual, the names in a folder. |
-| 30 | failed | No good run makes this request, and it fails. Errors that working programs meet all the time, such as a registry key that is not there, count as *new*. |
+| 30 | failed | No good run makes this request, and it fails. Errors that working programs meet all the time, such as a registry key that is not there, count as *new*. So do requests that only ask for information (`Query...` except `QueryOpen`, `RegQuery...`, `RegEnum...`) and control requests, whatever the error is. |
 | 25 | order | The same outcomes, but at other moments. |
 | 25 | missing | Every good run does this and no bad run does, or good runs do it again and bad runs do not. |
 | 20 | unstable | A new result, but not every good run performs the operation. |
@@ -96,11 +101,15 @@ between count against them.
 
 | Points | Reason |
 | ---: | --- |
-| 10 | Both comparisons agree: the difference shows in the sets, and it sits in a thread whose previous steps are the same in both runs. |
-| 15 | The program's own code asked for it directly, and the answer changed. |
-| 5 | The program's own code is on the call stack, but it did not ask directly, or the difference is something the program did. |
+| 10 | Both comparisons agree: the difference shows in the sets, and it sits in a thread that did at least half of its last 8 steps in both runs. |
+| 15 | Code outside Windows asked for it directly, and the answer changed. |
+| 5 | Code outside Windows is on the call stack, but it did not ask directly, or the difference is something the program did. |
 | 0 to 5 | Early among the differences. |
 | -10 to 0 | Names in this folder come and go between good runs. A new request that fails is exempt. -10 also applies to a kind of change that good runs show among themselves, see below. |
+
+*Code outside Windows* is every module that is not in a Windows folder and not a C runtime: the program,
+its DLLs, and also a DLL that a virus scanner or an overlay loads into it. *Directly* means that only
+basic system DLLs such as `ntdll.dll` and `kernel32.dll` lie between.
 
 ## Groups
 
@@ -115,15 +124,15 @@ false, and the report shows how many differences that were and the strongest sco
 
 It also shows what kinds of change are normal for this program: the same operation, changed in the
 same way, in the same folder or from the same place in the code. Such a kind of change is listed after
-all others, however many points it has. A server stands for itself: that one is down in a good run does
-not excuse the failure of another. There is one exception, for steps that are only missing or new. Take
-the most operations that any good run loses or adds in one go, and add 10. A bad run that loses or adds
-more than 2 times that number stands out by this alone.
+all others, however many points it has. Servers are looked at one by one: if a good run could not reach
+one server, the failure of another one still counts. There is one exception, for steps that are only
+missing or new. Take the most operations that any good run loses or adds in one go, and add 10. A bad
+run that loses or adds more than 2 times that number stands out by this alone.
 
 | Confidence | Meaning |
 | --- | --- |
 | unrated | Fewer than three good runs, so there is no usable calibration. |
-| low | One of these: good runs differ from each other in the same way. The score is not above the strongest false one. Something is only missing, new or requested differently, and gets fewer than 10 points for what follows from it. The last one is always so when at most 6 operations are lost or new, even if they are the last ones. Harmless variation looks like that. |
+| low | One of these: good runs differ from each other in the same way. The score is not above the strongest false one, and the run does not stand out as described above. Something is only missing, new or requested differently, and gets fewer than 10 points for what follows from it. At most 6 lost or new operations never get 10 points, not even at the end of a run. Harmless variation looks like that. |
 | medium | Above all false differences, or in a run that stands out as described above. |
 | high | At least 80 points, above all false differences, and not a kind of change that good runs show among themselves. Without a visible effect on the rest of the run a difference reaches at most 75. |
 
@@ -144,21 +153,26 @@ not where.
 
 ## Conditions
 
-The report also lists in what else the bad runs differ from all good ones: computer, processors,
-memory, Windows version, account, integrity level, architecture, program build and path, arguments,
-current directory, environment variables, date and the builds of the loaded DLLs. Nothing can be
-learned about these from good runs that share them, so they are named and not ranked. Two more things
+The report also lists what is the same in all good runs and different in every bad run: computer,
+processors, memory, Windows version, account, integrity level, architecture, program build and path,
+arguments, current directory, environment variables, date and the builds of the loaded DLLs. Nothing
+can be learned about these from good runs that share them, so they are named and not ranked. Computer,
+Windows version, account, integrity level, architecture and program build are listed even when the good
+runs differ in them, because two computers do not teach what a third one changes. Two more things
 belong to this list:
 
 - **Names of the same form.** The name of a file, folder or registry key can be the same in all good
-  runs and have another number, date, GUID or hex string in the bad run: `report-2024.xlsx` and
-  `report-2025.xlsx`, or the folders `1.2.0` and `1.3.0` with much the same content. If there is
-  exactly one such pair in a folder, both names count as the same place. Servers are not paired in this
-  way: another address or port is a difference.
+  runs and have another date, GUID, hex string or number of four or more digits in the bad run:
+  `report-2024.xlsx` and `report-2025.xlsx`. If exactly one name of this form is gone from a folder and
+  exactly one is new there, both count as the same place. With a shorter number, as in `1.2.0` and
+  `1.3.0`, this holds only for folders and keys that have at least half of their content in common. A
+  file `setup-1.3.0.msi` is another file than `setup-1.2.0.msi`. Servers and COM objects (`CLSID`,
+  `Interface`, `TypeLib`, `AppID`) are not paired: another address, port or GUID is a difference.
 - **Files changed before the bad run.** The size of a file can stay the same when somebody edits it.
   If it had one time of last change in all good runs and has another in the bad run, it is listed.
-  This needs two good runs, only PML or only CSV logs, and the same computer, account and build in all
-  runs.
+  This needs two good runs, only PML or only CSV logs, and the same computer, Windows version, account,
+  integrity level, architecture and program build in all runs. The program must also ask for the time
+  itself, because only then is it in the log.
 
 With only one good run, a GUID, date, hex string or long number that differs between the two runs is
 taken for noise and appears nowhere.

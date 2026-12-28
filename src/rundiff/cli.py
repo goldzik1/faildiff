@@ -41,7 +41,7 @@ how to record:
 
 exit code:
   0  no significant difference
-  1  a difference was found, or the bad runs end in another way than the good ones.
+  1  a significant difference was found, or the bad runs end in another way than the good ones.
      With fewer than three good runs nothing can be rated, so any difference gives 1.
   2  error
 """

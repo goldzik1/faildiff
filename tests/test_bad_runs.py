@@ -163,6 +163,29 @@ def test_bad_runs_that_have_nothing_in_common(lab: Lab) -> None:
     assert lines[2] == "  run9.pml: no difference"
 
 
+def test_bad_runs_with_nothing_but_a_difference_of_their_own(lab: Lab) -> None:
+    def app(log: Capture, *, wrong: str = "") -> None:
+        values = [("RegQueryValue", rf"HKCU\Acme\{name}", {"Data": name == wrong}) for name in ("Mode", "Limit")]
+        script(*reads(10), *values, *WORK)(log)
+
+    report = lab.compare(runs(app), [play(app, 8, wrong="Mode"), play(app, 9, wrong="Limit")])
+    assert report.items == []
+    assert report.headline == "The bad runs fail in different ways: each has a difference of its own."
+    assert "The rest is about" not in render_terminal(report)
+
+
+def test_only_one_of_the_bad_runs_stops_at_the_same_difference(lab: Lab) -> None:
+    good, stops, goes_on = (
+        script(*reads(10), *step, *rest) for step, rest in (([("ReadFile", FILE)], WORK), ([], WORK[:0]), ([], WORK))
+    )
+    report = lab.compare(runs(good), [play(stops, 8), play(goes_on, 9)])
+    assert [(run.is_same, run.is_significant) for run in report.bad_runs] == [(True, True), (True, False)]
+    assert report.headline == (
+        "The same difference comes first in every bad run, but they go on differently after it: "
+        f"ReadFile {FILE} never happens in any bad run."
+    )
+
+
 def test_harmless_steps_of_single_bad_runs_are_not_significant(lab: Lab) -> None:
     """Each of them does one small thing that no good run does, and then goes on as usual."""
     first, second = (script(*reads(10), ("RegOpenKey", rf"HKCU\Chance\{name}"), *WORK) for name in ("one", "two"))

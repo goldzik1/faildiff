@@ -150,10 +150,14 @@ def _differs_in_text(
 def _differs(
     name: str, good: Sequence[str | tuple[str, str]], bad: Sequence[str | tuple[str, str]]
 ) -> Condition | None:
-    """A condition counts when the good runs agree on it and no bad run shares it."""
+    """A condition counts when no bad run shares it with a good one.
+
+    The good runs have to agree on it, except on a broad one: two computers do not teach what a third one changes.
+    """
     pairs = [[(v, v) if isinstance(v, str) else v for v in group] for group in (good, bad)]
     keys = [{key for key, _ in group} for group in pairs]
-    if len(keys[0]) != 1 or keys[0] & keys[1] or not all(raw for group in pairs for _, raw in group):
+    varies = len(keys[0]) > 1 and name not in _BROAD
+    if varies or keys[0] & keys[1] or not all(raw for group in pairs for _, raw in group):
         return None
     return Condition(name, *(list(dict.fromkeys(raw for _, raw in group)) for group in pairs))
 

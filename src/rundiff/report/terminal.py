@@ -64,7 +64,8 @@ class _Writer:
         yield from self._endings(report)
         if report.bad_runs_differ:
             yield from self._bad_runs(report.bad_runs)
-            yield "Give only one of them to --bad to see its details. The rest is about the difference that all share."
+            rest = " The rest is about the difference that all share." if report.items else ""
+            yield f"Give only one of them to --bad to see its details.{rest}"
             yield ""
         if report.items:
             yield from self._main(report)
@@ -202,7 +203,7 @@ class _Writer:
     def _others(self, report: Report) -> Iterator[str]:
         if report.items and report.items[0].followers:
             main = report.items[0]
-            yield self.paint(f"Directly after it ({counted(main.followers, 'difference')} in the same place)", "bold")
+            yield self.paint(f"Directly after it ({counted(main.followers, 'difference')})", "bold")
             yield from (self.paint(f"  {safe(text)}", "dim") for text in main.followed_by)
             if more := main.followers - len(main.followed_by):
                 yield self.paint(f"  ... and {more} more", "dim")
@@ -210,7 +211,7 @@ class _Writer:
         rest = report.items[1:]
         for title, items in (
             ("Later differences, possibly consequences", [item for item in rest if item.is_later]),
-            ("Other differences, weaker; some may come earlier", [item for item in rest if not item.is_later]),
+            ("Other differences; some may come earlier", [item for item in rest if not item.is_later]),
         ):
             if not items:
                 continue
@@ -219,6 +220,7 @@ class _Writer:
                 line = f"  #{item.number:<3}{item.score:>3}  {item.confidence:<8} {item.kind:<14}  {safe(item.summary)}"
                 notes = [f"in {safe(item.process)}"] if _is_elsewhere(item, report.items[0]) else []
                 notes += [f"+{item.followers} right after it"] if item.followers else []
+                notes += ["good runs differ in the same way"] if item.is_known else []
                 yield line + (self.paint(f"  ({', '.join(notes)})", "dim") if notes else "")
             yield ""
         if report.not_shown:
@@ -254,12 +256,13 @@ class _Writer:
     def _noise(self, report: Report) -> Iterator[str]:
         yield self.paint("Noise check", "bold")
         if report.calibration:
-            yield "  Each good run compared with the other good runs, as if it were bad. All of these are false:"
+            yield "  Each good run compared with the other good runs, as if it were bad. What this finds is false:"
             for fold in report.calibration:
                 kinds = ", ".join(f"{count} {kind}" for kind, count in fold.kinds.items())
                 text = f"{counted(fold.differences, 'difference')} ({kinds}), strongest score {fold.strongest}"
                 yield f"  {safe(fold.label)}: {text if kinds else 'none'}"
-            yield f"  For comparison, the bad runs: {counted(report.differences, 'difference')}."
+            bad = "bad runs" if len(report.bad) > 1 else "bad run"
+            yield f"  For comparison, the {bad}: {counted(report.differences, 'difference')}."
         else:
             yield "  Not possible with one good run."
         yield ""

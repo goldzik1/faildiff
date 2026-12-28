@@ -63,9 +63,9 @@ class Ahead:
         ahead = self.peak if early_is_free and index <= self._start else self._best[index]
         return ahead / (self.peak + CAUTION)
 
-    def lost_from(self, position: int) -> tuple[int, int]:
+    def lost_from(self, position: int, *, inclusive: bool = True) -> tuple[int, int]:
         """Number of lost operations at or after a position, and the number of all operations there."""
-        index = bisect_left(self._positions, position)
+        index = (bisect_left if inclusive else bisect_right)(self._positions, position)
         return self._lost[-1] - self._lost[index], len(self._positions) - index
 
     def kept_between(self, earlier: int, later: int) -> int:
@@ -139,10 +139,10 @@ class Timeline:
         return max(values)
 
     def aftermath(self, difference: Difference) -> Aftermath:
-        position = self.moment(difference).position
+        position, is_missing = self.moment(difference).position, difference.kind is Kind.MISSING
         gained, _ = self._gained.lost_from(self._bad_position(difference))
-        process, steps = self.lost.lost_from(position), self._thread(position)
-        thread = steps.lost_from(position) if steps else process
+        process, steps = self.lost.lost_from(position, inclusive=is_missing), self._thread(position)
+        thread = steps.lost_from(position, inclusive=is_missing) if steps else process
         in_thread = thread[0] > process[0]
         return Aftermath(*(thread if in_thread else process), gained, in_thread)
 

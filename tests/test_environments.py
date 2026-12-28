@@ -80,6 +80,24 @@ def test_early_changes_lose_their_bonus_when_machines_differ(lab: Lab) -> None:
     assert report.items[0].path.endswith("VirtualBox Guest Additions")
 
 
+@pytest.mark.parametrize("name", ["Computer", "User"])
+def test_good_runs_from_two_computers_or_accounts(lab: Lab, name: str) -> None:
+    """They do not teach what a third one changes, so it is a condition and early changes are expected."""
+    names = "one", "two", "three"
+    first, second, third = (replace(PC, computer=n) if name == "Computer" else replace(PC, user=n) for n in names)
+
+    def app(log: Capture, *, theme: str = "light") -> None:
+        early = ("RegQueryValue", r"HKLM\Software\Vendor\Theme", {"Type": "REG_SZ", "Data": theme})
+        script(early, *reads(60), *(AFTER if theme == "light" else []))(log)
+
+    good = [play(app, 1, on=first), play(app, 2, on=second), play(app, 3, on=first)]
+    report = lab.compare(good, play(app, 9, on=third, theme="dark"))
+    known, new = conditions(report)[name]
+    assert (len(known), len(new)) == (2, 1)
+    assert "divergence" not in report.items[0].points
+    assert report.items[0].confidence == "medium"
+
+
 def test_program_in_another_folder_under_another_name(lab: Lab) -> None:
     def app(log: Capture, *, image: str) -> None:
         folder = image.rpartition("\\")[0]

@@ -219,7 +219,7 @@ def _warnings(good: Sequence[Run], bad: Sequence[Run], analysis: Analysis, folds
         cut = [run.label for run in bad if not endings_of(run)[0].has_exited]
         if cut:
             found.append(
-                f"the program does not end in {', '.join(cut)}: what is missing may only lie after the end of the log"
+                f"the program does not end in {', '.join(cut)}: missing operations may come after the end of the log"
             )
     if all(run.has_date for run in runs) and max(_start(run) for run in good) < min(_start(run) for run in bad):
         found.append(

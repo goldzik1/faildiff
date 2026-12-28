@@ -10,6 +10,7 @@ from .. import __version__
 from ..callsite import is_direct
 from ..compare import Analysis, Comparison, Fold
 from ..conditions import Condition
+from ..details import is_failure
 from ..differences import FieldChange, Kind
 from ..endings import Ending, endings_of, other_ending
 from ..model import TICKS_PER_SECOND, Event
@@ -61,6 +62,7 @@ class Item:
     good: Side | None
     bad: Side | None
     seen_in_good: int
+    is_known: bool = False  # good runs differ from each other in the same way, so it is listed last
     is_later: bool = False  # after the main difference, so possibly a consequence of it
     followed_by: list[str] = field(default_factory=list)
     followers: int = 0
@@ -78,7 +80,7 @@ class Split:
     instead: Side | None  # next step of the bad run
     never_happen: int
     of_later: int
-    is_explained: bool  # some answer of the system changed at a place that fits
+    is_explained: bool  # some answer of Windows is another one at a place that fits
     context: list[Line]
 
 
@@ -207,13 +209,17 @@ def _fail_differently(shared: Sequence[Item], bad_runs: Sequence[BadRun]) -> boo
 
 def _headline(comparison: Comparison, items: Sequence[Item], bad_runs: Sequence[BadRun], ending: str) -> str:
     if _fail_differently(items, bad_runs):
-        return "The bad runs fail in different ways: each has a stronger difference of its own than the one they share."
+        own = "a stronger difference of its own than the one they share" if items else "a difference of its own"
+        return f"The bad runs fail in different ways: each has {own}."
     if _is_rated(items):
         summary = items[0].summary
         if items[0].confidence != "unrated":
             return f"First significant difference: {summary}"
         return f"Strongest difference, noise {'only partly' if comparison.folds else 'not'} filtered: {summary}"
     if any((run.item and _is_rated([run.item])) or (run.other_ending and not ending) for run in bad_runs):
+        if items and all(run.is_same for run in bad_runs):
+            text = "The same difference comes first in every bad run, but they go on differently after it"
+            return f"{text}: {items[0].summary}"
         return "The bad runs share no significant difference. They may fail for different reasons, see each one below."
     found = "No significant difference found" if items else "No difference found"
     if ending:
@@ -280,6 +286,7 @@ def _item(analysis: Analysis, surroundings: Surroundings, entry: Entry, number: 
         good=good,
         bad=bad,
         seen_in_good=lead.seen_in_good,
+        is_known=entry.is_known,
         followed_by=[summary_of(analysis, difference) for difference in entry.followers[:_SHOWN_FOLLOWERS]],
         followers=len(entry.followers),
         context=surroundings.around(good_event, bad_event, CONTEXT),
@@ -318,13 +325,25 @@ def _split(comparison: Comparison) -> Split | None:
         instead=_side(lens.bad[0], instead),
         never_happen=lost,
         of_later=total,
-        is_explained=any(
-            entry.lead.is_input and entry.confidence != "low" and entry.score.divergence >= _NOTICEABLE
+        is_explained=_has_other_answer(lens, common, instead)
+        or any(
+            entry.lead.is_input and entry.score.divergence >= _NOTICEABLE
             for one in (analysis, *comparison.alone)  # two bad runs can fail for different reasons
             for entry in one.entries
         ),
         context=surroundings.around(parting.first_lost, None, CONTEXT),
     )
+
+
+def _has_other_answer(lens: Lens, common: tuple[int, int] | None, instead: int | None) -> bool:
+    """The last common step ends in another way, or the first other step of the bad run fails."""
+    good, bad = lens.reference.prepared, lens.bad[0].prepared
+    if common and good.request_at(common[0])[1] != bad.request_at(common[1])[1]:
+        return True
+    if instead is None:
+        return False
+    operation, result = bad.request_at(instead)
+    return is_failure(operation, bad.run.events[instead].path, {result})
 
 
 def _bad_run(common: Analysis, alone: Analysis, ending: str) -> BadRun:

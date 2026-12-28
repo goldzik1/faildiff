@@ -305,7 +305,7 @@ def test_reason_when_another_thread_did_the_same_before(lab: Lab) -> None:
 
     main = lab.compare(runs(app), play(app, 9, licence="ACCESS DENIED")).items[0]
     assert main.path == LICENCE
-    assert "+14  the runs diverge from here on: 12 of 13 later steps of this thread never happen" in main.reasons
+    assert "+14  from here on, 12 of 12 steps of this thread never happen" in main.reasons
 
 
 def test_waiting_for_something_that_never_comes(lab: Lab) -> None:

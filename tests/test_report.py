@@ -47,6 +47,7 @@ def test_terminal_report_from_top_to_bottom(lab: Lab) -> None:
         r"- ReadFile    C:\Acme\after0.bin  SUCCESS",
         "Why it ranks first",
         "Noise check",
+        "  For comparison, the bad run: ",
         "Warnings",
     ]
     positions = [next(i for i, line in enumerate(lines) if line.startswith(start)) for start in order]
@@ -321,6 +322,28 @@ def test_parting_that_no_changed_answer_explains(lab: Lab) -> None:
     assert "No changed answer from Windows explains this" in "\n".join(section(report, "Where the runs diverge"))
 
 
+@pytest.mark.parametrize("case", ["another file is locked", "locked in a good run too", "a request of its own"])
+def test_answer_that_the_section_shows_is_not_denied(lab: Lab, case: str) -> None:
+    """The program gives up right after it. Whatever good runs make of such an error, the log does show one."""
+    first, second = r"C:\Acme\a.db", r"C:\Acme\b.db"
+
+    def app(log: Capture) -> None:
+        is_bad = log.label == "run9.pml"
+        locked = {"run2.pml": first if case == "another file is locked" else second, "run9.pml": second}
+        if case == "a request of its own":
+            locked = {}
+        files = [
+            ("CreateFile", path, "SHARING VIOLATION" if locked.get(log.label) == path else "SUCCESS")
+            for path in (first, second)
+        ]
+        end = [("CreateFile", r"C:\Acme\machine.key", "ACCESS DENIED")] if is_bad and not locked else []
+        script(*reads(10), *files, *end, *([] if is_bad else reads(35, "after")))(log)
+
+    report = lab.compare(runs(app), play(app, 9))
+    assert report.split and report.split.never_happen == 35
+    assert "No changed answer" not in render_terminal(report)
+
+
 def test_points_add_up_and_are_explained(lab: Lab) -> None:
     for item in lab.compare(runs(acme), play(acme, 9, failure="dll")).items:
         assert item.score == sum(item.points.values())
@@ -471,7 +494,7 @@ def test_only_later_differences_are_called_possible_consequences(lab: Lab) -> No
     report = lab.compare(runs(app), play(app, 9, result="ACCESS DENIED"))
     assert report.items[0].path == TARGET
     assert r"HKCU\Acme\late" in "".join(section(report, "Later differences, possibly consequences"))
-    assert r"HKCU\Acme\early" in "".join(section(report, "Other differences, weaker"))
+    assert r"HKCU\Acme\early" in "".join(section(report, "Other differences;"))
 
 
 def test_nothing_is_a_consequence_when_the_program_goes_on_as_before(lab: Lab) -> None:

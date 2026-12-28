@@ -170,7 +170,7 @@ def test_people_in_a_listing_of_all_profiles(lab: Lab) -> None:
 
     report = lab.compare(runs(app(*everybody)), play(app("kim", "Public"), 9), redact=True)
     assert report.items[0].summary == (
-        r"QueryDirectory C:\Users\*: Entries lacks ., .., <user2>, <user3>, desktop.ini."
+        r"QueryDirectory C:\Users\*: the listing lacks ., .., <user2>, <user3>, desktop.ini."
     )
     assert not re.search("kim|bob|carol", output(report))
 
@@ -218,7 +218,7 @@ def test_log_named_after_a_person(lab: Lab) -> None:
     bad = play(script(*reads(2), status=None), 9, label="kim-token=9.pml")
     report = lab.compare(good, bad, redact=True)
     assert (report.good[0], report.bad) == ("<user>-token=1.pml", ["<user>-token=9.pml"])
-    assert any("the program does not end in <user>-token=9.pml: what" in warning for warning in report.warnings)
+    assert any("the program does not end in <user>-token=9.pml: missing" in warning for warning in report.warnings)
     assert "kim" not in output(report)
 
 

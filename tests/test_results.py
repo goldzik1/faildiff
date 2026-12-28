@@ -89,6 +89,10 @@ def test_file_that_disappears_again(lab: Lab) -> None:
     assert report.differences == 1
     main = report.items[0]
     assert (main.kind, main.path) == ("RESULT_CHANGED", FILE)
+    assert main.summary == (
+        f"CreateFile {FILE} gives NAME NOT FOUND, then SUCCESS, then NAME NOT FOUND; "
+        "good runs get NAME NOT FOUND, then SUCCESS."
+    )
     assert main.good and main.bad
     assert (main.good.result, main.bad.result) == ("SUCCESS", "NAME NOT FOUND")
 

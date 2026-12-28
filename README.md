@@ -54,8 +54,9 @@ It is meant for questions like these:
 The example shows only the first part of the output. The reasons for the score, weaker differences and
 a noise check follow.
 
-- **First** means first in the ranking: the difference with the most points. An earlier one with fewer
-  points can matter too. It is listed further down.
+- **First** means first in the ranking. The difference with the most points wins, but a kind of change
+  that good runs show among themselves always comes last. An earlier difference with fewer points can
+  matter too. It is listed further down.
 - **Score** is a sum of points, not a probability. **Confidence** (high, medium or low) compares it
   with the false differences that rundiff finds between your good runs.
 - **Called from** is the code that asked for the operation, as module+RVA, innermost call first. Add
@@ -83,8 +84,7 @@ pipx install .
 rundiff compare --good tests/data/synthetic/good*.pml --bad tests/data/synthetic/bad1.pml --process app.exe
 ```
 
-rundiff is developed on Windows. It is plain Python and only reads files, so it may well run
-elsewhere, but nobody has tested that.
+rundiff is developed on Windows. Other systems are not tested.
 
 ## Record your own runs
 
@@ -124,7 +124,7 @@ rundiff compare --good g1.pml g2.pml g3.pml --bad b1.pml b2.pml --process app.ex
 | `--good`, `--bad` | Logs, PML or CSV. `*` and `?` are allowed. |
 | `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. Give it more than once when several programs belong together. |
 | `--include-process` | Another process to take in, such as a service that works for the program. |
-| `--json` | Also write the report as JSON, with all recorded fields of the events it names. |
+| `--json` | Also write the report as JSON, with time, TID, command line and all Detail fields of each listed difference. |
 | `--top` | How many differences to list, on the screen and in JSON. The default is 20. |
 | `--redact` | Hide user names, computer names, account IDs, mail addresses and secrets, see [Privacy](#privacy). |
 
@@ -141,12 +141,13 @@ every difference gives 1, because there is nothing to rate it by.
 2. To match events, it replaces what belongs to the environment (profile, TEMP, computer, SIDs) and
    learns the form of random names from the good runs. Results are never touched, and the report shows
    the recorded text.
-3. It compares the runs twice: as sets of operations, which thread scheduling cannot disturb, and as
-   sequences inside each thread.
+3. It compares the runs twice: as sets of operations, where the order of the threads does not count, and
+   as sequences inside each thread.
 4. It scores each difference. A changed result after which the runs diverge ranks highest. What the
    program does differently after that is listed as a possible consequence.
 5. It checks itself: each good run is compared with the others as if it were bad. A difference that
-   does not beat this false alarm level is not called significant.
+   does not beat this false alarm level is not called significant, unless the bad run loses or adds
+   far more operations than any good run does.
 
 [docs/scoring.md](docs/scoring.md) explains the rules and lists all points.
 
@@ -156,12 +157,14 @@ every difference gives 1, because there is nothing to rate it by.
   proven reason.
 - It sees only what Process Monitor records. When a program checks the CPU, the clock or its own
   memory, no event is written, and what DNS answers is not in the log either. Then rundiff can only
-  show where the runs diverge and which code ran last.
+  show where the runs diverge and which code ran last in that thread.
 - When good and bad runs come from different computers, accounts or builds, everything that depends on
   these differs too, and no number of good runs can filter it. rundiff lists such conditions and trusts
   early differences less, but it cannot tell them from the one you are looking for.
-- A file, folder or registry key whose name has only another number, date or GUID in the bad run, such
-  as another version folder, counts as the same place. It is listed as a condition and not ranked.
+- A file, folder or registry key counts as the same place when only a date, a GUID or a number of four
+  or more digits in its name is another one in the bad run. So does a folder or key with a shorter
+  number, such as a version folder, when at least half of its content is the same. Such a pair is listed
+  as a condition and not ranked.
 - With fewer than three good runs nothing is rated. With only one, changed GUIDs, dates, hex strings
   and numbers with four or more digits are not seen at all.
 - Work that a service or a scheduled task does for the program is invisible without
@@ -179,8 +182,9 @@ every difference gives 1, because there is nothing to rate it by.
 
 ## Privacy
 
-Logs and reports contain user names, paths and command lines. `--redact` puts marks in their place once
-the comparison is finished, so the findings and their points stay the same.
+Logs and reports contain user names, paths and command lines. `--redact` replaces the names and
+secrets in them with marks. This happens after the comparison, so the findings and their points stay
+the same.
 
 | Mark | Stands for |
 | --- | --- |
@@ -188,11 +192,11 @@ the comparison is finished, so the findings and their points stay the same.
 | `<sid>`, `<mail>` | Account IDs and mail addresses. |
 | `<redacted>` | Passwords, keys and tokens: registry values, environment variables and options whose name says so, logins in URLs, tokens of a known form, and the passwords that 7-Zip, RAR, MySQL, sqlcmd, curl, `net use` and `net user` take without such a name. |
 
-This is pattern matching, and it has limits. IP addresses, file names and names of companies stay, and
-so does a password that nothing announces, as in `app.exe -psecret` or
-`reg add ... /v Password /d secret`. People and computers that are called like an ordinary word
-(`admin`, `desktop`) are not replaced. So read a report before you share it, and do not attach real
-logs to an issue.
+This is pattern matching, and it has limits. IP addresses, file names and names of companies stay. So
+does a user name that only an argument contains, as in `/user:bob`, and a password that nothing
+announces, as in `app.exe -psecret` or `reg add ... /v Password /d secret`. People and computers that
+are called like an ordinary word (`admin`, `desktop`) are not replaced. So read a report before you
+share it, and do not attach real logs to an issue.
 
 ## Development
 

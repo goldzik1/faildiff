@@ -82,6 +82,8 @@ def test_known_noise_never_comes_first(lab: Lab) -> None:
     assert (first.path, first.confidence) == (r"HKLM\HARDWARE\BIOS", "high")
     assert (second.path, second.confidence) == (r"C:\Acme\9.db", "low")
     assert second.score > first.score
+    line = next(line for line in render_terminal(report).splitlines() if line.startswith("  #2 "))
+    assert line.endswith("(good runs differ in the same way)")
 
 
 def test_early_end_is_significant_next_to_that_noise(lab: Lab) -> None:

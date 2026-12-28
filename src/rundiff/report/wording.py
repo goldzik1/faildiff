@@ -45,8 +45,9 @@ def summary_of(analysis: Analysis, d: Difference) -> str:
         change = d.changes[0]
         if change.field == EXIT_STATUS:
             return f"{lens.title(d.key.role)} {_exit_text(change)}."
-        text = _values_text(change, is_list=(change.field, d.key.operation) in NAME_LISTS)
-        return f"{what}: {change.field} {text.removesuffix('.')}."  # a value can end with a full stop itself
+        is_list = (change.field, d.key.operation) in NAME_LISTS
+        text = _values_text(change, is_list=is_list).removesuffix(".")  # a value can end with a full stop itself
+        return f"{what}: {'the listing' if is_list else change.field} {text}."
     if d.kind is Kind.MISSING:
         whole = f" The whole process is missing, {counted(d.folded, 'operation')}." if d.folded else ""
         if d.changes:
@@ -61,7 +62,7 @@ def summary_of(analysis: Analysis, d: Difference) -> str:
 def _result_text(what: str, d: Difference) -> str:
     change = d.changes[0]
     if change.field != "Result":
-        text = f"gives {_results(change.bad, ', then ')} instead of {_results(change.good, ', then ')}"
+        text = f"gives {_results(change.bad, ', then ')}; good runs get {_results(change.good, ', then ')}"
     elif d.weight is Weight.PENDING:
         text = "is still waiting when the log ends; " if change.same else "never completes; "
         text += f"good runs get {_results([*change.good, *change.same])}"
@@ -126,13 +127,13 @@ def reasons_of(analysis: Analysis, entry: Entry) -> list[str]:
     found = [(score.difference, kind)]
     lost, total, gained, in_thread = analysis.timeline.aftermath(lead)
     steps = "steps of this thread" if in_thread else "operations of the good runs"
-    after = [f"{lost} of {total} later {steps} never {_verb('happen', lost)}"] if lost else []
+    after = [f"{lost} of {total} {steps} never {_verb('happen', lost)}"] if lost else []
     if gained:
         after.append(f"{counted(gained, 'new one' if lost else 'new operation')} {_verb('happen', gained)}")
-    found.append((score.divergence, f"the runs diverge from here on: {' and '.join(after)}"))
+    found.append((score.divergence, f"from here on, {' and '.join(after)}"))
     found.append((score.agreement, "both comparisons agree, sets and thread order"))
     is_request = score.origin == OWN_REQUEST
-    origin = "the program's own code asked for it" if is_request else "reached from the program's own code"
+    origin = "code outside Windows asked for it directly" if is_request else "reached from code outside Windows"
     found.append((score.origin, origin))
     found.append((score.early, "early among the differences"))
     is_habit = analysis.noise.is_habit(lead)

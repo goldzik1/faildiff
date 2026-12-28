@@ -87,7 +87,7 @@ def test_one_more_name_in_a_listing_is_one_difference(lab: Lab) -> None:
     report = lab.compare(runs(app, names="ABC"), play(app, 9, names="AXBC"))
     assert report.differences == 1
     assert (report.items[0].changes[0].good, report.items[0].changes[0].bad) == ([], ["X"])
-    assert report.items[0].summary == r"RegEnumKey HKLM\SYSTEM\Setup: Name has X in addition."
+    assert report.items[0].summary == r"RegEnumKey HKLM\SYSTEM\Setup: the listing has X in addition."
 
 
 def test_directory_listing_is_compared_by_names(lab: Lab) -> None:
@@ -112,10 +112,10 @@ def listing(names: str, pattern: str = "*.dll") -> list[tuple[Any, ...]]:
 @pytest.mark.parametrize(
     ("names", "summary"),
     [
-        ("bc", ": Entries lacks a.dll."),
-        ("ac", ": Entries lacks b.dll."),
-        ("xabc", ": Entries has x.dll in addition."),
-        ("b", ": Entries lacks a.dll, c.dll."),
+        ("bc", ": the listing lacks a.dll."),
+        ("ac", ": the listing lacks b.dll."),
+        ("xabc", ": the listing has x.dll in addition."),
+        ("b", ": the listing lacks a.dll, c.dll."),
         ("", " returns NO SUCH FILE instead of NO MORE FILES or SUCCESS."),
     ],
 )
@@ -135,7 +135,7 @@ def test_listings_of_one_folder_stay_apart(lab: Lab) -> None:
         script(*BEFORE, *listing("ab"), whole, *AFTER)(log)
 
     report = lab.compare(runs(app), play(app, 9, names="x"))
-    assert [item.summary for item in report.items] == [r"QueryDirectory C:\Acme\plugins: Entries lacks y.txt."]
+    assert [item.summary for item in report.items] == [r"QueryDirectory C:\Acme\plugins: the listing lacks y.txt."]
 
 
 @pytest.mark.parametrize(

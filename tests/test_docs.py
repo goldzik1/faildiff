@@ -1,0 +1,50 @@
+"""The documentation must not promise anything that the code does not do."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from programs import record_example
+from rundiff.cli import main
+from rundiff.ranking import AGREEMENT, HIGH, MAX_DIVERGENCE, MAX_EARLY, MAX_UNREST, OWN_CODE, OWN_REQUEST, POINTS
+
+ROOT = Path(__file__).parents[1]
+README = (ROOT / "README.md").read_text("utf-8")
+SCORING = (ROOT / "docs" / "scoring.md").read_text("utf-8")
+EXAMPLE = ROOT / "tests" / "data" / "synthetic"
+
+
+def test_example_in_the_readme_is_what_the_tool_prints(capsys: pytest.CaptureFixture[str]) -> None:
+    good, bad = str(EXAMPLE / "good*.pml"), str(EXAMPLE / "bad1.pml")
+    assert main(["compare", "--good", good, "--bad", bad, "--process", "app.exe"]) == 1
+    example = re.search(r"```text\n(.*?)```", README, re.DOTALL)
+    assert example
+    assert capsys.readouterr().out.startswith(example[1])
+
+
+def test_example_logs_are_the_synthetic_ones(tmp_path: Path) -> None:
+    """Nobody can replace them with a real log without breaking this test."""
+    written = {path.name: path.read_bytes() for path in record_example(tmp_path)}
+    assert written == {path.name: path.read_bytes() for path in EXAMPLE.iterdir()}
+
+
+def test_every_option_is_in_the_readme(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["compare", "--help"])
+    options = set(re.findall(r"--[a-z-]+", capsys.readouterr().out)) - {"--help"}
+    assert options == set(re.findall(r"`(--[a-z-]+)`", README))
+
+
+def test_points_in_the_documentation_are_the_points_in_the_code() -> None:
+    table = {name: int(points) for points, name in re.findall(r"^\| (\d+) \| ([a-z_]+) \|", SCORING, re.MULTILINE)}
+    assert table == {weight.value: points for weight, points in POINTS.items()}
+    others = re.findall(r"^\| ([-\d]+(?: to \d+)?) \| [A-Z]", SCORING, re.MULTILINE)
+    assert others == [str(AGREEMENT), str(OWN_REQUEST), str(OWN_CODE), f"0 to {MAX_EARLY}", f"{MAX_UNREST} to 0"]
+    assert f"### What follows from it: 0 to {MAX_DIVERGENCE}" in SCORING
+    assert f"At least {HIGH} points" in SCORING
+    highest = max(POINTS.values()) + AGREEMENT + OWN_REQUEST + MAX_EARLY
+    assert f"reaches at most {highest}." in SCORING
+    assert highest + MAX_DIVERGENCE == 100

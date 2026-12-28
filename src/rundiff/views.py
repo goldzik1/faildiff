@@ -170,6 +170,11 @@ class Lens:
     def roles(self) -> list[Role]:
         return self.table.roles
 
+    def title(self, role: int) -> str:
+        """Name of a process in the report. The first of several twins needs its number there as well."""
+        name = self.roles[role].name
+        return f"{name} #1" if any(other.name == f"{name} #2" for other in self.roles) else name
+
     def is_compared(self, key: Key) -> bool:
         return is_compared(key.operation, key.path, of_target=self.roles[key.role].kind == "target")
 

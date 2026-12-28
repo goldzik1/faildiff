@@ -271,7 +271,7 @@ def _item(analysis: Analysis, surroundings: Surroundings, entry: Entry, number: 
         points={name: value for name, value in points.items() if value},
         reasons=reasons_of(analysis, entry),
         confidence=entry.confidence,
-        process=lens.roles[lead.key.role].name,
+        process=lens.title(lead.key.role),
         started_as=_command_lines(lens, lead.key.role, good_event, bad_event),
         operation=lead.key.operation,
         path=shown.path,
@@ -311,7 +311,7 @@ def _split(comparison: Comparison) -> Split | None:
     first = _side(lens.reference, parting.first_lost)
     assert first
     return Split(
-        process=lens.roles[lens.reference.key_at(parting.first_lost).role].name,
+        process=lens.title(lens.reference.key_at(parting.first_lost).role),
         last_common=_side(lens.reference, common and common[0]),
         last_common_bad=_side(lens.bad[0], common and common[1]),
         only_in_good=first,

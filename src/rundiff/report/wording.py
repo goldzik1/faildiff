@@ -36,7 +36,7 @@ def summary_of(analysis: Analysis, d: Difference) -> str:
     assert position is not None
     path = view.run.events[position].path
     # The start of a process and a few others have no path. Then only the process tells what is meant.
-    what = f"{d.key.operation} {path}" if path else f"{d.key.operation} of {lens.roles[d.key.role].name}"
+    what = f"{d.key.operation} {path}" if path else f"{d.key.operation} of {lens.title(d.key.role)}"
     if d.weight is Weight.NOT_FOUND:
         return f"{_file_name(path)} is looked for in {len(d.searched)} folders and found in none of them."
     if d.kind is Kind.RESULT_CHANGED:
@@ -44,7 +44,7 @@ def summary_of(analysis: Analysis, d: Difference) -> str:
     if d.kind is Kind.DETAIL_CHANGED:
         change = d.changes[0]
         if change.field == EXIT_STATUS:
-            return f"{lens.roles[d.key.role].name} {_exit_text(change)}."
+            return f"{lens.title(d.key.role)} {_exit_text(change)}."
         text = _values_text(change, is_list=(change.field, d.key.operation) in NAME_LISTS)
         return f"{what}: {change.field} {text.removesuffix('.')}."  # a value can end with a full stop itself
     if d.kind is Kind.MISSING:

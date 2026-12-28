@@ -135,7 +135,8 @@ def test_twins_are_told_apart_by_their_work(lab: Lab) -> None:
     paths = {item.path: item for item in report.items}
     assert paths[r"C:\Acme\out50.db"].kind == "RESULT_CHANGED"
     assert report.differences == 2
-    assert any("The whole process is missing" in item.summary for item in report.items)
+    missing = next(item for item in report.items if "The whole process is missing" in item.summary)
+    assert missing.summary.startswith("Process Start of app.exe > helper.exe #1 never happens"), "the others do start"
 
 
 @pytest.mark.parametrize("workers", [(4, 4), (4, 6)])
@@ -281,7 +282,8 @@ def test_one_of_two_programs_does_not_start(lab: Lab, starts: tuple[str, ...]) -
     bad = play(two_programs, 9, starts=starts, pipe="NAME NOT FOUND")
     report = lab.compare(runs(two_programs), bad, process=("server.exe", "client.exe"))
     assert report.items[0].summary == r"CreateFile \Device\NamedPipe\acme returns NAME NOT FOUND instead of SUCCESS."
-    assert (report.items[0].process, report.program, report.conditions) == ("client.exe", "client.exe", [])
+    assert report.items[0].process == ("client.exe" if len(starts) == 1 else "client.exe #1")
+    assert (report.program, report.conditions) == ("client.exe", [])
     assert any(item.summary.startswith("Process Start of server.exe never happens") for item in report.items)
 
 

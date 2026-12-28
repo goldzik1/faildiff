@@ -227,9 +227,9 @@ def _pair_threads(left: View, right: View) -> dict[int, int]:
     mine = {n: _work(left, n) for n in range(len(left.prepared.threads)) if n not in pairs}
     theirs = {n: _work(right, n) for n in range(len(right.prepared.threads)) if n not in taken}
     spread = Counter(key for work in (*mine.values(), *theirs.values()) for key in work)
-    mine, theirs = (
-        {n: {k for k in work if spread[k] <= _COMMON} for n, work in part.items()} for part in (mine, theirs)
-    )
+    # What only one of the runs does cannot tell which of its threads is which.
+    telling = {key for key, count in spread.items() if count <= _COMMON and key in left.facts and key in right.facts}
+    mine, theirs = ({number: work & telling for number, work in part.items()} for part in (mine, theirs))
     owners: dict[Key, list[int]] = {}
     for number, work in theirs.items():
         for key in work:

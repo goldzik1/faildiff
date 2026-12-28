@@ -87,6 +87,30 @@ def test_thread_that_dies_at_once_is_still_paired(lab: Lab, step: int) -> None:
     assert main.points["agreement"] == 10
 
 
+@pytest.mark.parametrize("step", [1, 2, 3])
+@pytest.mark.parametrize("tries", [1, 3])
+def test_thread_that_dies_at_a_new_request_is_still_paired(lab: Lab, step: int, tries: int) -> None:
+    """No good run asks for the old journals, so they cannot tell which thread this is."""
+
+    def app(log: Capture, *, has_journal: bool = False) -> None:
+        process = log.start()
+        worker = process.thread()
+        for number in range(step if has_journal else 4):
+            worker.do("CreateFile", rf"C:\Acme\db\{number}.wal", at=0x2000)
+        for number in range(tries if has_journal else 0):
+            worker.do("CreateFile", rf"C:\Acme\db\{number}.journal", "ACCESS DENIED", at=0x2000)
+        for operation, path in reads(12, "page") if not has_journal else ():
+            worker.do(operation, path, at=0x2100)
+        worker.do("Thread Exit", at=None)
+        for operation, path in reads(60) if not has_journal else ():
+            process.main.do(operation, path)
+        process.exit()
+
+    main = lab.compare(runs(app), play(app, 9, has_journal=True)).items[0]
+    assert main.path == r"C:\Acme\db\0.journal"
+    assert main.points["agreement"] == 10
+
+
 def test_threads_are_paired_by_their_work(lab: Lab) -> None:
     """All of them read the same files first. In the bad run they are created in the other order."""
 

@@ -13,6 +13,8 @@ judgement. They are not fitted to data, and a score is not a probability.
    several processes look the same, the work they did decides before the order does. If they share
    work like the members of a pool, and jobs move between them from run to run, they are compared as
    one: *worker.exe (any of them)*. Only what each of them does in every good run stays separate.
+   Numbers in their arguments, such as `--id 3`, do not keep them apart, and the processes that they
+   start belong to the pool as well.
 3. **Names.** Profile, TEMP, Windows folder, computer name, account name and account SID are always
    replaced. An account name of one or two characters, or one that is also a common word such as
    `admin` or `user`, is replaced only in the path of the profile. GUIDs, dates, hex strings and
@@ -30,10 +32,10 @@ judgement. They are not fitted to data, and a score is not a probability.
    has a hyphen in it. This needs call sites, so it works in PML logs only.
 5. **Two comparisons.** The first one compares sets of operations and ignores order, so it does not
    matter which thread comes first. A race that changes a result is still a difference. The second one
-   pairs threads by the work they do and aligns their steps on operations that occur only once. It needs
-   thread IDs. It also finds threads that repeat their work less often: at least 10 steps and a tenth of
-   all steps are missing, and the whole process performs these operations less often than in any good
-   run.
+   pairs threads by the operations that both runs have in common and aligns their steps on those that
+   occur only once. It needs thread IDs. It also finds threads that repeat their work less often: at
+   least 10 steps and a tenth of all steps are missing, and the whole process performs these operations
+   less often than in any good run.
 6. **Several bad runs.** A difference has to occur in all of them. Each bad run is also compared by
    itself, because two runs can fail for different reasons. The events that the report shows come from
    the first bad run and from the most typical good run.

@@ -112,13 +112,12 @@ class RoleTable:
         return found
 
     def _candidate(self, run: Prepared, index: int) -> _Candidate:
-        return _Candidate(
-            index=index,
-            name=run.run.processes[index].name,
-            image=self._general_form(run.images.get(index, ())).rpartition("\\")[2],
-            arguments=self._general_form(run.arguments.get(index, ())),
-            content=run.content(index),
-        )
+        return _Candidate(index, run.run.processes[index].name, *self.look(run, index), run.content(index))
+
+    def look(self, run: Prepared, index: int) -> tuple[str, str]:
+        """Image and arguments of a process, in a form that can be compared between runs."""
+        image = self._general_form(run.images.get(index, ())).rpartition("\\")[2]
+        return image, self._general_form(run.arguments.get(index, ()))
 
 
 @dataclass(frozen=True, slots=True)

@@ -140,13 +140,39 @@ def test_twins_are_told_apart_by_their_work(lab: Lab) -> None:
     assert missing.summary.startswith("Process Start of app.exe > helper.exe #1 never happens"), "the others do start"
 
 
+@pytest.mark.parametrize("failing", [0, 1, 2])
+def test_twins_with_the_same_work_are_told_apart_by_their_order(lab: Lab, failing: int) -> None:
+    def app(log: Capture, *, failing: int = -1) -> None:
+        parent = log.start()
+        for number in range(3):
+            child = log.start(HELPER, by=parent)
+            for operation, path in reads(4):
+                child.main.do(operation, path)
+            child.main.do("CreateFile", r"C:\Acme\lock", "ACCESS DENIED" if number == failing else "SUCCESS")
+            for operation, path in reads(8, "after") if number != failing else ():
+                child.main.do(operation, path)
+            child.exit()
+        parent.exit()
+
+    main = lab.compare(runs(app), play(app, 9, failing=failing)).items[0]
+    assert main.summary == r"CreateFile C:\Acme\lock returns ACCESS DENIED instead of SUCCESS."
+    assert main.process == f"app.exe > helper.exe #{failing + 1}"
+
+
+@pytest.mark.parametrize("arguments", ["--worker", "--worker {number}", "-c spawn_main(pipe={handle})"])
 @pytest.mark.parametrize("workers", [(4, 4), (4, 6)])
-def test_identical_processes_that_share_work(lab: Lab, workers: tuple[int, int]) -> None:
-    """Whoever is free takes the next job. Every good run opens each file, only in another process."""
+def test_identical_processes_that_share_work(lab: Lab, workers: tuple[int, int], arguments: str) -> None:
+    """Whoever is free takes the next job. Every good run opens each file, only in another process.
+
+    Python's multiprocessing gives each worker the number of a handle.
+    """
 
     def app(log: Capture, *, denied: int = -1) -> None:
         parent = log.start()
-        pool = [log.start(HELPER, "--worker", by=parent) for _ in range(log.random.randint(*workers))]
+        pool = [
+            log.start(HELPER, arguments.format(number=number, handle=log.random.randrange(200, 3000, 4)), by=parent)
+            for number in range(log.random.randint(*workers))
+        ]
         for job in range(24):
             result = "ACCESS DENIED" if job == denied else "SUCCESS"
             log.random.choice(pool).main.do("CreateFile", rf"C:\Acme\{job}.bin", result, at=0x2000)
@@ -162,6 +188,36 @@ def test_identical_processes_that_share_work(lab: Lab, workers: tuple[int, int])
     assert main.summary == r"CreateFile C:\Acme\17.bin returns ACCESS DENIED instead of SUCCESS."
     assert (main.process, main.confidence) == ("app.exe > helper.exe (any of them)", "high")
     assert main.good and main.bad and main.context
+
+
+@pytest.mark.parametrize("reads_itself", [True, False])
+def test_processes_that_the_members_of_a_pool_start(lab: Lab, reads_itself: bool) -> None:
+    """Every job has a compiler of its own, and that starts an assembler. Which worker started them says nothing."""
+
+    def app(log: Capture, *, denied: int = -1) -> None:
+        parent = log.start()
+        pool = [log.start(HELPER, "--worker", by=parent) for _ in range(3)]
+        for job in range(16):
+            worker = log.random.choice(pool)
+            if reads_itself:
+                worker.main.do("CreateFile", rf"C:\src\{job}.xml")
+            compiler = log.start(r"C:\Acme\compile.exe", rf"C:\src\{job}.c", by=worker)
+            compiler.main.do("CreateFile", r"C:\src\common.h")
+            assembler = log.start(r"C:\Acme\assemble.exe", by=compiler)
+            assembler.main.do("CreateFile", rf"C:\src\{job}.obj", "ACCESS DENIED" if job == denied else "SUCCESS")
+            for process in (assembler, compiler):
+                process.exit(2 if job == denied else 0)
+        for operation, path in reads(30) if denied < 0 else ():
+            parent.main.do(operation, path)
+        parent.exit()
+
+    quiet = lab.compare(runs(app), play(app, 9))
+    assert (quiet.differences, [fold.differences for fold in quiet.calibration]) == (0, [0, 0, 0])
+    main = lab.compare(runs(app), play(app, 9, denied=9)).items[0]
+    assert main.summary == r"CreateFile C:\src\9.obj returns ACCESS DENIED instead of SUCCESS."
+    assert (main.process, main.confidence) == (
+        "app.exe > helper.exe (any of them) > compile.exe #10 > assemble.exe", "high",
+    )  # fmt: skip
 
 
 def test_worker_that_is_replaced(lab: Lab) -> None:

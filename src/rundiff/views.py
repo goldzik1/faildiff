@@ -85,6 +85,27 @@ class View:
         self.keys = [changed[key] for key in self.keys]
         self.facts = self._collect(lens)
 
+    def work(self, lens: Lens) -> Iterator[Key]:
+        """What each process did, and what it started other processes for."""
+        yield from self.facts
+        for index in self.cast:
+            parent = self.run.processes[index].parent
+            if parent in self.cast:
+                yield Key(self.cast[parent], "Process Create", " ".join(lens.table.look(self.prepared, index)))
+
+    def share_work(self, pools: Pools, lens: Lens) -> None:
+        """Give the jobs of a pool, and the processes that its members have started, to the pool."""
+        processes = self.run.processes
+        for index in sorted(self.cast, key=lambda index: processes[index].start_time):  # parents before their children
+            if (parent := processes[index].parent) in self.cast:
+                image, arguments = lens.table.look(self.prepared, index)
+                helper = pools.helper(self.cast[parent], image, arguments, processes[index].name)
+                self.cast[index] = self.cast[index] if helper is None else helper
+        self.keys = [
+            pools(key._replace(role=self.cast[spot.process])) for key, spot in zip(self.keys, self.prepared.spots)
+        ]
+        self.facts = self._collect(lens)
+
     def recorded_paths(self, wanted: Set[str]) -> dict[str, str]:
         """The text in the log behind normalized paths. They may be folders of what the log contains."""
         found: dict[str, str] = {}
@@ -157,9 +178,9 @@ class Lens:
         self.good = [View(run, self) for run in good]
         self.bad = [View(run, self) for run in bad]
         views = (*self.good, *self.bad)
-        if pools := Pools(self.roles, [view.facts for view in (self.good if len(good) > 1 else views)]):
+        if pools := Pools(self.roles, [view.work(self) for view in (self.good if len(good) > 1 else views)]):
             for view in views:
-                view.rewrite(pools, self)
+                view.share_work(pools, self)
         self.invented: set[str] = set()  # new names of bad runs that belong to a pattern although they do not fit it
         known = InventedNames([view.facts for view in self.good])
         for view in views:

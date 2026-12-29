@@ -9,12 +9,24 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from .details import LAST_CHANGE
 from .model import Build, Process, Run, counted, whole_number
-from .normalize import Masked, Normalizer, Places, Surroundings, Token, arguments, constants, render, shape
+from .normalize import (
+    Masked,
+    Normalizer,
+    Places,
+    Surroundings,
+    Token,
+    arguments,
+    constants,
+    is_sid,
+    render,
+    shape,
+    words_among_names,
+)
 from .prepare import Prepared
 from .views import Lens
 
@@ -41,18 +53,18 @@ def places_of(runs: Sequence[Run]) -> list[Places]:
     """What each run needs translated so that the program is recognised in all of them."""
     targets = [_target(run) for run in runs]
     folders = [target.image_path.rpartition("\\")[0] for target in targets]
-    elsewhere = Surroundings.of_all([Surroundings.of(run) for run in runs])
-    unchanged = Places(elsewhere=elsewhere)
+    known = [Surroundings.of(run) for run in runs]
+    unchanged = Places(words=words_among_names(runs, known), elsewhere=Surroundings.of_all(known))
     forms = {shape(Normalizer.for_run(run, unchanged).mask(folder)) for run, folder in zip(runs, folders)}
     is_moved = all(folders) and len(forms) > 1
     is_renamed = len({target.name.lower() for target in targets}) > 1
     mixes_bitness = {target.is_64bit for target in targets} >= {True, False}
     return [
-        Places(
+        replace(
+            unchanged,
             folders={folder: "<appdir>"} if is_moved and _is_own_folder(run, folder) else {},
             program=target.name if is_renamed else "",
             mixes_bitness=mixes_bitness,
-            elsewhere=elsewhere,
         )
         for run, target, folder in zip(runs, targets, folders)
     ]
@@ -110,6 +122,11 @@ def _calendar(ticks: int, form: str) -> str:
     return f"{datetime(1601, 1, 1) + timedelta(microseconds=ticks // 10):{form}} UTC"
 
 
+def _user(run: Run) -> str:
+    user = _target(run).user
+    return "" if is_sid(user) else user  # an ID instead of the name is no other account
+
+
 def _arguments(process: Process) -> str:
     """No arguments are something else than no command line in the log."""
     return arguments(process.command_line) or ("(none)" if process.command_line else "")
@@ -120,7 +137,7 @@ _ATTRIBUTES: tuple[tuple[str, Callable[[Run], str]], ...] = (
     ("Windows", lambda run: run.host.system),
     ("Processors", lambda run: str(run.host.processors or "")),
     ("Memory", lambda run: f"{run.host.memory / 2**30:.0f} GiB" if run.host.memory else ""),
-    ("User", lambda run: _target(run).user),
+    ("User", _user),
     ("Integrity", lambda run: _target(run).integrity),
     ("Program version", lambda run: _target(run).version),
     ("Program build", _build_name),
@@ -137,7 +154,8 @@ _TEXTS: tuple[tuple[str, Callable[[Process], str]], ...] = (
 def _program_path(run: Prepared) -> tuple[Masked, str]:
     """Normalized without the rules that make a moved or renamed program look the same everywhere."""
     raw = _target(run.run).image_path
-    return Normalizer.for_run(run.run, Places(elsewhere=run.places.elsewhere)).mask(raw), raw
+    places = replace(run.places, folders={}, program="", mixes_bitness=False)
+    return Normalizer.for_run(run.run, places).mask(raw), raw
 
 
 def _text(run: Prepared, read: Callable[[Process], str]) -> tuple[Masked, str]:

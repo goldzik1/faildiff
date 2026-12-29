@@ -321,7 +321,7 @@ def _learn_accounts(run: Run, users: _Names, hosts: _Names) -> None:
         name, domain, block = account_name(process.user), process.user.rpartition("\\")[0], process.environment
         for host in (block.get(variable, "") for variable in _HOST_VARIABLES):
             hosts.add(*_names_of(host))
-        if not process.user or (name and domain not in of_windows):
+        if not process.user or _SID.fullmatch(process.user) or (name and domain not in of_windows):
             hosts.add(domain)
             folder = block.get("USERPROFILE", "").rstrip("\\").rpartition("\\")[2]
             users.add(name, block.get("USERNAME", ""), folder)

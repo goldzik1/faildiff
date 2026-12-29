@@ -207,6 +207,7 @@ class Places:
 
     folders: Mapping[str, str] = field(default_factory=dict)  # directory -> placeholder
     program: str = ""  # file name of the program, when it is not the same in every run
+    words: frozenset[str] = frozenset()  # names of accounts and computers that mean something else, too
     mixes_bitness: bool = False
     elsewhere: Surroundings = field(default_factory=Surroundings)  # from all logs, for what this one does not show
 
@@ -235,9 +236,9 @@ class Normalizer:
         rules: list[Replacement] = [(_SHARED_WINDOWS, run.host.system_root[:2].lower())]
         if folders:
             rules.append((_whole(*folders), lambda match: folders[match.group()]))
-        if len(computer := own.computer or elsewhere.computer) > 2:
+        if len(computer := own.computer or elsewhere.computer) > 2 and computer not in places.words:
             rules.append((_whole(computer), "<host>"))
-        if users := own.users or elsewhere.users:
+        if users := (own.users or elsewhere.users) - places.words:
             rules.append((_whole(*users), "<user>"))
         if places.program:
             name = places.program.lower()
@@ -321,9 +322,29 @@ def _users(run: Run) -> set[str]:
 
 
 def account_name(user: str) -> str:
-    """Name of a real account in lower case, "" for service accounts."""
+    """Name of a real account in lower case, "" for service accounts and for one whose name is not known."""
     domain, _, name = user.lower().rpartition("\\")
-    return "" if domain in _BUILT_IN_DOMAINS else name
+    return "" if domain in _BUILT_IN_DOMAINS or is_sid(name) else name
+
+
+def is_sid(user: str) -> bool:
+    """Procmon writes the ID of an account when it cannot find the name."""
+    return user.lower().startswith("s-1-")
+
+
+def words_among_names(runs: Sequence[Run], known: Sequence[Surroundings]) -> frozenset[str]:
+    """Names of accounts and computers that a run without them has in its paths, too.
+
+    An account can have the same name as the folder of the program. The profile of another account does not count.
+    """
+    names = [each.users | {each.computer} - {""} for each in known]
+    found: set[str] = set()
+    for run, own in zip(runs, names):
+        if others := frozenset().union(*names) - own:
+            search = re.compile(rf"(?<!\\users\\){_whole(*others).pattern}")
+            paths = {event.path for event in run.events} | {process.image_path for process in run.processes}
+            found.update(name for path in paths for name in search.findall(path.lower()))
+    return frozenset(found)
 
 
 def _whole(*texts: str) -> re.Pattern[str]:

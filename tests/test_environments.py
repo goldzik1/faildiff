@@ -501,6 +501,35 @@ def test_folders_with_a_number_need_the_same_content(
     assert (report.differences, len(report.conditions)) == (differences, pairs)
 
 
+@pytest.mark.parametrize("other", [replace(PC, user="acme"), replace(PC, computer="ACME")], ids=["account", "computer"])
+def test_name_that_is_also_the_folder_of_the_program(lab: Lab, other: Machine) -> None:
+    """Only the bad run has an account or a computer called Acme. The folder C:\\Acme is the same in all runs."""
+
+    def app(log: Capture, *, result: str = "SUCCESS") -> None:
+        own = ("CreateFile", rf"{log.machine.profile}\Documents\letter.txt")
+        last = ("CreateFile", r"C:\Acme\backup.log", result)
+        script(*BEFORE, own, ("RegOpenKey", r"HKLM\Software\Acme"), last)(log)
+
+    report = lab.compare(runs(app), play(app, 9, on=other, result="ACCESS DENIED"))
+    assert [item.summary for item in report.items] == [
+        r"CreateFile C:\Acme\backup.log returns ACCESS DENIED instead of SUCCESS."
+    ]
+    assert not {"Program path", "Current directory"} & conditions(report).keys()
+
+
+@pytest.mark.parametrize("process", [0, 1], ids=["another program", "the program"])
+def test_account_whose_name_is_not_known(lab: Lab, process: int) -> None:
+    """Procmon writes the ID of the account then, which also occurs in paths."""
+
+    def app(log: Capture) -> None:
+        script(*BEFORE, ("RegOpenKey", rf"HKLM\Software\Vendor\{PC.sid}\Settings"), *AFTER)(log)
+
+    bad = play(app, 9)
+    bad.writer.processes[process] = replace(bad.writer.processes[process], user=PC.sid)
+    report = lab.compare(runs(app), bad)
+    assert (report.differences, report.conditions) == (0, [])
+
+
 def test_common_word_as_account_name(lab: Lab) -> None:
     """An account called "test" must not turn every other "test" into a placeholder."""
 

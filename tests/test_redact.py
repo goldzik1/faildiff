@@ -115,6 +115,12 @@ def test_all_names_of_one_person_have_one_number() -> None:
     assert known.text(r"C:\Users\CAROL~1.KIN;D:\Carol.King") == r"C:\Users\<user2>;D:\<user2>"
 
 
+def test_account_whose_name_is_not_known() -> None:
+    """Procmon writes its ID then. The folder of the profile still has the name."""
+    known = redactor(processes=[process(OWNER.sid, USERPROFILE=r"D:\Home\kim")])
+    assert known.text(rf"{OWNER.sid} of kim") == "<sid> of <user>"
+
+
 def test_two_people_whose_names_begin_alike() -> None:
     known = redactor(r"C:\Users\kim\x", processes=[process(r"PC-1\kimberly")])
     assert known.text(r"C:\Users\kimberly;C:\Users\kim") == r"C:\Users\<user1>;C:\Users\<user2>"

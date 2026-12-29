@@ -10,7 +10,7 @@ import shutil
 import sys
 import traceback
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from . import __version__
@@ -54,7 +54,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
     try:
-        return _compare(options)
+        return int(options.run(options))  # each command says which function does its work
     except InputError as error:
         print(f"faildiff: {safe(str(error))}", file=sys.stderr)
     except KeyboardInterrupt:
@@ -83,6 +83,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"faildiff {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
+    _add_compare(commands)
+    return parser
+
+
+def _add_compare(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     command = commands.add_parser(
         "compare",
         help="find the first significant difference between good and bad runs",
@@ -90,6 +95,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=_RECORDING,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    command.set_defaults(run=_compare)
     command.add_argument(
         "--good", nargs="+", action="extend", required=True, metavar="LOG",
         help="logs of good runs, three or more if possible; * and ? allowed",
@@ -116,7 +122,6 @@ def _parser() -> argparse.ArgumentParser:
         help="hide user names, computer names, account IDs, mail addresses and secrets; read the report all the same "
         "before you share it",
     )  # fmt: skip
-    return parser
 
 
 def _positive(text: str) -> int:
@@ -130,7 +135,7 @@ def _compare(options: argparse.Namespace) -> int:
     selection = Selection(tuple(options.process), tuple(options.include_process))
     good_paths, bad_paths = _expand(options.good), _expand(options.bad)
     paths = [*good_paths, *bad_paths]
-    _check_names(paths, options.json)
+    _check_names(paths, {"--json": options.json})
     runs = load_runs(paths, selection)
     _label(runs)
     good, bad = runs[: len(good_paths)], runs[len(good_paths) :]
@@ -148,19 +153,23 @@ def _compare(options: argparse.Namespace) -> int:
     return EXIT_DIFFERENT if report.is_significant else EXIT_SAME
 
 
-def _check_names(logs: Sequence[Path], report: Path | None) -> None:
-    """Find mistakes before the logs are read. That can take minutes, and in the end the report would replace a log."""
+def _check_names(logs: Sequence[Path], reports: Mapping[str, Path | None]) -> None:
+    """Find mistakes before the logs are read. That can take minutes, and in the end a report would replace a log.
+
+    `reports` are the files to write, by the option that names them.
+    """
     times = Counter(path.resolve() for path in logs)
     if repeated := [str(path) for path in times if times[path] > 1]:
         raise InputError(f"the same log is given twice: {', '.join(repeated)}")
-    if not report:
-        return
-    if report.resolve() in times:
-        raise InputError(f"--json would overwrite the log {report}")
-    if report.is_dir():
-        raise InputError(f"--json needs the name of a file, but {report} is a folder")
-    if not report.absolute().parent.is_dir():
-        raise InputError(f"--json: the folder {report.parent} does not exist")
+    for option, report in reports.items():
+        if not report:
+            continue
+        if report.resolve() in times:
+            raise InputError(f"{option} would overwrite the log {report}")
+        if report.is_dir():
+            raise InputError(f"{option} needs the name of a file, but {report} is a folder")
+        if not report.absolute().parent.is_dir():
+            raise InputError(f"{option}: the folder {report.parent} does not exist")
 
 
 def _show(text: str) -> None:

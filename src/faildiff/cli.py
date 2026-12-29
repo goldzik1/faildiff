@@ -374,8 +374,10 @@ def _compare(options: argparse.Namespace) -> int:
     problems = []
     for name, path in files.items():
         text = _FORMATS[name](report)
+        # The policy of the page has hashes of its style and script. Line ends of Windows would change both.
+        line_end = "\n" if name == "html" else None
         try:
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text, encoding="utf-8", newline=line_end)
         except OSError as error:
             problems.append(f"{path}: {error.strerror or error}")
     _show(render_terminal(report, colour=_supports_colour(), width=_width()))

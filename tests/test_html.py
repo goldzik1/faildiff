@@ -461,6 +461,16 @@ def test_page_and_json_beside_the_terminal(
     assert SETTINGS in headline
 
 
+def test_policy_fits_the_bytes_of_the_file(command: list[str], tmp_path: Path) -> None:
+    """Also on Windows, where a text file gets other line ends. A browser would undo that, other programs do not."""
+    target = tmp_path / "report.html"
+    main([*command, "--html", str(target)])
+    content = target.read_bytes()
+    for name in (b"style", b"script"):
+        part = content.partition(b"<%b>" % name)[2].partition(b"</%b>" % name)[0]
+        assert b"%b-src 'sha256-%b'" % (name, b64encode(sha256(part).digest())) in content
+
+
 def test_redacted_page(command: list[str], tmp_path: Path) -> None:
     target = tmp_path / "report.html"
     main([*command, "--redact", "--html", str(target)])

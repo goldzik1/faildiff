@@ -11,7 +11,8 @@ import shutil
 import sys
 import traceback
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__
@@ -363,11 +364,13 @@ def _compare(options: argparse.Namespace) -> int:
     files = _files(options)
     _check_names(paths, files)
     symbols = Symbols(options.symbols) if options.symbols else None
-    runs = load_runs(paths, selection)
-    _label(runs)
-    good, bad = runs[: len(good_paths)], runs[len(good_paths) :]
-    redactor = Redactor(runs, map(str, options.symbols)) if options.redact else None
-    report = build_report(compare(good, bad), top=options.top, redactor=redactor, symbols=symbols)
+    with _progress() as tell:
+        runs = load_runs(paths, selection, lambda path: tell(_reading(path, paths)))
+        _label(runs)
+        good, bad = runs[: len(good_paths)], runs[len(good_paths) :]
+        redactor = Redactor(runs, map(str, options.symbols)) if options.redact else None
+        tell(f"Comparing {len(runs)} runs")
+        report = build_report(compare(good, bad), top=options.top, redactor=redactor, symbols=symbols)
     problems = []
     for name, path in files.items():
         text = _FORMATS[name](report)
@@ -385,11 +388,13 @@ def _processes(options: argparse.Namespace) -> int:
     paths = _expand(options.logs)
     _check_names(paths, {})
     overviews, problems = [], []
-    for path in paths:
-        try:
-            overviews.append(load_overview(path, Selection(tuple(options.process))))
-        except InputError as error:  # what is wrong with one log must not hide the others
-            problems.append(error)
+    with _progress() as tell:
+        for path in paths:
+            tell(_reading(path, paths))
+            try:
+                overviews.append(load_overview(path, Selection(tuple(options.process))))
+            except InputError as error:  # what is wrong with one log must not hide the others
+                problems.append(error)
     if runs := [overview.run for overview in overviews]:
         _label(runs)
         if options.redact:
@@ -494,6 +499,25 @@ def _check_names(logs: Sequence[Path], reports: Mapping[str, Path]) -> None:
         if other := taken.get(report.resolve()):
             raise InputError(f"--{other} and --{name} name the same file, {report}")
         taken[report.resolve()] = name
+
+
+@contextmanager
+def _progress() -> Iterator[Callable[[str], None]]:
+    """A line that says what takes so long. It is gone in the end, and only a terminal gets it."""
+    width = shutil.get_terminal_size().columns - 1 if sys.stderr.isatty() else 0
+
+    def tell(text: str) -> None:
+        if width > 0:
+            print(f"\r{safe(text)[:width]:{width}}", end="\r", file=sys.stderr, flush=True)
+
+    try:
+        yield tell
+    finally:
+        tell("")
+
+
+def _reading(path: Path, paths: Sequence[Path]) -> str:
+    return f"Reading {path.name} ({paths.index(path) + 1} of {len(paths)})"
 
 
 def _show(text: str) -> None:

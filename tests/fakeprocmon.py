@@ -30,7 +30,8 @@ def main(folder: Path, arguments: Sequence[str]) -> int:
 def _note(folder: Path, call: str) -> None:
     """Two calls can come at the same time, and on Windows one of them could overwrite the line of the other."""
     lock = folder / "calls.lock"
-    while True:
+    deadline = time.monotonic() + 10  # a call that was killed can have left the lock behind
+    while time.monotonic() < deadline:
         try:
             lock.mkdir()
             break

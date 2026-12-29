@@ -19,7 +19,7 @@ import csv
 import ctypes
 import struct
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from time import perf_counter, process_time
 from unittest.mock import patch
@@ -87,8 +87,8 @@ def main(arguments: Sequence[str]) -> int:
     clock = Clock()
     in_scope: list[tuple[Path, int]] = []
 
-    def timed_load(paths: Sequence[Path], selection: Selection) -> list[Run]:
-        runs = load_runs(paths, selection)
+    def timed_load(paths: Sequence[Path], selection: Selection, tell: Callable[[Path], None]) -> list[Run]:
+        runs = load_runs(paths, selection, tell)
         clock.end("reading")
         in_scope.extend((run.source, len(run.events)) for run in runs)
         return runs

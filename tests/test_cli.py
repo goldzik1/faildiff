@@ -287,6 +287,26 @@ def test_colours_and_short_lines_are_for_terminals(
     assert (f"{SETTINGS}  SUCCESS -> ACCESS DENIED" in screen.getvalue()) is not is_terminal
 
 
+@pytest.mark.parametrize("command", ["compare", "processes"])
+def test_someone_who_waits_at_a_terminal_sees_what_goes_on(
+    good: list[str], bad: str, command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arguments = ["compare", "--good", *good, "--bad", bad, "--process", "app.exe"]
+    arguments = arguments if command == "compare" else ["processes", *good, bad]
+    main(arguments)
+    report, nothing = capsys.readouterr()
+    assert nothing == "", "a file or a pipe gets no such lines"
+
+    monkeypatch.setenv("COLUMNS", "50")
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    main(arguments)
+    same, progress = capsys.readouterr()
+    steps = [f"Reading {Path(log).name} ({number} of 4)" for number, log in enumerate([*good, bad], start=1)]
+    steps += ["Comparing 4 runs", ""] if command == "compare" else [""]
+    assert progress == "".join(f"\r{step:49}\r" for step in steps), "each one covers the last one, and nothing stays"
+    assert same == report
+
+
 def test_redacted_report(good: list[str], bad: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     target = tmp_path / "report.json"
     main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe", "--redact", "--json", str(target)])

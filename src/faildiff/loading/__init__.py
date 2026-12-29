@@ -10,14 +10,19 @@ from ..scope import Selection, matches, select
 from .common import SEE_MORE, listed, require_target
 
 
-def load_runs(paths: Sequence[Path], selection: Selection) -> list[Run]:
-    """Read all logs of a comparison.
+def load_runs(
+    paths: Sequence[Path], selection: Selection, tell: Callable[[Path], None] = lambda path: None
+) -> list[Run]:
+    """Read all logs of a comparison. `tell` hears of each one before it is read, because that can take a while.
 
     A pattern that matches nothing may be a typo, and then "No difference found" would look as if
     that process had been compared.
     """
     loaders = [_loader(path) for path in paths]  # a wrong name is reported before the first log is read
-    runs = [load(path, selection) for load, path in zip(loaders, paths)]
+    runs = []
+    for load, path in zip(loaders, paths):
+        tell(path)
+        runs.append(load(path, selection))
     for pattern in (*selection.targets, *selection.includes):
         without = [run for run in runs if not any(matches(process, [pattern]) for process in run.processes)]
         if len(without) == len(runs):

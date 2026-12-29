@@ -34,12 +34,12 @@ INLINE = frozenset({"a", "b", "code", "small", "span"})
 WITHOUT_END = frozenset({"input", "meta"})
 UNSEEN = frozenset({"script", "style", "title"})
 
-# Tags, quotes, entities, a comment, and characters that control, turn around or cannot be seen.
+# Tags, quotes, entities, a comment, and characters that control, turn around, cannot be seen or cannot be written.
 EVIL = str.maketrans(
     {
         "a": "a</code></pre></summary></details></td></tr></table></section></main><script>alert(1)</script>",
         "e": "e\"'><img src=x onerror=alert(1)>&lt;&#60;&amp;<!--",
-        "o": "o\x1b[2J\r\n\x00\u202e\u2066\u200b\u3164\ufe0f]]>",
+        "o": "o\x1b[2J\r\n\x00\u202e\u2066\u200b\u3164\ufe0f\ud800]]>",
         "S": "S</style></script></title><style>*{display:none}</style>",
     }
 )
@@ -333,6 +333,16 @@ def test_every_difference_can_be_opened(reports: dict[str, Report]) -> None:
             assert [text for text in details(item) if text not in line] == []
 
 
+def test_sides_share_a_cell_unless_they_differ(reports: dict[str, Report]) -> None:
+    alike, other = (reports[name].items[0] for name in ("registry", "another file"))
+    assert alike.good and other.good and other.bad
+    text = Page(render_html(reports["registry"])).text("section")
+    assert f"Path {alike.path} Called from (innermost first) {' '.join(alike.good.called_from)} --- " in text
+    text = Page(render_html(reports["another file"])).text("section")
+    assert f"Path {other.good.path} {other.bad.path} Called from " in text
+    assert f"(innermost first) {' '.join([*other.good.called_from, *other.bad.called_from])} --- " in text
+
+
 def test_paper_shows_what_nobody_can_open_there(reports: dict[str, Report]) -> None:
     """Browsers print the lines of this class as if they were open. That leaves out what is rated low."""
     first, *rest = reports["registry"].items
@@ -352,6 +362,10 @@ def test_each_bad_run_can_be_opened(reports: dict[str, Report]) -> None:
         assert run.item
         assert flat(text).startswith(f"{run.run}: score {run.item.score}, ")
         assert [part for part in details(run.item) if part not in flat(text)] == []
+        assert "Seen in 3 of 3 runs 1 of 1 runs" in flat(text)
+    second = dataclasses.replace(report.bad_runs[1], item=reports["missing"].items[0])
+    page = Page(render_html(dataclasses.replace(report, bad_runs=[second])))
+    assert f" +++ {second.run} " in flat(page.inside["details"][0])  # it has no event that could tell its name
 
 
 def test_lists_that_the_terminal_cuts_are_complete(reports: dict[str, Report]) -> None:

@@ -324,6 +324,7 @@ def test_demo_shows_the_command_that_does_the_same(
     assert main(["demo", *options]) == 0, "1 would look like an error here"
     notice, line, empty, report = capsys.readouterr().out.split("\n", 3)
     assert "invented" in notice
+    assert ("Do not share the command itself, nothing in it is hidden" in notice) == ("--redact" in options)
     assert empty == ""
     files = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
     assert len(files) == options.count("--json")

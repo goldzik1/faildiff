@@ -28,13 +28,15 @@ _SID = re.compile(r"S-1-(?:5-21|12-1)(?:-\d+)++", re.IGNORECASE)
 _MAIL = re.compile(r"(?<![\w.+-])[\w.+-]++(?:@|%40)(?!v?\d+\.\d|\dx\.)(?=[\w.-]*?\.[A-Za-z]{2})[\w-]++(?:\.[\w-]++)++")
 
 _ACCOUNT = r"""[^\\/"\[\]:;|=,+*?<>@\s]++"""  # a name as Windows allows it, up to the first blank
+_PROFILE = rf"""(?P<name>{_ACCOUNT}(?:[ ](?!-){_ACCOUNT})*+(?=[\\/"';,|]|$)|{_ACCOUNT})"""  # with blanks, if it ends
 _PROFILES = [
     re.compile(form, re.IGNORECASE)
     for form in (
         # At the root of a volume. HKLM\SAM\...\Users\Names and src\users\index.ts are something else.
         r"""(?:^|[:$%}\]\s"'=,;|(]|[\\/][a-z]|(?:volume|copy)\d++)[\\/]++(?:users|documents and settings)[\\/]++"""
-        rf"""(?P<name>{_ACCOUNT}(?:[ ](?!-){_ACCOUNT})*+(?=[\\/"';,|]|$)|{_ACCOUNT})""",
-        rf"\\\\[\w.-]++\\users\$?\\(?P<name>{_ACCOUNT})",
+        rf"{_PROFILE}",
+        # On a server: \\server\users\, \\?\UNC\server\users\ and \Device\Mup\server\users\.
+        rf"(?:\\\\|\\unc\\|\\device\\(?:mup|lanmanredirector)(?:\\;[^\\]*+)*+\\)[\w.-]++\\users\$?\\{_PROFILE}",
         # Only a profile has these, wherever it is: in Windows.old or on the server for roaming profiles.
         rf"[\\/](?P<name>{_ACCOUNT}(?:[ ]{_ACCOUNT})*+)[\\/]++"
         r"(?:appdata[\\/]++(?:local|locallow|roaming)|ntuser\.dat)(?![\w-])",
@@ -57,6 +59,7 @@ _SERVERS = [
 # An address, or what Docker, WSL, multicast and reverse lookups call this computer or a group.
 _NO_COMPUTER = re.compile(r"[\d.]*+|.*:.*|.*\.(?:docker\.internal|localhost|mcast\.net|arpa)", re.IGNORECASE)
 _HOST_VARIABLES = ("COMPUTERNAME", "USERDOMAIN", "USERDNSDOMAIN", "CLIENTNAME")
+_HOST_VALUES = ("\\tcpip\\parameters\\hostname", "\\tcpip\\parameters\\nv hostname")
 
 # These tell nothing about anybody, and most are ordinary words in paths: HKLM\System must not become HKLM\<user>.
 _ORDINARY = COMMON_WORDS | {
@@ -313,6 +316,8 @@ def _learn_accounts(run: Run, users: _Names, hosts: _Names) -> None:
     hosts.add(run.host.computer)
     # The local end of a connection has the whole name. All others are cut after 15 characters, and a CSV may lack them.
     ends = {event.path.partition(" -> ")[0].rpartition(":")[0] for event in run.events if is_network(event.operation)}
+    # Before a program uses the network, it asks the registry for the whole name.
+    ends |= {(event.detail or {}).get("Data", "") for event in run.events if event.path.lower().endswith(_HOST_VALUES)}
     for name in sorted(ends):
         if names := _names_of(name):
             hosts.add(run.host.computer, *names)

@@ -432,7 +432,9 @@ def _demo(options: argparse.Namespace) -> int:
 def _compare_openly(notice: str, command: Sequence[str]) -> int:
     """Say which command does the same, and do it."""
     line = f"faildiff {' '.join(map(_quoted, command))}"
-    _show(f"{notice} This command gives the same report:\n{line}\n\n")
+    # It has to work when it is pasted, so no mark can stand for a folder or a password in it.
+    warning = ". Do not share the command itself, nothing in it is hidden" if "--redact" in command else ""
+    _show(f"{notice} This command gives the same report{warning}:\n{line}\n\n")
     return _compare(_parser().parse_args(command))
 
 

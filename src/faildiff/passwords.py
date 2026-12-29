@@ -24,17 +24,21 @@ _URL_LOGIN = re.compile(r"(?<![a-z0-9+.-])(?P<scheme>[a-z][a-z0-9+.-]*+://)[^/?#
 _KNOWN_FORMATS = re.compile(
     r"(?<![\w-])(?:gh[pousr]_\w{20,}+|github_pat_\w{20,}+|glpat-[\w-]{20,}+|sk-[\w-]{20,}+|[sr]k_live_\w{20,}+"
     r"|xox[abprs]-[\w-]{10,}+|A[KS]IA[0-9A-Z]{16}|AIza[\w-]{30,}+|eyJ[\w-]{10,}+\.[\w-]{10,}+\.[\w-]*+"
+    r"|npm_[0-9A-Za-z]{36}|hf_[A-Za-z]{34}"
     r"|(?:[0-9A-Z]{5}-){4}[0-9A-Z]{5})(?![\w-])"  # the last one is a product key
 )
 _NAME = re.compile(r"""(?<![\w.-])(?P<name>[\w.-]++)\\*+["']?+\s*+[=:]\s*+""")
 _VALUE = re.compile(
-    r"""(?:(?:basic|bearer|digest|negotiate)\s++)?+(?:
+    r"""(?:(?:basic|bearer|digest|negotiate|token|apikey)\s++)?+(?:
         \{(?:[^{}]|\}\})*+\}  # ODBC
       | (?P<quote>\\*["'])(?:(?P=quote){2}|(?!(?P=quote))\\?.)*+(?P=quote)?
       | (?:[^\s,;&"']|["'](?=\w))++  # a quote inside a word belongs to it, one at the end was opened before the name
     )""",
     re.IGNORECASE | re.DOTALL | re.VERBOSE,
 )
+# In "Server=x;Password=y;Database=z" only the ";" ends a value. If none follows, a blank can end the argument.
+_REST = re.compile(r"""[^\s;"']*+(?:[^;"'\r\n]*+(?=;))?""")
+_FIRST_REST = re.compile(r"""[^\s;"']*+(?=;\s*+\w[\w .-]*+=)""")  # "Password=y;Server=x": there is no ";" before it
 
 # Blanks inside quotes belong to the argument, and \" does not end them. PowerShell also takes single quotes.
 _ARGUMENT = re.compile(
@@ -43,7 +47,7 @@ _ARGUMENT = re.compile(
 _QUOTE = re.compile(r"""(?<!\\)\\*+["']""")
 _OPTION = re.compile(r"(?P<name>(?:^[-/]{1,2})?+[\w.-]++)(?P<sign>[=:]\s*+|$)")
 _PROPERTY = re.compile(r"[\w.]++=(?!=|$)")  # msbuild /p:Configuration=Release, but not the end of base64
-_SCHEMES = frozenset({"basic", "bearer", "digest", "negotiate"})  # Authorization: Bearer ...
+_SCHEMES = frozenset({"basic", "bearer", "digest", "negotiate", "token", "apikey"})  # Authorization: Bearer ...
 _MAX_DEPTH = 4  # quotes inside quotes
 
 # Options that hold a password only in these programs. It may follow without a blank.
@@ -81,7 +85,9 @@ def hide_secrets(text: str) -> str:
     for named in _NAME.finditer(text):
         if named.start() >= end and names_secret(named["name"]) and (value := _VALUE.match(text, named.end())):
             parts += [text[end : named.end()], HIDDEN]
-            end = value.end()
+            follows = text[max(0, named.start() - 2) : named.start()].rstrip().endswith(";")
+            rest = (_REST if follows else _FIRST_REST).match(text, value.end())
+            end = rest.end() if rest else value.end()
     return "".join(parts) + text[end:]
 
 

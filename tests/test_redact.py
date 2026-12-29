@@ -151,6 +151,15 @@ def test_whole_name_of_the_own_computer(lab: Lab, csv: bool) -> None:
     assert "annas" not in output(lab.compare(good, bad, redact=True)).lower()
 
 
+def test_whole_name_of_a_computer_that_a_program_asks_for() -> None:
+    """Every program that uses the network does it, also when the log has no event of the network."""
+    value = r"HKLM\System\CurrentControlSet\Services\Tcpip\Parameters\Hostname"
+    asked = Event(1, 0, 1, "RegQueryValue", value, "SUCCESS", {"Type": "REG_SZ", "Data": "Annas-new-laptop-2"})
+    own = process(r"ANNAS-NEW-LAPTO\kim")
+    run = Run("a", Path("a"), "PML", [own], [asked], [0], host=Host("ANNAS-NEW-LAPTO"))
+    assert Redactor([run]).text("annas-new-laptop-2 ANNAS-NEW-LAPTO") == "<host> <host>"
+
+
 def test_names_without_a_column_for_the_user() -> None:
     """A CSV log often has none. The environment names the user, and services name the computer in his place."""
     block = {"USERDOMAIN": "CORP", "USERDNSDOMAIN": "corp.example", "CLIENTNAME": "Console"}
@@ -216,6 +225,12 @@ def test_people_are_known_by_their_profiles(path: str) -> None:
     known = redactor(path)
     assert "bob" not in known.text(path)
     assert known.text(r"D:\Backup\bob.smith.zip") == r"D:\Backup\<user2>.zip"
+
+
+@pytest.mark.parametrize("start", ["\\\\", "\\\\?\\UNC\\", "\\Device\\Mup\\", "\\Device\\Mup\\;Z:0001\\"])
+def test_whole_name_of_a_profile_on_a_server(start: str) -> None:
+    path = rf"{start}filesrv\Users\Anna Nowak\plan.txt"
+    assert redactor(path).text(path) == rf"{start}<host2>\Users\<user2>\plan.txt"
 
 
 @pytest.mark.parametrize(
@@ -623,6 +638,10 @@ def test_password_that_only_this_program_expects(lab: Lab, process: str) -> None
         "app.exe Driver={SQL Server};Server=db;Uid=sa;Pwd=«{hunt;er}}2}»;Encrypt=yes",
         "MSBuild.exe app.sln -p:PublishDir=out -p:CertificatePassword=«hunter2»",
         "app.exe -p:«aHVudGVyMg==»",
+        'app.exe --db "Server=x;User Id=sa;Password=«ab,hunter3 hunter4»;Database=y"',
+        "app.exe Server=x;Password=«ab&hunter2» --mode fast",
+        "app.exe Password=«ab&hunter2;Server=x» --mode fast",
+        "app.exe --authorization «token» «hunter2» --mode fast",
     ],
 )
 def test_secret_in_a_command_line(marked: str) -> None:
@@ -636,12 +655,26 @@ def test_secret_in_a_command_line(marked: str) -> None:
     [
         f"gho_{'x1' * 10}", f"github_pat_{'x1' * 10}", f"sk-{'x1' * 10}", f"rk_live_{'x1' * 10}", f"xoxb-{'x1' * 5}",
         f"AKIA{'X1' * 8}", f"ASIA{'X1' * 8}", f"AIza{'x1' * 15}", f"eyJ{'x1' * 5}.{'x1' * 5}.{'x1' * 5}",
-        "ABCDE-FGHIJ-KLMNO-PQRST-UVWXY",
+        f"npm_{'x1' * 18}", f"hf_{'xY' * 17}", "ABCDE-FGHIJ-KLMNO-PQRST-UVWXY",
     ],
 )  # fmt: skip
 def test_token_of_a_known_form(token: str) -> None:
     """Nothing announces it, for example in a path."""
     assert Redactor([]).text(rf"C:\Acme\{token}\x") == rf"C:\Acme\{HIDDEN}\x"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Server=x;User Id=sa;Password=ab&hunter2;Database=y", "Server=x;User Id=sa;Password=<redacted>;Database=y"),
+        ("Server=x; Pwd=ab, hunter2 ; Database=y", "Server=x; Pwd=<redacted>; Database=y"),
+        ("Password=ab&hunter2;Server=x", "Password=<redacted>;Server=x"),
+        ("?token=hunter2&page=2", "?token=<redacted>&page=2"),
+        ("Authorization: ApiKey hunter2", "Authorization: <redacted>"),
+    ],
+)
+def test_where_the_value_of_a_secret_ends(text: str, expected: str) -> None:
+    assert Redactor([]).text(text) == expected
 
 
 @pytest.mark.parametrize(

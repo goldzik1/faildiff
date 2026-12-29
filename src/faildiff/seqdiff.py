@@ -7,8 +7,9 @@ covers them.
 
 from __future__ import annotations
 
+from array import array
 from collections import Counter
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable, Iterable, Sequence
 
 from .align import align
 from .details import outcome
@@ -25,6 +26,46 @@ _MOVES = 3  # rounds in which moved blocks are searched
 _MIN_CUT = 10  # steps; loops that run a few rounds less are nothing special
 _MIN_CUT_SHARE = 0.1
 
+_ALONE, _SAME, _OTHER = range(3)  # an event has no partner, one with the same result, or one with another result
+
+
+class Links:
+    """Event of one run -> event of another run. Like a dict, but it needs only four bytes for each event."""
+
+    def __init__(self, view: View):
+        self._others = array("i", [-1]) * len(view.prepared.spot_of)
+
+    def __setitem__(self, event: int, other: int) -> None:
+        self._others[event] = other
+
+    def __contains__(self, event: int) -> bool:
+        return self._others[event] >= 0
+
+    def get(self, event: int) -> int | None:
+        return other if (other := self._others[event]) >= 0 else None
+
+    def without(self, events: Iterable[int]) -> list[int]:
+        """The ones among these events that have no partner."""
+        others = self._others
+        return [event for event in events if others[event] < 0]
+
+    def compare(self, mine: Sequence[int], theirs: Sequence[int]) -> bytes:
+        """_SAME, _OTHER or _ALONE for each event. `mine` and `theirs` have a number for each event of the two runs."""
+        return bytes(
+            _ALONE if other < 0 else _SAME if theirs[other] == own else _OTHER for own, other in zip(mine, self._others)
+        )
+
+
+class _Steps:
+    """The events of one run as numbers. Equal ones are the same operation, in `exact` also with the same result."""
+
+    def __init__(self, view: View, codes: dict[Hashable, int]):
+        self.view = view
+        by_spot = [codes.setdefault(key, len(codes)) for key in view.keys]
+        self.loose = array("i", map(by_spot.__getitem__, view.prepared.spot_of))
+        ends = zip(self.loose, (event.result for event in view.run.events))
+        self.exact = array("i", (codes.setdefault(end, len(codes)) for end in ends))
+
 
 class Track:
     """Which event of one run corresponds to which event of another run.
@@ -33,27 +74,25 @@ class Track:
     that moved: Windows loads DLLs in parallel, for example. `twin_back` is `twin` seen from the right.
     """
 
-    def __init__(self, left: View, right: View):
-        self.left, self.right = left, right
+    def __init__(self, mine: _Steps, theirs: _Steps):
+        self.left, self.right = left, right = mine.view, theirs.view
         self.partner = _pair_threads(left, right)
-        self.forward: dict[int, int] = {}
-        moved: dict[int, int] = {}
-        codes: dict[Hashable, int] = {}
-        for mine, theirs in self.partner.items():
-            a: Sequence[int] = left.prepared.threads[mine].events
-            b: Sequence[int] = right.prepared.threads[theirs].events
-            found = {a[i]: b[j] for i, j in _align_twice(left, a, right, b, codes)}
-            self.forward |= found
-            for _ in range(_MOVES):
-                used = set(found.values())
-                a, b = [i for i in a if i not in found], [j for j in b if j not in used]
-                found = {a[i]: b[j] for i, j in _align_moved(left, a, right, b, codes)}
-                if not found:
-                    break
-                moved |= found
-        self.twin = moved | self.forward
-        self.twin_back = {j: i for i, j in self.twin.items()}
         self.partner_back = {j: i for i, j in self.partner.items()}
+        self.forward, self.twin, self.twin_back = Links(left), Links(left), Links(right)
+        for number, other in self.partner.items():
+            a: Sequence[int] = left.prepared.threads[number].events
+            b: Sequence[int] = right.prepared.threads[other].events
+            for i, j in _align_twice(mine, a, theirs, b):
+                self.forward[a[i]] = self.twin[a[i]] = b[j]
+                self.twin_back[b[j]] = a[i]
+            for _ in range(_MOVES):
+                a, b = self.twin.without(a), self.twin_back.without(b)
+                moved = _align_moved(mine, a, theirs, b)
+                if not moved:
+                    break
+                for i, j in moved:
+                    self.twin[a[i]], self.twin_back[b[j]] = b[j], a[i]
+        self.results = self.forward.compare(mine.exact, theirs.exact)  # how the results of these steps compare
 
 
 class Sequences:
@@ -61,15 +100,15 @@ class Sequences:
 
     def __init__(self, lens: Lens):
         self._lens = lens
-        reference = lens.reference
-        good = [Track(reference, view) for view in lens.good if view is not reference]
-        self.bad = [Track(reference, view) for view in lens.bad]
-        events = reference.run.events
-        steady = set(range(len(events)))
-        for track in good:
-            others = track.right.run.events
-            steady = {i for i in steady if i in track.forward and others[track.forward[i]].result == events[i].result}
-        self.steady = steady  # reference events that every good run repeats at the same place
+        codes: dict[Hashable, int] = {}
+        reference = _Steps(lens.reference, codes)
+        good = [Track(reference, _Steps(view, codes)) for view in lens.good if view is not lens.reference]
+        self.bad = [Track(reference, _Steps(view, codes)) for view in lens.bad]
+        # For each event of the reference run: does every good run repeat it at the same place?
+        self.steady = bytes(
+            all(result == _SAME for result in results)
+            for results in zip(*(track.results for track in good), strict=True)
+        ) if good else b"\1" * len(reference.exact)
 
     def result_changes(self, noise: Noise) -> dict[Key, Difference]:
         """Steady steps that every bad run performs as well, but with another result.
@@ -79,13 +118,13 @@ class Sequences:
         """
         reference, bad = self._lens.reference, self._lens.bad
         found: dict[Key, Difference] = {}
-        for i in sorted(self.steady):
-            places = [track.forward.get(i) for track in self.bad]
-            if None in places:
+        for i, (is_steady, *results) in enumerate(zip(self.steady, *(track.results for track in self.bad))):
+            if not is_steady or any(result != _OTHER for result in results):
                 continue
+            places = [track.forward.get(i) for track in self.bad]
             before = reference.run.events[i].result
             after = [view.run.events[j].result for view, j in zip(bad, places) if j is not None]
-            if before in after or not before or "" in after:
+            if not before or "" in after:
                 continue
             key = reference.key_at(i)
             if key in found or not self._lens.is_ranked(key):
@@ -114,11 +153,13 @@ class Sequences:
         for number, thread in enumerate(view.prepared.threads):
             if not thread.tid or not all(number in track.partner for track in self.bad):
                 continue
-            steps = [i for i in thread.events if i in self.steady and self._lens.is_ranked(view.key_at(i))]
-            cut = [i for i in steps if not any(i in track.twin for track in self.bad)]
-            if len(cut) < _MIN_CUT:
+            cut: Sequence[int] = thread.events
+            for track in self.bad:
+                cut = track.twin.without(cut)
+            if len(cut) < _MIN_CUT:  # so far with steps that do not count
                 continue
-            cut = [i for i in cut if self._is_rarer(view.key_at(i))]  # otherwise another thread did it
+            steps = {i for i in thread.events if self.steady[i] and self._lens.is_ranked(view.key_at(i))}
+            cut = [i for i in cut if i in steps and self._is_rarer(view.key_at(i))]  # or else another thread did it
             if len(cut) < max(_MIN_CUT, _MIN_CUT_SHARE * len(steps)):
                 continue
             difference = Difference(Kind.MISSING, Weight.MISSING, view.key_at(cut[0]), good_event=cut[0])
@@ -146,12 +187,12 @@ class Sequences:
             is_pair = self.bad[0].twin.get(good) == bad
         return (
             is_pair
-            and good in self.steady
+            and bool(self.steady[good])
             and all(_follows(track.left, good, track.partner, track.twin) for track in self.bad)
         )
 
 
-def _follows(view: View, event: int, partner: dict[int, int], matched: dict[int, int]) -> bool:
+def _follows(view: View, event: int, partner: dict[int, int], matched: Links) -> bool:
     prepared = view.prepared
     number = prepared.thread_of[event]
     thread = prepared.threads[number]
@@ -162,12 +203,10 @@ def _follows(view: View, event: int, partner: dict[int, int], matched: dict[int,
     return 2 * sum(e in matched for e in before) >= len(before)
 
 
-def _align_twice(
-    left: View, a: Sequence[int], right: View, b: Sequence[int], codes: dict[Hashable, int]
-) -> list[tuple[int, int]]:
+def _align_twice(left: _Steps, a: Sequence[int], right: _Steps, b: Sequence[int]) -> list[tuple[int, int]]:
     """Align on operation, path and result first, then fill the gaps ignoring the result."""
-    pairs = align(_encode(left, a, codes, exact=True), _encode(right, b, codes, exact=True))
-    loose_a, loose_b = _encode(left, a, codes), _encode(right, b, codes)
+    pairs = align(_chosen(left.exact, a), _chosen(right.exact, b))
+    loose_a, loose_b = _chosen(left.loose, a), _chosen(right.loose, b)
     filled = []
     i_from = j_from = 0
     for i, j in [*pairs, (len(a), len(b))]:
@@ -178,20 +217,16 @@ def _align_twice(
     return sorted(pairs + filled)
 
 
-def _align_moved(
-    left: View, a: Sequence[int], right: View, b: Sequence[int], codes: dict[Hashable, int]
-) -> list[tuple[int, int]]:
+def _align_moved(left: _Steps, a: Sequence[int], right: _Steps, b: Sequence[int]) -> list[tuple[int, int]]:
     """Steps with the same result, and the ones next to them whatever their result is.
 
     A lone step with another result proves no move: programs look for a file before they create
     it and again before they delete it.
     """
-    loose_a, loose_b = _encode(left, a, codes), _encode(right, b, codes)
+    loose_a, loose_b = _chosen(left.loose, a), _chosen(right.loose, b)
     shared = set(loose_a) & set(loose_b)
     at_a, at_b = ([i for i, token in enumerate(tokens) if token in shared] for tokens in (loose_a, loose_b))
-    exact_a = _encode(left, [a[i] for i in at_a], codes, exact=True)
-    exact_b = _encode(right, [b[j] for j in at_b], codes, exact=True)
-    pairs = align(exact_a, exact_b)
+    pairs = align([left.exact[a[i]] for i in at_a], [right.exact[b[j]] for j in at_b])
     found = dict(pairs)
     taken = set(found.values())
     for i, j in pairs:
@@ -206,14 +241,8 @@ def _align_moved(
     return [(at_a[x], at_b[y]) for x, y in sorted(found.items())]
 
 
-def _encode(view: View, events: Sequence[int], codes: dict[Hashable, int], *, exact: bool = False) -> list[int]:
-    """Number the operations. `exact` tells the same operation with another result apart."""
-    found = []
-    for event in events:
-        key = view.key_at(event)
-        token: Hashable = (key, view.run.events[event].result) if exact else key
-        found.append(codes.setdefault(token, len(codes)))
-    return found
+def _chosen(numbers: Sequence[int], events: Sequence[int]) -> list[int]:
+    return list(map(numbers.__getitem__, events))
 
 
 def _pair_threads(left: View, right: View) -> dict[int, int]:
@@ -277,4 +306,5 @@ def _pair_special_threads(left: View, right: View) -> dict[int, int]:
 
 def _work(view: View, number: int) -> set[Key]:
     """What the thread did, without the events that every thread has, such as its own exit."""
-    return {key for event in view.prepared.threads[number].events if (key := view.key_at(event)).path}
+    spots = set(map(view.prepared.spot_of.__getitem__, view.prepared.threads[number].events))
+    return {key for spot in spots if (key := view.keys[spot]).path}

@@ -6,6 +6,7 @@ each further comparison proportional to the number of distinct operations, not e
 
 from __future__ import annotations
 
+from array import array
 from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -39,7 +40,7 @@ class Spot:
     operation: str
     path: Masked
     is_bookkeeping: bool
-    requests: list[int] = field(default_factory=list)
+    requests: array[int] = field(default_factory=lambda: array("i"))
     results: dict[str, int] = field(default_factory=dict)  # result -> first request with it
     outcomes: list[str] = field(default_factory=list)  # in order, repetitions collapsed
     turns: list[int] = field(default_factory=list)  # the request that began each of the outcomes
@@ -84,7 +85,7 @@ class Thread:
     process: int
     tid: int  # 0 for network events, which Procmon does not attribute to a thread
     is_main: bool
-    events: list[int] = field(default_factory=list)
+    events: array[int] = field(default_factory=lambda: array("i"))
 
 
 class _Listings:
@@ -119,10 +120,10 @@ class Prepared:
         self.normalizer = Normalizer.for_run(run, self.places)
         self._with_details = with_details
         self.spots: list[Spot] = []
-        self.spot_of: list[int] = []  # event position -> spot
+        self.spot_of = array("i")  # event position -> spot
         self.threads: list[Thread] = []
-        self.thread_of: list[int] = []  # event position -> thread, empty without TIDs
-        self.place_in_thread: list[int] = []
+        self.thread_of = array("i")  # event position -> thread, empty without TIDs
+        self.place_in_thread = array("i")
         self.children: dict[int, list[int]] = {}  # process -> those that it started
         self.arguments: dict[int, Masked] = {}  # process -> command line without the program
         self.images: dict[int, Masked] = {}  # process -> path of the program
@@ -181,33 +182,41 @@ class Prepared:
         return self._content.get(process, frozenset())
 
     def _collect_spots(self) -> None:
-        mask = self.normalizer.mask
         numbers: dict[tuple[int, str, str], int] = {}
+        known: dict[tuple[int, str, str, int], int] = {}  # a request with the very same Detail -> its spot
         listings = _Listings()
         for position, event in enumerate(self.run.events):
-            (operation, result), path = self.request_at(position), event.path
-            if self._with_details and not is_network(operation):
-                operation, path = operation_of(event), listings.path_of(event)
-            text = event.address or path  # not every log has the names, and one name can have several addresses
-            key = (event.process, operation, text.lower())
-            number = numbers.get(key)
+            operation, result = self.request_at(position)
+            text = event.address or (listings.path_of(event) if self._with_details else event.path)
+            request = (event.process, operation, text, id(event.detail))
+            number = known.get(request)
+            is_new = number is None
             if number is None:
-                number = numbers[key] = len(self.spots)
-                masked = mask(text, network=is_network(operation))
-                self.spots.append(Spot(event.process, operation, masked, is_bookkeeping(event.path, event.caller)))
+                name = operation_of(event) if self._with_details and not is_network(operation) else operation
+                key = (event.process, name, text.lower())
+                if key not in numbers:
+                    numbers[key] = len(self.spots)
+                    masked = self.normalizer.mask(text, network=is_network(operation))
+                    self.spots.append(Spot(event.process, name, masked, is_bookkeeping(event.path, event.caller)))
+                number = known[request] = numbers[key]
             self.spot_of.append(number)
             spot = self.spots[number]
             spot.add(position, result)
-            spot.is_blank |= not event.detail and outcome(result) == "SUCCESS"
+            if not event.detail:
+                spot.is_blank |= outcome(result) == "SUCCESS"
             if spot.is_bookkeeping:
                 spot.is_bookkeeping = is_bookkeeping(event.path, event.caller)
             if event.caller.key:
                 spot.callers.add(event.caller.key)
             if event.detail and event.detail.get(LAST_CHANGE) and not spot.is_bookkeeping:
                 self.dated.setdefault(spot.path, position)
-            for name, value in compared_fields(event).items():
-                for item in value.split(ENTRY_SEPARATOR) if name == ENTRIES else (value,):
-                    spot.note(name, mask(item, is_value=True), position)
+            if is_new:  # otherwise the spot has all these values already
+                self._note_fields(spot, position, event)
+
+    def _note_fields(self, spot: Spot, position: int, event: Event) -> None:
+        for name, value in compared_fields(event).items():
+            for item in value.split(ENTRY_SEPARATOR) if name == ENTRIES else (value,):
+                spot.note(name, self.normalizer.mask(item, is_value=True), position)
 
     def _collect_processes(self) -> None:
         """Also those without an event: the log still says that they were started."""
@@ -233,7 +242,7 @@ class Prepared:
         ended: set[int] = set()
         for position, event in enumerate(self.run.events):
             tid = event.tid or 0
-            if self._is_birth(event.process, position, main):
+            if _is_birth(event, main):
                 tid = main[event.process]
             key = (event.process, tid)
             number = current.get(key)
@@ -250,13 +259,6 @@ class Prepared:
             if event.operation == "Thread Exit":
                 ended.add(number)
 
-    def _is_birth(self, process: int, position: int, main: dict[int, int]) -> bool:
-        """The start of a process and of its first thread are recorded with the thread ID of the parent."""
-        event = self.run.events[position]
-        if process not in main:
-            return False
-        return event.operation == "Process Start" or _created_thread(event) == main[process]
-
     def _main_threads(self) -> dict[int, int]:
         """TID of the first thread of each process, or of the first one that did something in the log."""
         main: dict[int, int] = {}
@@ -265,12 +267,18 @@ class Prepared:
             if event.operation == "Process Start":
                 born.add(event.process)
             elif event.process not in main:
-                is_birth = event.operation == "Thread Create" and event.process in born
-                if tid := _created_thread(event) if is_birth else event.tid:
+                is_first = event.operation == "Thread Create" and event.process in born
+                if tid := _created_thread(event) if is_first else event.tid:
                     main[event.process] = tid
         return main
 
 
+def _is_birth(event: Event, main: dict[int, int]) -> bool:
+    """The start of a process and of its first thread are recorded with the thread ID of the parent."""
+    if event.operation not in ("Process Start", "Thread Create") or event.process not in main:
+        return False
+    return event.operation == "Process Start" or _created_thread(event) == main[event.process]
+
+
 def _created_thread(event: Event) -> int:
-    text = (event.detail or {}).get("Thread ID", "") if event.operation == "Thread Create" else ""
-    return whole_number(text) or 0
+    return whole_number((event.detail or {}).get("Thread ID", "")) or 0

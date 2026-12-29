@@ -11,7 +11,7 @@ from typing import NamedTuple
 from .differences import Difference, Kind
 from .identity import Key
 from .noise import Noise
-from .seqdiff import Sequences
+from .seqdiff import Links, Sequences
 from .views import Lens
 
 _NEIGHBOURS = 5
@@ -97,7 +97,7 @@ class Timeline:
         self.lost = Ahead(sorted((good[key].first, self._mark(key)) for key in stable))
         done = [key for key in bad if lens.is_ranked(key)]
         self._gained = Ahead(sorted((bad[key].first, self._mark_new(key)) for key in done))
-        self._anchors = self._find_anchors() if sequences else {}
+        self._anchors = self._find_anchors() if sequences else None
         self._threads: dict[int, Ahead | None] = {}
         self.parted = max(self.lost.peak, self._gained.peak)  # most operations that are lost or new in one go
 
@@ -109,7 +109,7 @@ class Timeline:
 
     def reference_position(self, bad_event: int) -> int:
         """The point of the reference run after which this event of the bad run was added."""
-        anchor = self._anchors.get(bad_event)
+        anchor = self._anchors.get(bad_event) if self._anchors else None
         return anchor if anchor is not None else _nearest(self._bad_order, bad_event, self._good_order)
 
     def divergence(self, difference: Difference) -> float:
@@ -156,9 +156,9 @@ class Timeline:
     def lane(self, difference: Difference) -> tuple[int, int]:
         """Differences are grouped only within one lane: a thread, or a process when TIDs are missing."""
         moment = self.moment(difference)
-        if not self._sequences:
+        if not self._anchors:
             return difference.key.role, -1
-        if difference.kind is Kind.NEW and difference.bad_event not in self._anchors:
+        if difference.kind is Kind.NEW and self._anchors.get(moment.order) is None:
             return difference.key.role, -2 - self._bad.prepared.thread_of[moment.order]
         return difference.key.role, self._reference.prepared.thread_of[moment.position]
 
@@ -183,17 +183,18 @@ class Timeline:
         is_shared = all(key in view.facts for view in bad)
         return LOST if is_shared and not all(self._noise.hides(key, view) for view in bad) else UNKNOWN
 
-    def _find_anchors(self) -> dict[int, int]:
+    def _find_anchors(self) -> Links:
         """For each event of the bad run: the last step before it that the reference run has too."""
         assert self._sequences
         twin = self._sequences.bad[0].twin_back
-        anchors = {}
+        anchors = Links(self._bad)
         for thread in self._bad.prepared.threads:
             if not thread.tid:
                 continue  # network events have no order of their own
             last = None
             for event in thread.events:
-                last = twin.get(event, last)
+                if (partner := twin.get(event)) is not None:
+                    last = partner
                 if last is not None:
                     anchors[event] = last
         return anchors
@@ -216,7 +217,7 @@ class Timeline:
         marks: dict[Key, tuple[int, int]] = {}
         for event in thread.events:
             key = self._reference.key_at(event)
-            if key in marks or event not in self._sequences.steady or not self._lens.is_ranked(key):
+            if key in marks or not self._sequences.steady[event] or not self._lens.is_ranked(key):
                 continue
             mark = KEPT if all(event in track.forward for track in tracks) else self._mark(key)
             if mark == KEPT and not any(event in track.forward for track in tracks):

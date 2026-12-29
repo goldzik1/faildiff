@@ -128,13 +128,13 @@ def test_mistakes_in_file_names_are_found_first(
 ) -> None:
     """Reading can take minutes, and in the end the report would replace a log."""
     content = Path(bad).read_bytes()
-    pattern, detour = tmp_path / "*.pml", tmp_path / "logs" / ".." / Path(bad).name
+    pattern, detour, new = tmp_path / "*.pml", tmp_path / "logs" / ".." / Path(bad).name, tmp_path / "new"
     for arguments, message in (
         (["--bad", str(tmp_path)], f"{tmp_path} is a folder. Name the logs in it, for example {pattern}"),
         (["--bad", str(pattern)], f"the same log is given twice: {good[0]}, {good[1]}, {good[2]}"),
         (["--bad", bad, "--json", str(detour)], f"--json would overwrite the log {detour}"),
         (["--bad", bad, "--json", str(tmp_path)], f"--json needs the name of a file, but {tmp_path} is a folder"),
-        (["--bad", bad, "--json", rf"{tmp_path}\new\r.json"], rf"--json: the folder {tmp_path}\new does not exist"),
+        (["--bad", bad, "--json", str(new / "r.json")], f"--json: the folder {new} does not exist"),
     ):
         assert main(["compare", "--good", *good, *arguments, "--process", "app.exe"]) == 2
         output = capsys.readouterr()

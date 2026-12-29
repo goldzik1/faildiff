@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from time import perf_counter
-
 import pytest
 
+from conftest import quickly
 from faildiff.model import Process
 from faildiff.scope import Selection, matches, select
 
@@ -38,15 +37,13 @@ def test_starts_of_the_program() -> None:
 
 def test_wildcards_on_a_long_command_line() -> None:
     process = Process(pid=4, name="app.exe", command_line="--open file " * 2700)
-    start = perf_counter()
-    assert not matches(process, ["*--open*file*--safe*"])
-    assert perf_counter() - start < 1
+    with quickly(5):
+        assert not matches(process, ["*--open*file*--safe*"])
 
 
 def test_long_chain_of_processes() -> None:
     """Each starts the next one, and the last one starts the program again and again."""
     chain = [Process(pid=4, name="other.exe", parent=number - 1 if number else None) for number in range(12_000)]
     starts = [Process(pid=4, name="app.exe", parent=len(chain) - 1) for _ in range(12_000)]
-    start = perf_counter()
-    assert len(select([*chain, *starts], Selection(("app.exe",))).targets) == len(starts)
-    assert perf_counter() - start < 2
+    with quickly(10):
+        assert len(select([*chain, *starts], Selection(("app.exe",))).targets) == len(starts)

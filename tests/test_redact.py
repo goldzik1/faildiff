@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import re
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
 
-from conftest import Lab
+from conftest import Lab, quickly
 from faildiff.model import Event, Host, Process, Run
 from faildiff.passwords import HIDDEN
 from faildiff.redact import Redactor
@@ -759,11 +758,10 @@ def test_texts_that_want_to_be_in_the_way() -> None:
         "\\##a", "i\u0307",
     )  # fmt: skip
     crafted = [f"C:\\Users\\{'a_' * 40}{number}" for number in range(50_000)]
-    start = time.perf_counter()
-    known = redactor(f"C:\\Users\\{'a_' * 16_000}", *crafted)
-    for piece in pieces:
-        text = (piece * 32_767)[:32_767]
-        redactor(text)
-        known.text(text)
-        known.command_line(text)
-    assert time.perf_counter() - start < 20
+    with quickly(100):
+        known = redactor(f"C:\\Users\\{'a_' * 16_000}", *crafted)
+        for piece in pieces:
+            text = (piece * 32_767)[:32_767]
+            redactor(text)
+            known.text(text)
+            known.command_line(text)

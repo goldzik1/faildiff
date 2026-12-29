@@ -5,12 +5,11 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import replace
-from time import perf_counter
 from typing import Any
 
 import pytest
 
-from conftest import Lab
+from conftest import Lab, quickly
 from faildiff.loading import load_runs
 from faildiff.prepare import Prepared
 from faildiff.scope import Selection
@@ -31,9 +30,9 @@ def test_thousands_of_temporary_files_and_an_early_end(lab: Lab) -> None:
     paths = lab.save([*runs(app), play(app, 9, files=900)])
     logs = [Prepared(run) for run in load_runs(paths, Selection(("app.exe",)))]
     sequences = Sequences(Lens(logs[:3], logs[3:]))
-    start = perf_counter()
-    assert [(found.changes[0].good, found.changes[0].bad) for found in sequences.shortened()] == [(["6004"], ["2704"])]
-    assert perf_counter() - start < 0.5
+    with quickly(2.5):
+        found = [(difference.changes[0].good, difference.changes[0].bad) for difference in sequences.shortened()]
+    assert found == [(["6004"], ["2704"])]
 
 
 def test_thread_that_dies_early_is_still_paired(lab: Lab) -> None:

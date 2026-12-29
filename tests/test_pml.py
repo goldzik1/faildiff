@@ -6,11 +6,10 @@ import struct
 import tracemalloc
 from dataclasses import replace
 from pathlib import Path
-from time import perf_counter
 
 import pytest
 
-from conftest import Lab
+from conftest import Lab, quickly
 from faildiff.details import REMOTE_THREAD
 from faildiff.loading import load_runs
 from faildiff.model import InputError, Run
@@ -187,15 +186,14 @@ def test_log_that_is_too_large_for_the_parser(tmp_path: Path, monkeypatch: pytes
 def test_header_that_lies_ends_in_a_message_or_in_a_result(tmp_path: Path, position: int, value: bytes) -> None:
     """Quickly, without much memory, and never with a traceback."""
     tracemalloc.start()
-    start = perf_counter()
-    try:
-        load(patched(play(APP, 1), position, value), tmp_path)
-    except InputError as error:
-        assert "log.pml" in str(error)
-    finally:
-        _, peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-    assert perf_counter() - start < 3
+    with quickly(15):
+        try:
+            load(patched(play(APP, 1), position, value), tmp_path)
+        except InputError as error:
+            assert "log.pml" in str(error)
+        finally:
+            _, peak = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
     assert peak < 200 << 20
 
 

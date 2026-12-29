@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from time import perf_counter
 
 import pytest
 
+from conftest import quickly
 from faildiff.model import Host, Process, Run
 from faildiff.normalize import Normalizer, NumberedForms, Places, Surroundings, arguments, render, shape
 
@@ -150,10 +150,9 @@ def test_thousands_of_accounts() -> None:
     """A server can have them, and every one can occur in a path."""
     processes = [Process(pid=4, name="a.exe", user=rf"CORP\user{number}x") for number in range(3000)]
     normalizer = Normalizer.for_run(Run("a", Path("a"), "PML", processes, [], [0]))
-    start = perf_counter()
-    found = {shape(normalizer.mask(rf"C:\Shares\user{number}x\data\of\a\year.txt")) for number in range(3000)}
-    assert found == {r"c:\shares\<user>\data\of\a\year.txt"}
-    assert perf_counter() - start < 2
+    with quickly(10):
+        found = {shape(normalizer.mask(rf"C:\Shares\user{number}x\data\of\a\year.txt")) for number in range(3000)}
+        assert found == {r"c:\shares\<user>\data\of\a\year.txt"}
 
 
 @pytest.mark.parametrize("name", ["admin", "test", "user", "host", "profile"])

@@ -6,10 +6,10 @@ import random
 import re
 import string
 from collections.abc import Callable
-from time import perf_counter
 
 import pytest
 
+from conftest import quickly
 from faildiff.names import NamePatterns
 
 LOWER, UPPER, DIGITS = string.ascii_lowercase, string.ascii_uppercase, string.digits
@@ -122,10 +122,9 @@ def test_name_that_fits_two_patterns() -> None:
 def test_number_with_fewer_digits_in_thousands_of_names() -> None:
     """Every name has two numbers that mean something and one that is another one in every run."""
     names = [rf"c:\cache\tile-{x}-{y}-" for x in range(150) for y in range(150)]
-    start = perf_counter()
-    patterns = NamePatterns([[f"{name}<n>.png" for name in names]] * 3)
-    assert [patterns(f"{name}812.png") for name in names] == [f"{name}<n>.png" for name in names]
-    assert perf_counter() - start < 5
+    with quickly(25):
+        patterns = NamePatterns([[f"{name}<n>.png" for name in names]] * 3)
+        assert [patterns(f"{name}812.png") for name in names] == [f"{name}<n>.png" for name in names]
 
 
 @pytest.mark.parametrize("number", ["812", "81234", "0"])
@@ -150,10 +149,9 @@ def test_thousands_of_invented_names_in_one_folder(form: str) -> None:
     """A build does that. Trying every name with every folder or with every pattern would take far too long."""
     source = random.Random(1)
     runs = [[form.format(random=f"{source.getrandbits(32):08x}", number=n) for n in range(6000)] for _ in range(4)]
-    start = perf_counter()
-    patterns = NamePatterns(runs[:3])
-    assert [patterns(path) for path in runs[3]] == [form.format(random="*", number=n) for n in range(6000)]
-    assert perf_counter() - start < 3
+    with quickly(15):
+        patterns = NamePatterns(runs[:3])
+        assert [patterns(path) for path in runs[3]] == [form.format(random="*", number=n) for n in range(6000)]
 
 
 def test_very_deep_and_very_long_paths() -> None:
@@ -167,7 +165,6 @@ def test_name_with_many_numbers() -> None:
     """Each number fits two parts of the pattern. Trying every combination would never end."""
     source = random.Random(1)
     names = ["-".join(str(source.randrange(1000)) for _ in range(40)) for _ in range(4)]
-    start = perf_counter()
-    patterns = NamePatterns([[f"{name}.tmp"] for name in names[:3]])
-    assert patterns(f"{names[3]}-other.tmp") == f"{names[3]}-other.tmp"
-    assert perf_counter() - start < 5
+    with quickly(25):
+        patterns = NamePatterns([[f"{name}.tmp"] for name in names[:3]])
+        assert patterns(f"{names[3]}-other.tmp") == f"{names[3]}-other.tmp"

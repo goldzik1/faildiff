@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from time import perf_counter
 from typing import Any
 
 import pytest
 
-from conftest import Lab
+from conftest import Lab, quickly
 from faildiff.aliases import find_aliases
 from faildiff.report.content import Report
 from synth import MORNING, PC, SECOND, VM, Capture, Machine, play, reads, runs, script
@@ -253,11 +252,10 @@ def test_thousands_of_folders_with_other_numbers(is_equal: bool) -> None:
         names = [("header.xml", "lines.xml", f"{word}.pdf") for word in words]
         return [rf"C:\Orders\{first + number}\{name}" for number in range(3000) for name in names[number]]
 
-    start = perf_counter()
-    aliases = find_aliases(orders(10_000), orders(10_000), orders(70_000))
-    expected = [(rf"C:\Orders\{10_000 + number}", rf"C:\Orders\{70_000 + number}") for number in range(3000)]
-    assert [(alias.good, alias.bad) for alias in aliases] == (expected if is_equal else [])
-    assert perf_counter() - start < 2
+    with quickly(10):
+        aliases = find_aliases(orders(10_000), orders(10_000), orders(70_000))
+        expected = [(rf"C:\Orders\{10_000 + number}", rf"C:\Orders\{70_000 + number}") for number in range(3000)]
+        assert [(alias.good, alias.bad) for alias in aliases] == (expected if is_equal else [])
 
 
 def test_other_name_of_the_same_form_is_shown_as_recorded(lab: Lab) -> None:

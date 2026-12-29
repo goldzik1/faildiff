@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from time import process_time
 
 import pytest
 
@@ -41,6 +43,18 @@ class Lab:
         runs = load_runs(paths, Selection(targets, tuple(include)))
         self.comparison = compare(runs[: len(good)], runs[len(good) :])
         return build_report(self.comparison, top=top, redactor=Redactor(runs) if redact else None)
+
+
+@contextmanager
+def quickly(seconds: float) -> Iterator[None]:
+    """For work that would take minutes if it were done in the obvious way.
+
+    It counts the time of the processor, because a busy computer lets every program wait. The limits are several
+    times what a PC of today needs.
+    """
+    start = process_time()
+    yield
+    assert process_time() - start < seconds
 
 
 @pytest.fixture

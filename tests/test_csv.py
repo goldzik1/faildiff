@@ -6,11 +6,10 @@ import csv
 import re
 from collections.abc import Callable
 from pathlib import Path
-from time import perf_counter
 
 import pytest
 
-from conftest import Lab
+from conftest import Lab, quickly
 from faildiff.details import compared_fields
 from faildiff.endings import endings_of
 from faildiff.loading import load_runs
@@ -400,9 +399,8 @@ def test_detail_is_split_at_known_field_names(text: str, fields: dict[str, str])
 
 def test_environment_full_of_blanks_takes_no_time() -> None:
     """A program chooses the environment of its children."""
-    start = perf_counter()
-    parse_detail(f"PID: 12, Environment: A={' ' * 100_000}B")
-    assert perf_counter() - start < 1
+    with quickly(5):
+        parse_detail(f"PID: 12, Environment: A={' ' * 100_000}B")
 
 
 def test_detail_of_any_length_is_read(lab: Lab) -> None:

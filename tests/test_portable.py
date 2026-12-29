@@ -64,7 +64,8 @@ def test_ctrl_c_ends_the_program_without_a_question(tmp_path: Path) -> None:
     shutil.copy(folder / "python/Scripts/python.exe", folder / "python/python.exe")
     done = subprocess.run(
         [sys.executable, "-c", _KEY, folder / "faildiff.cmd", "demo", "two words"],
-        env=os.environ | {"PYTHONPATH": str(folder)},
+        # Python 3.14 and newer warn at the start that python.exe is in another folder than usual.
+        env=os.environ | {"PYTHONPATH": str(folder), "PYTHONWARNINGS": "ignore"},
         creationflags=subprocess.CREATE_NO_WINDOW,
         capture_output=True,
         text=True,

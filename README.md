@@ -246,4 +246,4 @@ Tests use only synthetic logs, which `tests/synth.py` writes. Please never commi
 faildiff reads PML files with [procmon-parser](https://github.com/eronnen/procmon-parser). It is not
 affiliated with Microsoft, and Process Monitor is not included. License: [MIT](LICENSE).
 
-Built with [Claude Code](https://claude.com/claude-code).
+Built with help of [Claude Code](https://claude.com/claude-code).

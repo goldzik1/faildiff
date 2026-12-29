@@ -175,6 +175,10 @@ def _encode(event: SynthEvent) -> tuple[int, int, bytes, bytes]:
         struct.pack_into("<q", io, 28, detail.get("Offset", 0))
         extra = struct.pack("<I", detail.get("Length", 4096)) if ok else b""
         return FILE, 23 if op == "ReadFile" else 24, _file_detail(0, path, bytes(io)), extra
+    if op == "QueryNameInformationFile":
+        name = _text(path[2:])  # without the drive
+        extra = struct.pack("<I", len(name)) + name if ok else b""
+        return FILE, 25, _file_detail(9, path, struct.pack("<QII", 0, 9, 4 + len(name))), extra
     if op == "QueryStandardInformationFile":
         size = detail.get("EndOfFile", 0)
         extra = struct.pack("<QQIBB", (size + 4095) // 4096 * 4096, size, 1, 0, 0) if ok else b""

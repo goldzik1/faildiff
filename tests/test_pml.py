@@ -7,8 +7,10 @@ import tracemalloc
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
+from procmon_parser import PMLStreamReader
 
 from conftest import Lab, quickly
 from faildiff.details import REMOTE_THREAD
@@ -150,6 +152,77 @@ def test_lengths_that_procmon_parser_takes_from_the_wrong_place(tmp_path: Path) 
     app = script(("FileSystemControl", r"\Device\NamedPipe\acme", {"ioctl": 0x11C017}))
     event = next(e for e in load(play(app, 1).to_bytes(), tmp_path).events if e.operation == "FileSystemControl")
     assert event.detail == {"Control": "FSCTL_PIPE_TRANSCEIVE"}
+
+
+VALUE = {"Type": "REG_SZ", "Data": "on"}
+COMMON = [
+    ("RegOpenKey", r"HKCU\Acme"),
+    ("RegCreateKey", r"HKCU\Acme"),
+    ("RegCloseKey", r"HKCU\Acme"),
+    ("RegQueryKey", r"HKCU\Acme"),
+    ("RegQueryValue", r"HKCU\Acme\Mode", VALUE),
+    ("RegQueryValue", r"HKCU\Acme\Mode", "NAME NOT FOUND"),
+    ("RegEnumValue", r"HKCU\Acme", {"Name": "Mode", **VALUE}),
+    ("RegEnumKey", r"HKCU\Acme", {"Name": "Mode"}),
+    ("RegEnumKey", r"HKCU\Acme", "NO MORE ENTRIES"),
+    ("QueryOpen", r"C:\Acme\a.bin"),
+    ("CreateFileMapping", r"C:\Acme\a.bin"),
+    ("CreateFile", r"C:\Acme\a.bin"),
+    ("CreateFile", r"C:\Acme\a.bin", {"Disposition": "OpenIf"}),
+    ("ReadFile", r"C:\Acme\a.bin"),
+    ("ReadFile", r"C:\Acme\a.bin", "END OF FILE"),
+    ("WriteFile", r"\Device\NamedPipe\acme"),
+    ("QueryNameInformationFile", r"C:\Acme\a.bin"),
+    ("QueryStandardInformationFile", r"C:\Acme\a.bin"),
+    ("QueryNetworkOpenInformationFile", r"C:\Acme\a.bin"),
+    ("CloseFile", r"C:\Acme\a.bin"),
+]
+
+
+@pytest.mark.parametrize("step", COMMON, ids=lambda step: step[0])
+def test_events_that_differ_in_one_byte(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: tuple[Any, ...]) -> None:
+    """Equal events are decoded only once, so everything that decides what an event says has to count."""
+    log = play(script(*[step] * 400), 1)
+    data = bytearray(log.to_bytes())
+    rows = [row for row, event in enumerate(log.writer.events, 1) if (event.op, event.path) == step[:2]]
+    starts = [event_offset(data, row) for row in rows]
+    first = 52 + struct.unpack_from("<H", data, starts[0] + 40)[0] * 8  # behind the head and the stack
+    size = starts[1] - starts[0] - first
+    changes = [(first + place, bits) for place in range(size) for bits in (0x01, 0xFF)]
+    assert len(changes) < len(starts)
+    for start, (place, bits) in zip(starts[1:], changes):  # the first event stays as it is
+        data[start + place] ^= bits
+    run = load(bytes(data), tmp_path)
+    monkeypatch.setattr("faildiff.loading.pml._PARAMETERS", {})  # let procmon-parser decode every event
+    expected = load(bytes(data), tmp_path)
+    assert run.events == expected.events
+    assert (run.warnings, run.undecoded) == (expected.warnings, expected.undecoded)
+
+
+def test_equal_events_are_decoded_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """procmon-parser is slow, and a program does the same to many files."""
+    decode = PMLStreamReader.get_event_at_offset
+    asked = []
+
+    def count(reader: PMLStreamReader, offset: int) -> Any:
+        asked.append(offset)
+        return decode(reader, offset)
+
+    monkeypatch.setattr(PMLStreamReader, "get_event_at_offset", count)
+    run = load(play(script(*reads(500)), 1).to_bytes(), tmp_path)
+    assert len(run.events) > 500
+    assert len(asked) < 20
+
+
+def test_damaged_event_that_is_left_out_anyway(tmp_path: Path) -> None:
+    """Its operation is enough to know that it does not count, so there is nothing to warn of."""
+    log = play(script(("IRP_MJ_CLOSE", r"C:\Acme\part1.bin")), 1)
+    row = next(row for row, event in enumerate(log.writer.events, 1) if event.op == "IRP_MJ_CLOSE")
+    start = event_offset(log.to_bytes(), row)
+    depth = struct.unpack_from("<H", log.to_bytes(), start + 40)[0]
+    run = load(patched(log, start + 52 + depth * 8 + 64, b"\x04\x80\0\0\xff\xff\xff\xff"), tmp_path)
+    assert run.dropped.total() == 1
+    assert not any("decoded" in warning for warning in run.warnings)
 
 
 def test_service_that_starts_a_child_for_the_program(tmp_path: Path) -> None:

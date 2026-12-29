@@ -41,10 +41,10 @@ def catch(
     The very first run is seldom like the next ones, because it fills caches and creates files that they find. If it
     is a good one, its log is used only when there are not enough others.
     """
-    caught, has_recovered = Caught(), False
+    caught = Caught()
     first: list[Path] = []
-    settled = 0  # good logs that stay: those before the last failure and the next one after it
-    while caught.runs < most and not (has_recovered and len(caught.good) >= ENOUGH):
+    settled = 0  # good logs that stay: those before the last failure and the next one after it, which has to come
+    while caught.runs < most and (len(caught.bad) < failures or len(caught.good) < max(settled, ENOUGH)):
         caught.runs += 1
         log = folder / "run.pml"  # until it is known how the run ends
         run = record(log)
@@ -64,7 +64,6 @@ def catch(
                 caught.bad.pop().unlink()
         elif len(caught.good) > settled + _KEPT_GOOD:
             caught.good.pop(settled).unlink()
-        has_recovered |= is_good and len(caught.bad) >= failures
         if run.exit_code is None:
             break  # the program is still there, and it would disturb the next run
     if len(caught.good) < ENOUGH:

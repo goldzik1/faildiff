@@ -46,7 +46,7 @@ ruff format --check
 | Folder | |
 | --- | --- |
 | `src/faildiff/loading` | Reads PML and CSV logs into the plain data of `model.py`. |
-| `src/faildiff` | Compares: names and noise (`normalize.py`, `names.py`, `noise.py`), sets of operations (`setdiff.py`), threads (`seqdiff.py`), points (`ranking.py`). `compare.py` puts it together. |
+| `src/faildiff` | Compares: names and noise (`normalize.py`, `names.py`, `noise.py`), sets of operations (`setdiff.py`), threads (`seqdiff.py`), points (`ranking.py`). `compare.py` puts it together. `symbols.py` names the functions for the report. |
 | `src/faildiff/report` | `content.py` turns a comparison into sentences and fields, and one module for each format shows them. |
 | `tests` | One file for each topic, named after what a user would notice. |
 | `validation` | Failures with a known cause, recorded with Process Monitor, and the scripts to repeat that. |

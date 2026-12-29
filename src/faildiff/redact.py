@@ -100,20 +100,23 @@ class _Names:
 
 
 class Redactor:
-    """Learns the names in some runs and writes marks in their place."""
+    """Learns the names in some runs and writes marks in their place.
 
-    def __init__(self, runs: Sequence[Run]):
+    `folders` are those that the user has named. A warning can quote them, and they can lead through a profile.
+    """
+
+    def __init__(self, runs: Sequence[Run], folders: Iterable[str] = ()):
         users, hosts = _Names("user"), _Names("host")
         for run in runs:
             _learn_accounts(run, users, hosts)
         servers: dict[str, None] = {}
-        folders: dict[str, None] = {}
-        for text in dict.fromkeys(text for run in runs for text in _texts(run)):
+        profiles: dict[str, None] = {}
+        for text in dict.fromkeys([*folders, *(text for run in runs for text in _texts(run))]):
             servers |= dict.fromkeys(share["name"] for form in _SERVERS for share in form.finditer(text))
-            folders |= dict.fromkeys(profile["name"] for form in _PROFILES for profile in form.finditer(text))
+            profiles |= dict.fromkeys(profile["name"] for form in _PROFILES for profile in form.finditer(text))
         for name in servers:
             hosts.add(*_names_of(name))
-        for name in sorted(folders, key=lambda name: "~" in name):  # DOS names last, when all others are known
+        for name in sorted(profiles, key=lambda name: "~" in name):  # DOS names last, when all others are known
             users.add(_PROFILE_VERSION.sub("", name))
         self._marks = hosts.marks() | users.marks()
         self._numbered: dict[str, dict[str, str]] = {"sid": {}, "mail": {}}

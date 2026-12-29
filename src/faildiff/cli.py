@@ -28,6 +28,7 @@ from .report.markdown import render_markdown
 from .report.processes import render_processes
 from .report.terminal import render_terminal, safe
 from .scope import Selection
+from .symbols import Symbols
 
 EXIT_SAME, EXIT_DIFFERENT, EXIT_ERROR = 0, 1, 2
 EXIT_OK = 0  # of a command that does not tell with its exit code whether there is a difference
@@ -213,6 +214,7 @@ def _add_compare(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "--include-process", action="append", default=[], metavar="NAME",
         help="also take this process, for example a service that works for the program; may be repeated",
     )  # fmt: skip
+    _add_symbols(command)
     _add_report_options(command)
 
 
@@ -244,6 +246,14 @@ def _add_demo(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     )
     command.set_defaults(run=_demo)
     _add_report_options(command)
+
+
+def _add_symbols(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--symbols", action="append", default=[], type=Path, metavar="FOLDER",
+        help="folder with the program files and their PDB files, to name the function and the line of each call; "
+        "may be repeated, works only on Windows",
+    )  # fmt: skip
 
 
 def _add_report_options(command: argparse.ArgumentParser) -> None:
@@ -304,6 +314,7 @@ def _add_catch(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--runs", type=_positive, default=100, metavar="N", help="give up after this number of runs (default: 100)"
     )
     _add_recording_options(command)
+    _add_symbols(command)
     _add_report_options(command)
 
 
@@ -351,10 +362,12 @@ def _compare(options: argparse.Namespace) -> int:
     paths = [*good_paths, *bad_paths]
     files = _files(options)
     _check_names(paths, files)
+    symbols = Symbols(options.symbols) if options.symbols else None
     runs = load_runs(paths, selection)
     _label(runs)
     good, bad = runs[: len(good_paths)], runs[len(good_paths) :]
-    report = build_report(compare(good, bad), top=options.top, redactor=Redactor(runs) if options.redact else None)
+    redactor = Redactor(runs, map(str, options.symbols)) if options.redact else None
+    report = build_report(compare(good, bad), top=options.top, redactor=redactor, symbols=symbols)
     problems = []
     for name, path in files.items():
         text = _FORMATS[name](report)
@@ -448,6 +461,8 @@ def _catch(options: argparse.Namespace) -> int:
     except OSError as error:
         raise InputError(f"{folder}: {error.strerror or error}") from error
     _check_names([], _files(options))
+    if options.symbols:
+        Symbols(options.symbols)  # so that nobody learns of a wrong name only after the last run
     caught = catch(
         folder, lambda log: _record_to(log, options), most=options.runs, tell=lambda line: _show(f"{safe(line)}\n")
     )
@@ -458,6 +473,7 @@ def _catch(options: argparse.Namespace) -> int:
         raise InputError("no run was good, so there is nothing to compare with")
     command = ["compare", "--good", str(folder / "good*.pml"), "--bad", str(folder / "bad*.pml")]
     command += ["--process", pattern_of(caught.program, options.program[1:]), *_report_options(options)]
+    command += [part for symbols in options.symbols for part in ("--symbols", str(symbols))]
     kept = f"{counted(len(caught.good), 'good run')} and {counted(len(caught.bad), 'bad run')}"
     return _compare_openly(f"\nThe logs of {kept} are in {folder}.", command)
 

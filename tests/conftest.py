@@ -14,6 +14,7 @@ from faildiff.loading import load_runs
 from faildiff.redact import Redactor
 from faildiff.report.content import Report, build_report
 from faildiff.scope import Selection
+from faildiff.symbols import Symbols
 from synth import Capture
 
 
@@ -36,13 +37,14 @@ class Lab:
         include: Sequence[str] = (),
         top: int = 20,
         redact: bool = False,
+        symbols: Symbols | None = None,
     ) -> Report:
         logs = [*good, *(bad if isinstance(bad, Sequence) else [bad])]
         paths = [log if isinstance(log, Path) else log.save(self._folder) for log in logs]
         targets = (process,) if isinstance(process, str) else process
         runs = load_runs(paths, Selection(targets, tuple(include)))
         self.comparison = compare(runs[: len(good)], runs[len(good) :])
-        return build_report(self.comparison, top=top, redactor=Redactor(runs) if redact else None)
+        return build_report(self.comparison, top=top, redactor=Redactor(runs) if redact else None, symbols=symbols)
 
 
 @contextmanager

@@ -53,7 +53,7 @@ faildiff catch flaky --procmon C:\Tools\ProcessMonitor -- C:\Acme\app.exe --fast
 This records one run after the other into the new folder `flaky` until one fails, which means until the program ends with
 another exit code than 0. If your program says it in another way, put a script around it. Then faildiff goes on until
 there are three good runs and one of them came after the failure, and compares them. The options are those of
-`faildiff record`, those of the report, and this one:
+`faildiff record`, those of the report, `--symbols`, and this one:
 
 | Option | |
 | --- | --- |

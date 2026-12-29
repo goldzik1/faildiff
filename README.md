@@ -94,6 +94,7 @@ set of runs. `faildiff processes good1.pml` lists the processes in a log, if you
 | `--good`, `--bad` | Logs, PML or CSV. `*` and `?` are allowed. |
 | `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. Give it more than once when several programs belong together. |
 | `--include-process` | Another process to take in, such as a service that works for the program. |
+| `--symbols` | A folder with the program files and their PDB files, for example `build\Release`. The report then names the function and the line of each call, see [Called from](#how-to-read-the-report). It can be given more than once. |
 | `--html`, `--markdown`, `--json` | Also write the report as a page for a browser, as text for an issue or a chat, or [for a script](docs/json.md). |
 | `--top` | How many differences to list. The default is 20. |
 | `--redact` | Hide user names, computer names, account IDs, mail addresses and secrets, see [Privacy](#privacy). |
@@ -140,7 +141,9 @@ others. faildiff called a difference significant 33 times, always with medium co
   differences that faildiff finds between your good runs.
 - **Called from** is the code that asked for the operation, as module+RVA, innermost call first. Add the image base and
   you are at the place in IDA or Ghidra, whatever ASLR did. It is a return address, so the call is the instruction
-  before it.
+  before it. With `--symbols build\Release` the function and the source line follow:
+  `app.exe+0x1340 LoadLicense license.cpp:57`. This works only on Windows, and that folder needs the same build of the
+  program as in the log, together with its PDB file.
 - `-` marks a step that the bad run never makes, `+` one that no good run makes, and `!` one that has another result or
   other data in the bad run.
 - **Row** is the position in the log, counted without a filter.

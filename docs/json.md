@@ -65,7 +65,7 @@ meaning. New fields can come at any time, so ignore the ones that you do not kno
 | `pid`, `tid`, `command_line` | `tid` is `null` if the log does not have it. |
 | `operation`, `path`, `result`, `detail` | The columns of Process Monitor. `detail` is split into its fields. |
 | `compared_as` | Operation and result as faildiff compares them. They differ only for a connection that failed, because Process Monitor writes SUCCESS for it. |
-| `called_from` | The call path in the program, innermost call first. Return addresses as module+RVA. |
+| `called_from` | The call path in the program, innermost call first. Return addresses as module+RVA. With `--symbols` the function and the source line follow. |
 | `through` | DLLs of Windows that made the request for the program. |
 
 ## Where the runs diverge

@@ -131,8 +131,11 @@ def test_command_compares_what_it_has_caught(
     recordings: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    symbols: list[list[Path]] = []
+    monkeypatch.setattr(cli, "Symbols", symbols.append)  # which finds none
     recordings += ["", "", "", "config", ""]
-    assert main(["catch", "my logs", "--top", "3", "--markdown", "my logs/report.md", "--", PROGRAM]) == 1
+    options = "--top", "3", "--markdown", "my logs/report.md", "--symbols", "build", "--symbols", "my libs"
+    assert main(["catch", "my logs", *options, "--", PROGRAM]) == 1
     progress, notice, report = capsys.readouterr().out.split("\n\n", 2)
     assert progress.splitlines() == [
         "run 1: exit code 0, 163 events, good1.pml",
@@ -147,6 +150,13 @@ def test_command_compares_what_it_has_caught(
     program, *command = (quoted or plain for quoted, plain in re.findall(r'"([^"]*)"|(\S+)', line))
     assert (program, main(command)) == ("faildiff", 1)
     assert capsys.readouterr().out == report
+    assert symbols == [[Path("build"), Path("my libs")]] * 3, "before the first run, for the report, by hand"
+
+
+def test_wrong_folder_of_symbols_is_found_before_the_first_run(recordings: list[str], tmp_path: Path) -> None:
+    recordings += ["config"]
+    assert main(["catch", str(tmp_path / "logs"), "--symbols", str(tmp_path / "typo"), "--", PROGRAM]) == 2
+    assert recordings == ["config"]
 
 
 def test_command_without_a_failure(recordings: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

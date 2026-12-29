@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -13,10 +14,11 @@ from ..conditions import Condition
 from ..details import is_failure
 from ..differences import FieldChange, Kind
 from ..endings import Ending, endings_of, other_ending
-from ..model import TICKS_PER_SECOND, Event
+from ..model import TICKS_PER_SECOND, Event, Frame
 from ..normalize import arguments
 from ..ranking import Entry
 from ..redact import Redactor
+from ..symbols import Symbols
 from ..views import Lens, View
 from .context import Line, Surroundings
 from .wording import reasons_of, summary_of
@@ -41,7 +43,7 @@ class Side:
     result: str
     compared_as: tuple[str, str]  # operation and result, not as recorded for a connection that failed
     detail: dict[str, str]
-    called_from: list[str]  # innermost first, module+RVA of the return address
+    called_from: list[str]  # innermost first, module+RVA of the return address; with --symbols also function and line
     through: list[str]  # Windows DLLs that made the request on behalf of the program
 
 
@@ -138,8 +140,13 @@ class Report:
     warnings: list[str]
 
 
-def build_report(comparison: Comparison, *, top: int, redactor: Redactor | None = None) -> Report:
-    """The redactor changes the comparison itself before anything is written, so nothing below has to think of it."""
+def build_report(
+    comparison: Comparison, *, top: int, redactor: Redactor | None = None, symbols: Symbols | None = None
+) -> Report:
+    """The redactor changes the comparison itself before anything is written, so nothing below has to think of it.
+
+    The symbols come last, so that no finding can depend on them.
+    """
     groups = comparison.analysis.lens.good, comparison.analysis.lens.bad
     good_ends, bad_ends = ([endings_of(view.run) for view in views] for views in groups)  # reads all events
     if redactor:
@@ -154,7 +161,7 @@ def build_report(comparison: Comparison, *, top: int, redactor: Redactor | None 
     dropped: Counter[str] = Counter()
     for view in (*lens.good, *lens.bad):
         dropped += view.run.dropped
-    return Report(
+    report = Report(
         faildiff=__version__,
         headline=_headline(comparison, items, bad_runs, ending),
         is_significant=_is_rated(items) or bool(ending) or any(run.is_significant for run in bad_runs),
@@ -187,6 +194,35 @@ def build_report(comparison: Comparison, *, top: int, redactor: Redactor | None 
         ),
         warnings=comparison.warnings,
     )
+    if symbols:
+        _name_callers(report, comparison, symbols, redactor)
+    return report
+
+
+def _name_callers(report: Report, comparison: Comparison, symbols: Symbols, redactor: Redactor | None) -> None:
+    """Write the function and the line behind each address in the call paths of a finished report."""
+    shown = list(_callers(report, comparison))
+    names, warnings = symbols.names(frame for _, frames in shown for frame in frames)
+    hidden = redactor.names if redactor else str
+    for side, frames in shown:
+        side.called_from = [f"{frame} {hidden(names[frame])}" if frame in names else str(frame) for frame in frames]
+    report.warnings = [*report.warnings, *map(hidden, warnings)]
+
+
+def _callers(report: Report, comparison: Comparison) -> Iterator[tuple[Side, Sequence[Frame]]]:
+    """Every call path in the report. A good side is always of the reference, a bad one of the first bad run."""
+    split, lens = report.split, comparison.analysis.lens
+    pairs = [(lens, item.good, item.bad) for item in report.items]
+    for alone, run in zip(comparison.alone, report.bad_runs):
+        if run.item:
+            pairs.append((alone.lens, run.item.good, run.item.bad))
+    if split:
+        pairs += [(lens, split.last_common, split.last_common_bad), (lens, split.only_in_good, split.instead)]
+    for lens, good, bad in pairs:
+        for view, side in ((lens.reference, good), (lens.bad[0], bad)):
+            if side:
+                events = view.run.events
+                yield side, events[bisect_left(events, side.row, key=lambda event: event.row)].caller.frames
 
 
 def _run_ends(lens: Lens, view: View, endings: Sequence[Ending], *, is_good: bool) -> Iterator[RunEnd]:

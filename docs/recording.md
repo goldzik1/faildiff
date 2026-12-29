@@ -12,6 +12,8 @@ you when it records.
 - The second bad run removes what merely happened by chance in the first.
 - Alternating makes it unlikely that something else has changed in between, for example through an update.
 - Start each run from the same state. If the program leaves something behind that the next run finds, remove it before.
+- Run the program once before the first recording. The first run after an installation or a restart fills caches, and so
+  it is seldom like the next ones.
 - The more the runs have in common, the better. The best case is the same computer, the same account and the same
   build.
 
@@ -57,8 +59,9 @@ there are three good runs and one of them came after the failure, and compares t
 | --- | --- |
 | `--runs` | Give up after this number of runs. The default is 100. |
 
-Of the good runs before the failure only the last five are kept, so a long hunt does not fill the disk. The logs stay in
-the folder, and above the report is the `faildiff compare` command that gives the same one.
+Of the good runs before the failure only the last five are kept, so a long hunt does not fill the disk. The log of the
+very first run is deleted as soon as there are three other good ones: it fills caches, and so it is seldom like the
+rest. The other logs stay in the folder, and above the report is the `faildiff compare` command that gives the same one.
 
 A run that takes longer than `--timeout` counts as a failure and is the last one, because the program is still there.
 

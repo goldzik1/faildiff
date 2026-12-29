@@ -70,10 +70,22 @@ def test_failure_that_does_not_come_or_does_not_go(ending: int, good: int, bad: 
 
 
 def test_log_with_gaps_is_not_used(tmp_path: Path) -> None:
-    caught, told = play_runs(tmp_path, [0, GAPS, 0, 1, 0])
-    assert names(caught.good) == ["good1.pml", "good3.pml", "good5.pml"]
+    caught, told = play_runs(tmp_path, [1, GAPS, 0, 0, 0])
+    assert names(caught.good) == ["good3.pml", "good4.pml", "good5.pml"]
     assert told[1] == "run 2: exit code 0, but the log lacks events and is not used"
     assert not (tmp_path / "run.pml").exists()
+
+
+def test_first_run_is_used_only_if_there_are_not_enough_others(tmp_path: Path) -> None:
+    """It fills caches, so it differs from the others. Yet it can be the only good one, if it breaks the next runs."""
+    for folder, endings, good in (
+        ("others", [0, 0, 1, 0], ["good2.pml", "good4.pml", "good5.pml"]),
+        ("alone", [0, 1], ["good1.pml"]),
+    ):
+        (tmp_path / folder).mkdir()
+        caught, _ = play_runs(tmp_path / folder, endings, most=6)
+        assert names(caught.good) == good
+        assert {path.name for path in (tmp_path / folder).iterdir()} == {*good, *names(caught.bad)}
 
 
 def test_program_that_hangs_is_the_last_run(tmp_path: Path) -> None:
@@ -130,7 +142,7 @@ def test_command_compares_what_it_has_caught(
         "run 5: exit code 0, 163 events, good5.pml",
     ]
     said, line = notice.splitlines()
-    assert said == "The logs of 4 good runs and 1 bad run are in my logs. This command gives the same report:"
+    assert said == "The logs of 3 good runs and 1 bad run are in my logs. This command gives the same report:"
     assert SETTINGS in report.splitlines()[0]
     program, *command = (quoted or plain for quoted, plain in re.findall(r'"([^"]*)"|(\S+)', line))
     assert (program, main(command)) == ("faildiff", 1)

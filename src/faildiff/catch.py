@@ -31,8 +31,12 @@ def catch(folder: Path, record: Callable[[Path], Recording], *, most: int, tell:
 
     `record` makes one recording. A run is good if the program ends with exit code 0. A good run after the failure
     shows that this was not the beginning of something else, such as an update.
+
+    The very first run is seldom like the next ones, because it fills caches and creates files that they find. If it
+    is a good one, its log is used only when there are not enough others.
     """
     caught, has_recovered = Caught(), False
+    first: list[Path] = []
     while caught.runs < most and not (has_recovered and len(caught.good) >= ENOUGH):
         caught.runs += 1
         log = folder / "run.pml"  # until it is known how the run ends
@@ -44,7 +48,7 @@ def catch(folder: Path, record: Callable[[Path], Recording], *, most: int, tell:
             tell(f"run {caught.runs}: {ending}, but the log lacks events and is not used")
             continue
         is_good = run.exit_code == 0
-        kept = caught.good if is_good else caught.bad
+        kept = caught.bad if not is_good else caught.good if caught.runs > 1 else first
         kept.append(log.rename(folder / f"{'good' if is_good else 'bad'}{caught.runs}.pml"))
         tell(f"run {caught.runs}: {ending}, {run.events:,} events, {kept[-1].name}")
         if is_good and not caught.bad and len(kept) > _KEPT_GOOD:
@@ -54,6 +58,11 @@ def catch(folder: Path, record: Callable[[Path], Recording], *, most: int, tell:
         has_recovered |= is_good and bool(caught.bad)
         if run.exit_code is None:
             break  # the program is still there, and it would disturb the next run
+    if len(caught.good) < ENOUGH:
+        caught.good[:0] = first
+    else:
+        for log in first:
+            log.unlink()
     return caught
 
 

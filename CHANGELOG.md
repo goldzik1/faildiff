@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Ctrl+C ends `faildiff catch`, and what was caught until then is compared.
+- An account whose name is also a value of the program, or a part of the name of a computer, no longer looks like a
+  difference.
+
 ## 0.1.0 (2026-12-29)
 
 The first release. faildiff compares Process Monitor logs of runs that work with at least one of a run that fails, and

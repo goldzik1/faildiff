@@ -22,8 +22,8 @@ def test_report_and_measurement(tmp_path: Path, capsys: pytest.CaptureFixture[st
     output = capsys.readouterr()
     assert KEY in output.out
     assert "in scope" not in output.out
+    assert re.findall(r"in scope  (.*)", output.err) == [str(path) for path in (*good, bad)]
     lines = [line.split() for line in output.err.splitlines() if line]
-    assert [line[-1] for line in lines[:4]] == [str(path) for path in (*good, bad)]
     total, in_scope = int(lines[0][2]), int(lines[0][4])
     assert total == len(logs[0].writer.events)
     assert 30 < in_scope < total

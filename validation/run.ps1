@@ -33,7 +33,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$record = Join-Path $PSScriptRoot '..\scripts\record.ps1'
+$record = Join-Path $PSScriptRoot '..\src\faildiff\record.ps1'
 $program = Join-Path $PSScriptRoot 'program'
 $apps = Join-Path $PSScriptRoot 'apps'
 

@@ -39,10 +39,10 @@
     Seconds to go on recording after the end of the program, because some events arrive late.
 
 .EXAMPLE
-    .\scripts\record.ps1 -Procmon C:\Tools\ProcessMonitor -Log good1.pml -Program C:\Acme\app.exe
+    .\record.ps1 -Procmon C:\Tools\ProcessMonitor -Log good1.pml -Program C:\Acme\app.exe
 
 .EXAMPLE
-    .\scripts\record.ps1 -Procmon C:\Tools\ProcessMonitor -Log bad1.pml
+    .\record.ps1 -Procmon C:\Tools\ProcessMonitor -Log bad1.pml
 #>
 [CmdletBinding()]
 param(

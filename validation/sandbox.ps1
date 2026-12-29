@@ -35,8 +35,8 @@ function Invoke-InTheSandbox {
     $null = Start-Transcript C:\logs\transcript.txt
     try {
         # Everything runs from normal folders, because a shared one is not like the disk of a computer.
-        $null = New-Item -ItemType Directory C:\faildiff\scripts, C:\faildiff\validation
-        Copy-Item C:\repository\scripts\record.ps1 C:\faildiff\scripts
+        $null = New-Item -ItemType Directory C:\faildiff\src\faildiff, C:\faildiff\validation
+        Copy-Item C:\repository\src\faildiff\record.ps1 C:\faildiff\src\faildiff
         'run.ps1', 'program', 'apps' | ForEach-Object { Copy-Item "C:\repository\validation\$_" C:\faildiff\validation -Recurse }
         Copy-Item C:\procmon C:\faildiff\procmon -Recurse
         & C:\faildiff\validation\run.ps1 -Procmon (Join-Path C:\faildiff\procmon $Tool) -Logs C:\faildiff\logs -Verbose

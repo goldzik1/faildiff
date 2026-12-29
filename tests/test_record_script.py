@@ -1,4 +1,4 @@
-"""scripts/record.ps1 with a stand-in for Process Monitor, see fakeprocmon.py. Nothing is recorded here."""
+"""record.ps1 with a stand-in for Process Monitor, see fakeprocmon.py. Nothing is recorded here."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from synth import play
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Process Monitor runs on Windows only")
 
 ROOT = Path(__file__).parents[1]
+SCRIPT = Path("src", "faildiff", "record.ps1")
 CATEGORIES = "process,file-system,registry,network"
 FOR_ANYBODY = ("#Requires -RunAsAdministrator\n", "")
 FAILURE = "It does not work."  # says the program in the recordings of the validation
@@ -64,15 +65,15 @@ class Desk:
             f"    os._exit(fakeprocmon.main(Path({str(folder)!r}), sys.orig_argv[1:]))\n",
             "utf-8",
         )
-        self.script = folder / "scripts" / "record.ps1"
-        self.script.parent.mkdir()
+        self.script = folder / SCRIPT
+        self.script.parent.mkdir(parents=True)
         shorter = (
             ("$SecondsToStart = 30", "$SecondsToStart = 2"),
             ("$SecondsToClose = 180", "$SecondsToClose = 1"),
             ("$Settle = 2", "$Settle = 0"),
             ("Start-Sleep -Seconds 1", "Start-Sleep -Seconds 0"),
         )
-        self.script.write_text(changed(ROOT / "scripts" / "record.ps1", FOR_ANYBODY, *shorter), "ascii")
+        self.script.write_text(changed(ROOT / SCRIPT, FOR_ANYBODY, *shorter), "ascii")
 
     def record(self, *runs: Mapping[str, str | int | Sequence[str]]) -> list[Any]:
         """The result or the error message of each run, all of them in one PowerShell because its start is slow."""
@@ -230,7 +231,7 @@ def test_folder_of_process_monitor(desk: Desk) -> None:
 def test_help_of_the_scripts() -> None:
     """Get-Help misses it without an error when the lines above it are not right."""
     done = powershell(
-        "'scripts\\record.ps1', 'validation\\run.ps1', 'validation\\sandbox.ps1' | "
+        f"'{SCRIPT}', 'validation\\run.ps1', 'validation\\sandbox.ps1' | "
         "ForEach-Object { (Get-Help (Convert-Path $_)).Synopsis }",
         ROOT,
     )

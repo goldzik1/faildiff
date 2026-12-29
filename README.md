@@ -116,13 +116,13 @@ reads. faildiff is developed on Windows. Other systems are not tested.
 
 ## Record your own runs
 
-[scripts/record.ps1](scripts/record.ps1) records one run. It starts Process Monitor, runs the program,
+[record.ps1](src/faildiff/record.ps1) records one run. It starts Process Monitor, runs the program,
 waits for its end and closes the log properly. Open PowerShell as administrator in the folder of this
 repository:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\record.ps1 -Procmon C:\Tools\ProcessMonitor -Log g1.pml -Program C:\Acme\app.exe
+.\src\faildiff\record.ps1 -Procmon C:\Tools\ProcessMonitor -Log g1.pml -Program C:\Acme\app.exe
 ```
 
 `-Procmon` is the folder where you have unpacked Process Monitor. A program that the script starts gets

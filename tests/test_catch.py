@@ -21,6 +21,7 @@ from synth import play
 PROGRAM = r"C:\Acme\app.exe"
 GAPS = "gaps"  # a run whose log lacks events
 STUCK = "stuck"  # the same, and the program does not end
+CTRL_C = "Ctrl+C"
 
 
 def play_runs(
@@ -35,6 +36,8 @@ def play_runs(
         log.write_bytes(b"log")
         assert len(list(folder.iterdir())) <= 1 + 6 * failures + 3, "first run, good ones next to failures, bad ones"
         ending = waiting.pop(0) if len(waiting) > 1 else waiting[0]
+        if ending == CTRL_C:
+            raise KeyboardInterrupt
         code = ending if isinstance(ending, int) else 0 if ending == GAPS else None
         return Recording(log, 41022, 12.5, PROGRAM, code, ending not in (GAPS, STUCK))
 
@@ -132,6 +135,20 @@ def test_program_that_hangs_is_the_last_run_even_without_a_usable_log(tmp_path: 
     caught, told = play_runs(tmp_path, [0, 0, STUCK, 0])
     assert (caught.runs, caught.bad) == (3, [])
     assert told[-1] == "run 3: still running, but the log lacks events and is not used"
+
+
+@pytest.mark.parametrize("before", [[0, 1], [0, 0, 1, 0, 0]], ids=["at once", "later"])
+def test_ctrl_c_ends_the_hunt(before: list[int], tmp_path: Path) -> None:
+    caught, told = play_runs(tmp_path, [*before, CTRL_C], failures=2)
+    assert (caught.runs, len(caught.good), len(caught.bad)) == (len(before) + 1, max(1, len(before) - 2), 1)
+    assert told[-1] == f"run {caught.runs}: interrupted, so its log is not used"
+    assert {path.name for path in tmp_path.iterdir()} == {*names(caught.good), *names(caught.bad)}
+
+
+@pytest.mark.parametrize("before", [[], [0, 0], [1]], ids=["first run", "no failure", "no good run"])
+def test_ctrl_c_with_nothing_to_compare(before: list[int], tmp_path: Path) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        play_runs(tmp_path, [*before, CTRL_C])
 
 
 @pytest.mark.parametrize(

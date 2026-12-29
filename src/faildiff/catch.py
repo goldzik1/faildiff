@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,6 +41,8 @@ def catch(
 
     The very first run is seldom like the next ones, because it fills caches and creates files that they find. If it
     is a good one, its log is used only when there are not enough others.
+
+    Ctrl+C ends the hunt. What there is until then is used if it can be compared.
     """
     caught = Caught()
     first: list[Path] = []
@@ -47,7 +50,15 @@ def catch(
     while caught.runs < most and (len(caught.bad) < failures or len(caught.good) < max(settled, ENOUGH)):
         caught.runs += 1
         log = folder / "run.pml"  # until it is known how the run ends
-        run = record(log)
+        try:
+            run = record(log)
+        except KeyboardInterrupt:
+            if not caught.bad or not caught.good + first:
+                raise
+            tell(f"run {caught.runs}: interrupted, so its log is not used")
+            with suppress(OSError):  # when Process Monitor did not answer, it can still have the log open
+                log.unlink()
+            break
         caught.program = run.program
         ending = "still running" if run.exit_code is None else describe_exit(str(run.exit_code))
         if not run.is_complete:

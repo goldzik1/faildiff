@@ -112,7 +112,7 @@ _ABOUT_CATCHING = f"""\
 A run is good when the program ends with exit code 0. A program that says it in another way needs
 a script around it. A run that takes longer than --timeout is bad and the last one, because the
 program is still there. After the last failure faildiff goes on until there are three good runs
-and one of them came later.
+and one of them came later. Ctrl+C ends the hunt, and what was caught until then is compared.
 
 FOLDER keeps at most 9 logs: the last five good runs before the failure, one after it and three
 bad ones. With --failures 2 or 3 there can be 15 or 21. While faildiff records, the log of the

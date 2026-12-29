@@ -70,6 +70,7 @@ Two failures can have different reasons, so the report also compares each bad ru
 different ways.
 
 A run that takes longer than `--timeout` counts as a failure and is the last one, because the program is still there.
+If you have waited long enough, press Ctrl+C: faildiff compares what it has caught until then.
 
 The exit code is 1 when there is a significant difference and 0 when there is none or no run has failed.
 

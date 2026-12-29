@@ -107,7 +107,7 @@ def _page(report: Report) -> Iterator[str]:
 
 
 def _part(name: str) -> str:
-    return files(__package__).joinpath(name).read_text("utf-8")
+    return files("faildiff.report").joinpath(name).read_text("utf-8")
 
 
 def _policy(style: str, script: str) -> str:

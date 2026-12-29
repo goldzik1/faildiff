@@ -72,6 +72,7 @@ jobs:
       - run: pipx run build
       - run: pipx run twine check --strict dist/*
       - name: Every link of the README works on PyPI, too
+        if: matrix.system == 'ubuntu' # Windows has no unzip there, and the text is the same
         run: |
           unzip -p dist/*.whl "*/METADATA" > metadata.txt
           grep -q "^Description-Content-Type: text/markdown" metadata.txt

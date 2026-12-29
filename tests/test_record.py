@@ -80,6 +80,7 @@ def test_batch_file(desk: Desk) -> None:
     """It is found from the folder of the user, not from that of the program, and its process has another name."""
     (desk.folder / "work").mkdir()
     (desk.folder / "tool [2].cmd").write_text("@cd> told.txt\n@exit 5\n", "ascii")
+    (desk.folder / "tool 2.cmd").write_text("@exit 6\n", "ascii")  # brackets are wildcards for PowerShell
     options = "--procmon", str(desk.console), "--directory", "work"
     done = desk.faildiff("record", "good1.pml", *options, "--", r".\tool [2].cmd")
     assert (done.returncode, done.stderr) == (0, "")

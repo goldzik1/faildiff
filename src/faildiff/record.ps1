@@ -89,13 +89,20 @@ function Get-NewLogPath([string] $Path) {
 }
 
 function Find-Program([string] $Name) {
-    # With a wildcard Get-Command would name any program that fits, and that one would run.
-    $found = if ($Name -notmatch '[*?]') { Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue }
+    # With a wildcard Get-Command would name any program that fits, and that one would run. [ and ] are wildcards, too,
+    # but a real path can have them, as in "setup[1].exe".
+    $found = @(if ($Name -notmatch '[][*?]') {
+        Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object Source
+    } elseif (Split-Path $Name) {
+        $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Name)
+        @('') + "$env:PATHEXT".Split(';') | ForEach-Object { "$full$_" } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+    })
     if (-not $found) {
         $hint = if (-not (Split-Path $Name)) { " Write .\$Name if it is in the current folder." }
         throw "There is no program $Name.$hint"
     }
-    @($found)[0].Source
+    $found[0]
 }
 
 function Assert-NothingRecords {

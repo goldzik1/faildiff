@@ -1,0 +1,57 @@
+# The known cause of each failure of the second round, as Process Monitor should show it in the bad run. It was
+# written down before the first recording. "path" is the end of the path. In it "*" stands for anything and "?" for
+# one character. "process" is what a user would give to --process.
+
+[blocked]
+process = "*-File report.ps1" # the recording script runs in powershell.exe as well
+operations = ["CreateFile"]
+path = '\report.ps1:Zone.Identifier'
+result = "SUCCESS" # only a file from the internet has this mark
+
+[com]
+process = "cscript.exe"
+operations = ["RegOpenKey"]
+path = '\FaildiffTest.Files*' # with or without the key CLSID below it
+result = "NAME NOT FOUND"
+
+[busy]
+process = "git.exe"
+operations = ["CreateFile"]
+path = '\busy\report.xlsx'
+result = "SHARING VIOLATION"
+
+[offline]
+process = "curl.exe"
+operations = ["TCP Reconnect"] # Process Monitor writes SUCCESS for every event of the network
+path = '-> *:8417'
+result = "SUCCESS"
+
+[race]
+process = "python.exe"
+operations = ["CreateFile"]
+path = '\race\sorted\2026-??' # any of the twelve folders
+result = "NAME COLLISION"
+
+[account]
+process = "python.exe"
+operations = ["CreateFile"]
+path = '\FaildiffTest\backup.log'
+result = "ACCESS DENIED"
+
+[upgrade]
+process = "testapp.exe"
+operations = ["RegOpenKey"]
+path = '\Software\FaildiffTestApp\2.0\Report'
+result = "NAME NOT FOUND"
+
+[silent]
+process = "python.exe"
+operations = ["RegOpenKey"]
+path = '\SOFTWARE\Oracle\VirtualBox Guest Additions'
+result = "SUCCESS" # the program ends because this key is there
+
+[large]
+process = "robocopy.exe"
+operations = ["CreateFile"]
+path = '\source\customer-200\letter-020.txt'
+result = "ACCESS DENIED"

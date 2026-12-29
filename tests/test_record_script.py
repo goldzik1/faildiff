@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -154,7 +155,7 @@ def test_folder_of_process_monitor(desk: Desk) -> None:
 def test_help_of_the_scripts() -> None:
     """Get-Help misses it without an error when the lines above it are not right."""
     done = powershell(
-        f"'{SCRIPT}', 'validation\\run.ps1', 'validation\\sandbox.ps1' | "
+        f"'{SCRIPT}', 'validation\\run.ps1', 'validation\\sandbox.ps1', 'validation\\more\\run.ps1' | "
         "ForEach-Object { (Get-Help (Convert-Path $_)).Synopsis }",
         ROOT,
     )
@@ -162,6 +163,7 @@ def test_help_of_the_scripts() -> None:
         "Record one run of a program with Process Monitor and close the log properly.",
         "Record all runs of the validation. It takes a few minutes.",
         "Record all runs of the validation in Windows Sandbox. This computer stays as it is.",
+        "Record all runs of the second round of the validation.",
     ]
 
 
@@ -236,20 +238,162 @@ def test_validation_that_cannot_be_recorded(desk: Desk) -> None:
     assert recorded(desk) == {"registry-first-attempt": 3, "registry-second-attempt": 3}
 
 
-def test_sandbox_of_the_validation(desk: Desk) -> None:
-    """It has no network and can write to nothing but the new folder for the logs. Here it does not really start."""
+# Two cases of a small program. One has something to break, and the other one fails in the second, third and sixth
+# of its runs, counted from the one that is not recorded.
+SMALL_CASES = """\
+$testapp, $copies, $git = '{folder}\\program', '{folder}\\apps\\build', '{folder}\\apps\\build\\git\\cmd\\git.exe'
+function Add-Step($text) {{ Add-Content -LiteralPath '{calls}' $text }}
+$command = @{{ Program = '{python}'; Arguments = '-I', '-S', '-B', '"{program}"'; ExitCodes = 0, 3; Result = 'result' }}
+$cases = [ordered]@{{
+    state = $command + @{{
+        Create = {{ Add-Step create }}
+        Break = {{ param($folder) Add-Step break; Set-Content -LiteralPath "$folder\\broken" yes }}
+        Repair = {{ param($folder) Add-Step repair; Remove-Item -LiteralPath "$folder\\broken" }}
+        Remove = {{ Add-Step remove }}
+    }}
+    rare = $command + @{{ Create = {{ param($folder) Add-Step create; Set-Content -LiteralPath "$folder\\rare" 0 }} }}
+}}
+"""
+SMALL_PROGRAM = """\
+import sys
+from pathlib import Path
+with open({calls!r}, "a") as calls:
+    print("run", "again" if Path("result").exists() else "from the start", file=calls)
+fails = Path("broken").exists()
+if (count := Path("rare")).exists():
+    number = int(count.read_text("ascii")) + 1
+    count.write_text(str(number), "ascii")
+    fails = number in (2, 3, 6)
+print("It does not work." if fails else "done")
+if fails:
+    sys.exit({status})
+Path("result").touch()
+"""
+
+
+def second_round(desk: Desk, options: str, status: int = 3) -> subprocess.CompletedProcess[str]:
     folder = desk.folder / "validation"
     build_programs(folder)
-    logs = folder / "logs"
+    (folder / "program/build/next").mkdir()
+    (folder / "program/build/next/testapp.exe").touch()
+    (folder / "more").mkdir()
+    (folder / "more/run.ps1").write_text(changed(ROOT / "validation/more/run.ps1", FOR_ANYBODY), "ascii")
+    program = desk.folder / "small.py"
+    program.write_text(SMALL_PROGRAM.format(calls=str(desk.calls), status=status), "utf-8")
+    cases = SMALL_CASES.format(folder=folder, calls=desk.calls, python=sys.executable, program=program)
+    (folder / "more/cases.ps1").write_text(cases, "ascii")
+    return powershell(f"$env:LOCALAPPDATA = '{desk.folder}'; & '{folder}\\more\\run.ps1' {options}", desk.folder)
+
+
+def steps_of(desk: Desk) -> list[str]:
+    """What happened to the surroundings, the recordings and the runs. All runs find the same."""
+    steps = []
+    for line in desk.calls.read_text("utf-8").splitlines():
+        if line.startswith("session start"):
+            steps.append(line.partition(" --duration")[0].rpartition("\\")[2])
+        elif not line.startswith("session"):
+            assert line != "run again"
+            steps.append(line.removesuffix(" from the start"))
+    return steps
+
+
+def test_recordings_of_the_second_round(desk: Desk) -> None:
+    """The same order as in the first round, and a failure that comes by itself is recorded until there is one."""
+    desk.cause_trouble(good3={"loss": 1})
+    done = second_round(desk, f"-Procmon '{desk.console}'")
+    assert not done.stderr
+    begin = ["create", "run", "good1.pml", "run", "good2.pml", "run", "break", "run", "bad1.pml", "run", "repair"]
+    first = [*begin, "run", "good3.pml", "run", "remove"]
+    second = [*begin, "run", "good3.pml", "run", "control.pml", "run", "remove"]
+    rare = ["create", "run"]
+    for attempt in range(1, 8):
+        rare += [f"attempt{attempt:02}.pml", "run"]
+    assert steps_of(desk) == [*first, *second, *rare]
+    assert "state is recorded once more: good3 is no good recording" in " ".join(done.stdout.split())
+    ends = re.findall(r"^rare +(\w+) +(\d) +\d+ events, ", done.stdout, re.MULTILINE)
+    assert ends == [("bad1", "3"), ("good1", "0"), ("good2", "0"), ("good3", "0"), ("control", "0")]
+    assert "rare: 7 runs were made, and 3 of them failed." in done.stdout
+    logs = desk.folder / "validation/more/logs"
+    assert {folder.name: len(list(folder.iterdir())) for folder in logs.iterdir()} == {
+        "state": 5, "state-first-attempt": 4, "rare": 5,
+    }  # fmt: skip
+    assert not (desk.folder / "FaildiffTest").exists()
+
+
+def test_rehearsal_of_the_second_round(desk: Desk) -> None:
+    """It takes every step without Process Monitor."""
+    done = second_round(desk, "-Rehearse")
+    assert not done.stderr
+    lines = [line.split(maxsplit=3) for line in done.stdout.splitlines()]
+    assert lines[1:6] == [
+        ["state", "good1", "0", "done"], ["state", "good2", "0", "done"], ["state", "bad1", "3", FAILURE],
+        ["state", "good3", "0", "done"], ["state", "control", "0", "done"],
+    ]  # fmt: skip
+    assert [line[1] for line in lines[6:11]] == ["bad1", "good1", "good2", "good3", "control"]
+    assert done.stdout.splitlines()[-1] == "All runs have ended as they should."
+    assert "session start" not in desk.commands()
+
+
+def test_rehearsal_finds_mistakes(desk: Desk) -> None:
+    """The bad runs end with another exit code than expected. All cases are played all the same."""
+    done = second_round(desk, "-Rehearse -Case 'state, rare'", status=4)
+    text = " ".join(done.stdout.split())
+    assert f"state: bad1 ended with exit code '4', so it is not what it should be. {FAILURE}" in text
+    assert "state control 0 done" in text
+    assert "rare: attempt01 ended with exit code '4', so it is neither good nor bad." in text
+    assert "2 of the steps did not end as they should." in " ".join(done.stderr.split())
+    assert steps_of(desk).count("create") == 2
+
+
+def test_trial_of_the_second_round(desk: Desk) -> None:
+    """It cannot be mistaken for the real recording."""
+    done = second_round(desk, f"-Procmon '{desk.console}' -Case rare")
+    assert "Give it a folder of its own: -Logs." in " ".join(done.stderr.split())
+    assert not desk.calls.exists()
+
+
+def start_sandbox(desk: Desk, options: str, logs: Path) -> subprocess.CompletedProcess[str]:
+    """Here it does not really start."""
+    folder = desk.folder / "validation"
     sandbox = desk.folder / "sandbox.cmd"
     sandbox.write_text(f'@echo finished> "{logs}\\result.txt"\n', "ascii")
     stand_in = ("Join-Path $env:SystemRoot 'System32\\WindowsSandbox.exe'", f"'{sandbox}'")
     without_window = ('$null = [Diagnostics.Process]::Start($sandbox, "`"$file`"")', "& $sandbox $file")
     script = changed(ROOT / "validation" / "sandbox.ps1", stand_in, without_window)
     (folder / "sandbox.ps1").write_text(script, "ascii")
-    done = powershell(f"& '{folder}\\sandbox.ps1' -Procmon '{desk.console}'", desk.folder)
+    return powershell(f"& '{folder}\\sandbox.ps1' -Procmon '{desk.console}' {options}", desk.folder)
+
+
+@pytest.mark.parametrize(
+    ("options", "logs", "command", "advice"),
+    [
+        ("-Round more", "more/logs", "-Round more", "evaluate.py \"{logs}\" validation\\more\\cases.toml"),
+        ("-Round more -Rehearse", "more/rehearsal", "-Round more -Rehearse", "ended as they should"),
+        ("-Round more -Case busy, race -Logs trial", "../trial", "-Round more -Case busy,race",
+         "python validation\\more\\look.py"),
+    ],
+)  # fmt: skip
+def test_sandbox_of_the_second_round(desk: Desk, options: str, logs: str, command: str, advice: str) -> None:
+    folder = desk.folder / "validation"
+    build_programs(folder)
+    (folder / "program/build/next").mkdir()
+    (folder / "program/build/next/testapp.exe").touch()
+    target = (folder / logs).resolve()
+    done = start_sandbox(desk, options, target)
     assert not done.stderr
-    assert "Now run: python validation\\evaluate.py" in " ".join(done.stdout.split())
+    assert advice.format(logs=target) in " ".join(done.stdout.split())
+    settings = ElementTree.parse(target / "validation.wsb").getroot()
+    assert (settings.findtext("LogonCommand/Command") or "").endswith(f'-Tool "procmonc64.cmd" {command}')
+
+
+def test_sandbox_of_the_validation(desk: Desk) -> None:
+    """It has no network and can write to nothing but the new folder for the logs."""
+    folder = desk.folder / "validation"
+    build_programs(folder)
+    logs = folder / "logs"
+    done = start_sandbox(desk, "", logs)
+    assert not done.stderr
+    assert done.stdout.rstrip().endswith("Now run: python validation\\evaluate.py")
     settings = ElementTree.parse(logs / "validation.wsb").getroot()
     assert settings.findtext("Networking") == "Disable"
     shares = [

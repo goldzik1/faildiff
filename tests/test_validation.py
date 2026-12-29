@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import look
 import resample
 from evaluate import HERE, PLACES, SHORTER, line_diff, main, places, read_cases
 from faildiff.loading import load_runs
@@ -14,6 +15,7 @@ from faildiff.scope import Selection
 from programs import LICENSE, SETTINGS, acme
 from synth import Capture, play, reads, script
 
+MORE = HERE / "more"
 CASE = """\
 [licence]
 process = "app.exe"
@@ -158,6 +160,38 @@ def test_defaults_are_the_first_round() -> None:
     assert places(["trial"]) == (Path("trial"), HERE / "cases.toml")
 
 
+def test_look_shows_the_expected_row(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """It only searches. What was not recorded in a trial is left out."""
+    record(tmp_path, jobs=2)
+    cases = tmp_path / "cases.toml"
+    case = CASE.format(path=r"\Software\A*\LicenseServer")
+    cases.write_text(case + case.replace("licence", "other"), "utf-8")
+    assert look.main([str(tmp_path)], cases) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == [
+        r"licence: RegQueryValue ...\Software\A*\LicenseServer with NAME NOT FOUND",
+        "  expected rows in bad1.pml: 1",
+    ]
+    assert re.fullmatch(rf"    row \d+: app.exe RegQueryValue {re.escape(LICENSE)} NAME NOT FOUND", lines[2])
+    assert lines[3] == "  the same operation and path in good1.pml: 1"
+    assert re.fullmatch(rf"    row \d+: app.exe RegQueryValue {re.escape(LICENSE)} SUCCESS", lines[4])
+    assert lines[5:] == ["Every bad run has the expected row."]
+
+
+def test_look_says_when_the_row_is_missing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    record(tmp_path, jobs=2)
+    cases = tmp_path / "cases.toml"
+    cases.write_text(CASE.format(path="*").replace("NAME NOT FOUND", "ACCESS DENIED"), "utf-8")
+    assert look.main([str(tmp_path)], cases) == 1
+    text = capsys.readouterr().out
+    assert "  expected rows in bad1.pml: 0\n" in text
+    assert text.endswith("Not as expected: licence\n")
+    (tmp_path / "licence" / "bad1.pml").unlink()
+    assert look.main([str(tmp_path)], cases) == 1
+    assert "bad1.pml" in capsys.readouterr().out
+    assert look.main([str(tmp_path / "licence")], cases) == 2
+
+
 def test_criteria_are_the_ones_in_the_text() -> None:
     """They were fixed before the first recording. Whoever changes them later has to do it in the open."""
     assert (PLACES, SHORTER) == (5, 10)
@@ -181,4 +215,34 @@ def test_expected_causes_fit_the_scripts() -> None:
         assert re.search(rf"""["'\\]{re.escape(name)}["']""", scripts[program])
         assert name in rows[case.name]
         assert case.result in rows[case.name]
+        assert all(f"`{operation}`" in rows[case.name] for operation in case.operations)
+
+
+def test_expected_causes_of_the_second_round_fit_the_scripts() -> None:
+    cases = read_cases(MORE / "cases.toml")
+    table = (MORE / "cases.ps1").read_text("ascii")
+    programs = {path.name: path.read_text("ascii") for path in (MORE / "programs").iterdir() if path.is_file()}
+    programs["testapp.cpp"] = (HERE / "program" / "testapp.cpp").read_text("ascii").replace("\\\\", "\\")
+    traces = {
+        "blocked": (table, "report.ps1", "Zone.Identifier"),
+        "com": (table + programs["inventory.vbs"], "FaildiffTest.Files"),
+        "busy": (table, "report.xlsx"),
+        "offline": (table, "8417"),
+        "race": (table + programs["sort_letters.py"], "sorted"),
+        "account": (programs["backup.py"], "backup.log"),
+        "upgrade": (programs["testapp.cpp"], r"Software\FaildiffTestApp", r"\2.0\Report"),
+        "silent": (table + programs["stand_in.py"], r"SOFTWARE\Oracle\VirtualBox Guest Additions"),
+        "large": (table, r"source\customer-200\letter-020.txt"),
+    }
+    text = (MORE / "README.md").read_text("utf-8")
+    rows = {line.split("`")[1]: line for line in text.splitlines() if line[:3] == "| `"}
+    names = [case.name for case in cases]
+    assert names == re.findall(r"^    (\w+) = @\{$", table, re.MULTILINE) == list(rows) == list(traces)
+    for case in cases:
+        script, *expected = traces[case.name]
+        for name in expected:
+            assert name in case.path
+            assert name in script
+            assert name.rpartition("\\")[2] in rows[case.name]
+        assert case.result in rows[case.name] or case.name == "offline"  # there it says nothing
         assert all(f"`{operation}`" in rows[case.name] for operation in case.operations)

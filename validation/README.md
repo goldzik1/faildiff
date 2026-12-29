@@ -55,6 +55,8 @@ program fails every time. A failure that comes only now and then, one of the net
 program and another account were not tested. A failure whose cause never reaches Process Monitor, such as a
 wrong calculation, cannot be found this way at all.
 
+A [second round](more/README.md) looks at exactly these. It is prepared and not recorded yet.
+
 ### What came before and after
 
 Only a trial came before, with a harmless command (`cmd.exe /c type input.txt`) and none of the five cases. It

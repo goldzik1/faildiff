@@ -4,6 +4,8 @@
 *.csv
 *.CSV
 /validation/logs/
+/validation/more/logs/
+/validation/more/rehearsal/
 # The synthetic logs of "faildiff demo" are the only exception. The build of the package obeys this file, too.
 !/src/faildiff/demo/*.pml
 

@@ -443,16 +443,17 @@ class _Events:
         content = self._known.get(parameters[0]) if parameters else None
         if parameters and content:
             path = parameters[1]
-        else:
-            event = self._ask(head.offset)
-            if event is None:
-                return None
+        elif event := self._ask(head.offset):
             path, content = intern(event.path), _content(event)
-            if parameters and event.details is not None:
+            if parameters:
                 self._known[parameters[0]] = content
-        stack = self._data[head.offset + _HEAD.size : head.detail]
+        elif event := self._ask_without_detail(head.offset):
+            path, content = intern(event.path), _content(event)
+        else:
+            return None
+        result, stack = self._result(head.result), self._data[head.offset + _HEAD.size : head.detail]
         address = self._address(head.detail, path) if head.operation[0] == _NETWORK else ""
-        return _Found(head.row, head.process, head.tid, head.time, path, self._result(head.result), content, stack, address)
+        return _Found(head.row, head.process, head.tid, head.time, path, result, content, stack, address)
 
     def _parameters(self, head: _Head, layout: struct.Struct) -> tuple[tuple[object, ...], str] | None:
         """All that decides about the Detail of an event, and its path. None if the event is damaged."""
@@ -478,11 +479,14 @@ class _Events:
         return struct.unpack(f"<{len(stack) // self._pointer}{'Q' if self._pointer == 8 else 'I'}", stack)
 
     def _ask(self, offset: int) -> Any:
-        """Let procmon-parser decode the event. Without `details` it could not read them."""
+        """Let procmon-parser decode the event."""
         try:
             return self._reader.get_event_at_offset(offset)
         except _DECODE_ERRORS:
-            pass
+            return None
+
+    def _ask_without_detail(self, offset: int) -> Any:
+        """The rest of an event whose Detail procmon-parser cannot read, if that is enough to compare it."""
         if self._fallback is None:
             self._data.seek(0)
             self._fallback = PMLStreamReader(self._data, should_get_stacktrace=False, should_get_details=False)
@@ -494,7 +498,6 @@ class _Events:
             self.undecoded[operation] += 1
             return None
         self.without_detail += 1
-        event.details = None
         return event
 
     def _address(self, detail: int, shown: str) -> str:
@@ -516,9 +519,8 @@ class _Events:
 
 
 def _content(event: Any) -> _Content:
-    fields = {
-        intern(name): intern(_text(name, value)) for name, value in (event.details or {}).items() if name not in _MISREAD
-    }
+    shown = ((name, value) for name, value in event.details.items() if name not in _MISREAD)
+    fields = {intern(name): intern(_text(name, value)) for name, value in shown}
     return _Content(intern(_operation(event)), fields, tidy_detail(fields))
 
 

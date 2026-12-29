@@ -208,7 +208,8 @@ class Prepared:
             if spot.is_bookkeeping:
                 spot.is_bookkeeping = is_bookkeeping(event.path, event.caller)
             if (caller := event.caller.key) and caller not in spot.callers:
-                spot.callers = spot.callers | {caller} if spot.callers else alone.setdefault(caller, frozenset({caller}))
+                only = alone.setdefault(caller, frozenset({caller}))
+                spot.callers = spot.callers | only if spot.callers else only
             if event.detail and event.detail.get(LAST_CHANGE) and not spot.is_bookkeeping:
                 self.dated.setdefault(spot.path, position)
             if is_new:  # otherwise the spot has all these values already

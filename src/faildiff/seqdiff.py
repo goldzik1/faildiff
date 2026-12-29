@@ -105,10 +105,10 @@ class Sequences:
         good = [Track(reference, _Steps(view, codes)) for view in lens.good if view is not lens.reference]
         self.bad = [Track(reference, _Steps(view, codes)) for view in lens.bad]
         # For each event of the reference run: does every good run repeat it at the same place?
-        self.steady = bytes(
-            all(result == _SAME for result in results)
-            for results in zip(*(track.results for track in good), strict=True)
-        ) if good else b"\1" * len(reference.exact)
+        self.steady = b"\1" * len(reference.exact)
+        for track in good:
+            pairs = zip(self.steady, track.results, strict=True)
+            self.steady = bytes(steady and result == _SAME for steady, result in pairs)
 
     def result_changes(self, noise: Noise) -> dict[Key, Difference]:
         """Steady steps that every bad run performs as well, but with another result.

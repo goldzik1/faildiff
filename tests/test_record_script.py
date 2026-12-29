@@ -34,7 +34,7 @@ def test_console_version(desk: Desk) -> None:
         f"session status {session}",
         f"session status {session}",
         "program",
-        f"session stop {session} --timeout 1",
+        f"session stop {session} --timeout 180",
         f"session results {session}",
         f"session cleanup {session} --yes",
     ]
@@ -54,6 +54,7 @@ def test_window_version(desk: Desk) -> None:
 
 def test_trouble_with_process_monitor(desk: Desk) -> None:
     """A passing error does not matter, and after a lasting one no recording goes on unnoticed."""
+    desk.lose_patience()
     desk.cause_trouble(
         passing={"session status": 1}, never={"session status": -1}, lossy={"loss": 1}, silent={"silence": 1},
         untidy={"session cleanup": -1},
@@ -100,6 +101,7 @@ def test_program_that_ends_at_once(desk: Desk) -> None:
 
 def test_log_that_is_never_closed(desk: Desk) -> None:
     (desk.folder / "log.pml").unlink()
+    desk.lose_patience()
     [message] = desk.record({"Log": "good1.pml", **desk.program("")})
     assert "good1.pml was not closed within 1 seconds" in message
 

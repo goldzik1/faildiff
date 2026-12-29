@@ -23,9 +23,22 @@ _UNFINISHED = b"PML_" + bytes(932)  # the header of a log before it is closed
 
 
 def main(folder: Path, arguments: Sequence[str]) -> int:
-    with (folder / "calls.txt").open("a", encoding="utf-8") as calls:
-        calls.write(" ".join(arguments) + "\n")
+    _note(folder, " ".join(arguments))
     return _console(folder, arguments) if arguments[0] == "session" else _window(folder, arguments)
+
+
+def _note(folder: Path, call: str) -> None:
+    """Two calls can come at the same time, and on Windows one of them could overwrite the line of the other."""
+    lock = folder / "calls.lock"
+    while True:
+        try:
+            lock.mkdir()
+            break
+        except OSError:  # it exists, or is just being deleted
+            time.sleep(0.01)
+    with (folder / "calls.txt").open("a", encoding="utf-8") as calls:
+        calls.write(f"{call}\n")
+    lock.rmdir()
 
 
 def _console(folder: Path, arguments: Sequence[str]) -> int:

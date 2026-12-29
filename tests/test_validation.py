@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 
 import resample
-from evaluate import HERE, PLACES, SHORTER, line_diff, main, read_cases
+from evaluate import HERE, PLACES, SHORTER, line_diff, main, places, read_cases
 from faildiff.loading import load_runs
 from faildiff.scope import Selection
 from programs import LICENSE, SETTINGS, acme
-from synth import Capture, play, script
+from synth import Capture, play, reads, script
 
 CASE = """\
 [licence]
@@ -38,7 +38,7 @@ def record(folder: Path, *, control: str = "", jobs: int = 300, without: dict[st
 def evaluate(folder: Path, path: str = r"\Software\A*\LicenseServer") -> int:
     cases = folder / "cases.toml"
     cases.write_text(CASE.format(path=path), "utf-8")
-    return main([str(folder)], cases)
+    return main([str(folder), str(cases)])
 
 
 def test_all_criteria_are_met(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -120,7 +120,7 @@ def test_other_combinations_of_the_same_logs(tmp_path: Path, capsys: pytest.Capt
     record(tmp_path, jobs=20)
     evaluate(tmp_path)
     capsys.readouterr()
-    assert resample.main([str(tmp_path)], tmp_path / "cases.toml", count=3) == 0
+    assert resample.main([str(tmp_path), str(tmp_path / "cases.toml")], count=3) == 0
     assert capsys.readouterr().out.splitlines() == [
         "app.exe",
         "  3 times a good run with three others",
@@ -129,6 +129,33 @@ def test_other_combinations_of_the_same_logs(tmp_path: Path, capsys: pytest.Capt
         "  3 times the bad run of licence with three good ones",
         "    known cause in place 1 with high confidence: 3",
     ]
+
+
+def test_only_runs_with_the_same_command_line_are_mixed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """In the second round Python runs three scripts that have nothing in common."""
+    (tmp_path / "cases.toml").write_text("".join(CASE.replace("licence", name).format(path="*") for name in "abc"))
+    for name, argument in {"a": "pack.py", "b": "sort.py", "c": "pack.py"}.items():
+        (tmp_path / name).mkdir()
+        for seed, label in enumerate(("good1", "good2", "bad1", "good3", "control"), 1):
+            work = script(*reads(20, argument), arguments=argument)
+            play(work, seed, label=f"{label}.pml").save(tmp_path / name)
+    assert resample.main([str(tmp_path), str(tmp_path / "cases.toml")], count=6) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line for line in lines if line.startswith("app.exe")] == ["app.exe in a, c", "app.exe in b"]
+    assert [line for line in lines if " times " in line] == [
+        "  6 times a good run with three others",
+        "  3 times the bad run of a with three good ones",
+        "  3 times the bad run of c with three good ones",
+        "  4 times a good run with three others",
+        "  4 times the bad run of b with three good ones",
+    ]
+    assert lines.count("    a difference with high confidence: 0, no difference at all: 6") == 1
+    assert lines.count("    a difference with high confidence: 0, no difference at all: 4") == 1
+
+
+def test_defaults_are_the_first_round() -> None:
+    assert places([]) == (HERE / "logs", HERE / "cases.toml")
+    assert places(["trial"]) == (Path("trial"), HERE / "cases.toml")
 
 
 def test_criteria_are_the_ones_in_the_text() -> None:

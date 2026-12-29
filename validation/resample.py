@@ -1,9 +1,10 @@
 """How much does the result depend on the choice of the logs? No criterion, only a measurement.
 
-    python validation/resample.py [folder]
+    python validation/resample.py [folder [cases.toml]]
 
 It compares the recordings of run.ps1 in other combinations, chosen at random: each bad run with three good runs
-of the same program, and good runs with three others. They can come from different cases. It takes a few minutes.
+of the same program, and good runs with three others. They can come from different cases, but only if the program
+was started with the same command line there. It takes a few minutes.
 """
 
 from __future__ import annotations
@@ -13,9 +14,8 @@ import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from itertools import combinations
-from pathlib import Path
 
-from evaluate import HERE, Case, load, read_cases
+from evaluate import Case, load, places, read_cases
 from faildiff.compare import compare
 from faildiff.model import InputError, Run
 from faildiff.report.content import Report, build_report
@@ -50,31 +50,39 @@ def bad_run(case: Case, good: Sequence[Run], bad: Run, luck: random.Random, coun
     yield from (f"  known cause {text}: {times}" for text, times in sorted(found.items()))
 
 
-def main(arguments: Sequence[str], cases: Path = HERE / "cases.toml", count: int = COUNT) -> int:
+def alike(recordings: Sequence[tuple[Case, list[Run]]]) -> list[list[tuple[Case, list[Run]]]]:
+    """The cases whose good runs do the same: these were started with the same command line."""
+    groups: dict[str, list[tuple[Case, list[Run]]]] = {}
+    for case, runs in recordings:
+        program = runs[0].processes[runs[0].targets[0]]
+        groups.setdefault(program.command_line, []).append((case, runs))
+    return list(groups.values())
+
+
+def main(arguments: Sequence[str], count: int = COUNT) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
-    folder = Path(arguments[0]) if arguments else HERE / "logs"
+    folder, cases = places(arguments)
     luck = random.Random(1)
     programs: dict[str, list[Case]] = {}
     for case in read_cases(cases):
         programs.setdefault(case.process, []).append(case)
     try:
         for name, own in programs.items():
-            good: list[Run] = []
-            bad: list[Run] = []
-            for case in own:
-                runs = load(case, folder / case.name)
-                for run in runs:
-                    run.label = f"{case.name}/{run.label}"
-                good += [*runs[:3], runs[4]]
-                bad.append(runs[3])
-            print(name)
-            for line in good_runs(good, luck, count):
-                print(f"  {line}")
-            for case, run in zip(own, bad, strict=True):
-                for line in bad_run(case, good, run, luck, count // len(own)):
-                    print(f"  {line}", flush=True)
+            groups = alike([(case, load(case, folder / case.name)) for case in own])
+            for group in groups:
+                good: list[Run] = []
+                for case, runs in group:
+                    for run in runs:
+                        run.label = f"{case.name}/{run.label}"
+                    good += [*runs[:3], runs[4]]
+                print(name if len(groups) == 1 else f"{name} in {', '.join(case.name for case, _ in group)}")
+                for line in good_runs(good, luck, count):
+                    print(f"  {line}")
+                for case, runs in group:
+                    for line in bad_run(case, good, runs[3], luck, count // len(group)):
+                        print(f"  {line}", flush=True)
     except InputError as error:
         print(f"resample: {safe(str(error))}", file=sys.stderr)
         return 2

@@ -1,8 +1,9 @@
 """Judge recordings of failures with a known cause. README.md in this folder has the criteria.
 
-    python validation/evaluate.py [folder]
+    python validation/evaluate.py [folder [cases.toml]]
 
-The folder has one sub-folder for each case in cases.toml, with good*.pml, bad*.pml and control.pml.
+The folder has one sub-folder for each case in cases.toml, with good*.pml, bad*.pml and control.pml. The second
+round of the validation has a file of its own with its cases, more/cases.toml.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from pathlib import Path
 from faildiff.compare import compare
 from faildiff.loading import load_runs
 from faildiff.model import Event, InputError, Run
-from faildiff.report.content import Item, Report, build_report
+from faildiff.report.content import Item, Report, Side, build_report
 from faildiff.report.terminal import render_terminal, safe
 from faildiff.scope import Selection
 
@@ -37,14 +38,14 @@ class Case:
     path: str  # its end, "*" stands for anything
     result: str  # in the bad run
 
+    def __str__(self) -> str:
+        return f"{'/'.join(self.operations)} ...{self.path} with {self.result}"
+
+    def asks_for(self, event: Event | Side) -> bool:
+        return event.operation in self.operations and fnmatchcase(event.path.lower(), f"*{self.path.lower()}")
+
     def is_shown_by(self, item: Item) -> bool:
-        event = item.bad
-        return (
-            event is not None
-            and event.operation in self.operations
-            and fnmatchcase(event.path.lower(), f"*{self.path.lower()}")
-            and event.result == self.result
-        )
+        return item.bad is not None and self.asks_for(item.bad) and item.bad.result == self.result
 
 
 @dataclass(frozen=True)
@@ -121,16 +122,22 @@ def line_diff(good: Run, bad: Run) -> int:
     return (ours - theirs).total() + (theirs - ours).total()
 
 
-def main(arguments: Sequence[str], cases: Path = HERE / "cases.toml") -> int:
+def places(arguments: Sequence[str]) -> tuple[Path, Path]:
+    """The folder with the recordings and the file with the cases, by default those of the first round."""
+    folder, cases, *_ = [*map(Path, arguments), *(HERE / "logs", HERE / "cases.toml")[len(arguments) :]]
+    return folder, cases
+
+
+def main(arguments: Sequence[str]) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
-    folder = Path(arguments[0]) if arguments else HERE / "logs"
+    folder, cases = places(arguments)
     all_met = True
     try:
         recordings = [(case, load(case, folder / case.name)) for case in read_cases(cases)]
         for case, runs in recordings:
-            print(f"{case.name}: {'/'.join(case.operations)} ...{case.path} with {case.result}")
+            print(f"{case.name}: {case}")
             verdicts, warnings = judge(case, runs)
             for verdict in verdicts:
                 print(f"  {'met    ' if verdict.is_met else 'NOT MET'}  {verdict.text}")

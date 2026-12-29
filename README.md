@@ -17,13 +17,16 @@ it.
 
 ## Try it
 
+**Without Python:** download `faildiff-0.1.0-windows.zip` from the
+[latest release](https://github.com/goldzik1/faildiff/releases/latest), unpack it, open a console in its folder and type
+`.\faildiff demo`. Nothing gets installed, so this is also the way for a virtual machine or a server.
+
+**With Python 3.11 or newer** and [pipx](https://pipx.pypa.io):
+
 ```console
-pipx install git+https://github.com/goldzik1/faildiff
+pipx install https://github.com/goldzik1/faildiff/releases/download/v0.1.0/faildiff-0.1.0-py3-none-any.whl
 faildiff demo
 ```
-
-You need Python 3.11 or newer, [pipx](https://pipx.pypa.io) and Git. With [uv](https://docs.astral.sh/uv/) one line is
-enough, even without Python: `uvx --from git+https://github.com/goldzik1/faildiff faildiff demo`.
 
 `faildiff demo` needs no recording and no administrator rights. It compares four small logs that come with faildiff:
 

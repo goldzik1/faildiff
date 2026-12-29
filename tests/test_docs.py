@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from faildiff import __version__
 from faildiff.cli import ISSUES, main
 from faildiff.compare import Fold
 from faildiff.conditions import Condition
@@ -44,6 +45,14 @@ def test_example_in_the_readme_is_what_the_tool_prints(capsys: pytest.CaptureFix
     example = re.search(r"```text\n(.*?)```", README, re.DOTALL)
     assert example
     assert capsys.readouterr().out.startswith(example[1])
+
+
+def test_version_is_the_same_everywhere() -> None:
+    """The names of the files of a release contain it. The changelog begins with it, unless a new section is in work."""
+    named = re.findall(r"faildiff-([\d.]+\d)|/v([\d.]+\d)", README)
+    assert {file or tag for file, tag in named} == {__version__}
+    sections = re.findall(r"^## (\S+)", (ROOT / "CHANGELOG.md").read_text("utf-8"), re.MULTILINE)
+    assert __version__ in sections[:2]
 
 
 def test_example_logs_are_the_synthetic_ones(tmp_path: Path) -> None:
@@ -106,7 +115,8 @@ def test_program_package_and_readme_give_the_same_address() -> None:
     assert f"{clone[1]}/issues" == ISSUES
     assert f"({ISSUES})" in README
     package = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]
-    assert package["urls"] == {"Repository": clone[1], "Issues": ISSUES}
+    changelog = f"{clone[1]}/blob/main/CHANGELOG.md"
+    assert package["urls"] == {"Changelog": changelog, "Repository": clone[1], "Issues": ISSUES}
 
 
 def test_points_in_the_documentation_are_the_points_in_the_code() -> None:

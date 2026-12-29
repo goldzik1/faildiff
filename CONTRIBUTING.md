@@ -54,7 +54,8 @@ ruff format --check
 
 ## Releases
 
-1. Set the version in `src/faildiff/__init__.py` and write its section in `CHANGELOG.md`.
+1. Set the version in `src/faildiff/__init__.py` and in the names of the files in the README, and write its section in
+   `CHANGELOG.md`.
 2. Push a tag with the same number, such as `v0.1.0`. The workflow *Release* builds the package and the ZIP file with
    Python, and makes the release on GitHub.
 3. Start the workflow *Publish on PyPI* by hand with this tag. It uploads the files of the release.

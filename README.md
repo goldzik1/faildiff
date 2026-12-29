@@ -146,7 +146,8 @@ others. faildiff called a difference significant 33 times, always with medium co
   you are at the place in IDA or Ghidra, whatever ASLR did. It is a return address, so the call is the instruction
   before it. With `--symbols build\Release` the function and the source line follow:
   `app.exe+0x1340 LoadLicense license.cpp:57`. This works only on Windows, and that folder needs the same build of the
-  program as in the log, together with its PDB file.
+  program as in the log, together with its PDB file. `LoadLicense+0x40` means that the PDB file does not tell where
+  this function ends: the call can also be in a later one that has no name.
 - `-` marks a step that the bad run never makes, `+` one that no good run makes, and `!` one that has another result or
   other data in the bad run.
 - **Row** is the position in the log, counted without a filter.

@@ -36,3 +36,9 @@ What faildiff cannot do, and what it leaves out on purpose.
   holds only the first names of a directory listing and no 64-bit registry numbers (REG_QWORD). Servers sometimes
   appear by name and sometimes by address, so one can look like two. PML logs are compared by address.
 - PML files of 4 GB and more cannot be read.
+
+## Names of functions
+
+- With `--symbols`, a function that the compiler has built into another one appears under the name of that one.
+- When the linker keeps only one copy of several equal functions, as it does in release builds, the name can be that
+  of another one of them.

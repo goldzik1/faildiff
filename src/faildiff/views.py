@@ -28,13 +28,17 @@ class Facts:
     results: Mapping[str, int] = field(default_factory=dict)  # result -> first event with it
     fields: dict[str, dict[str, int]] = field(default_factory=dict)  # field -> value -> first event with it
     callers: frozenset[str] = frozenset()
-    names: dict[str, None] = field(default_factory=dict)  # paths behind the key, more than one only for patterns
     requests: int = 0
 
     @property
     def spot(self) -> Spot | None:
         """Tells the requests in order, which means nothing when they are for several paths."""
         return self.spots[0] if len(self.spots) == 1 else None
+
+    @property
+    def names(self) -> dict[str, None]:
+        """Paths behind the key, as recorded. There is more than one only for patterns."""
+        return dict.fromkeys(spot.recorded_path for spot in self.spots)
 
     @property
     def outcomes(self) -> tuple[str, ...] | None:
@@ -155,11 +159,11 @@ class View:
             found.spots.append(spot)
             found.requests += len(spot.requests)
             found.is_bookkeeping &= spot.is_bookkeeping
-            found.names[self.run.events[spot.first].path] = None
             found.results = _first_events(found.results, spot.results) if found.results else spot.results
             for name, recorded in spot.fields.items():
                 values, folder, last = found.fields.setdefault(name, {}), "", -1
-                for masked, position in recorded.items():
+                for masked, number in recorded.items():
+                    position = spot.requests[number]
                     if position != last:
                         folder, last = self._listed_folder(key, name, spot, position), position
                     value = self._value(masked, folder, lens)

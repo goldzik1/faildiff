@@ -31,6 +31,8 @@ _DEFAULT_MAX_VALUES = 256
 
 _MAX_OUTCOMES = 32  # a longer story of one operation is a polling loop
 
+_Fields = dict[str, dict[Masked, int]]  # field -> value -> how many requests came before the first one with it
+
 
 @dataclass(slots=True)
 class Spot:
@@ -39,12 +41,14 @@ class Spot:
     process: int
     operation: str
     path: Masked
+    recorded_path: str  # of the first request
     is_bookkeeping: bool
     requests: array[int] = field(default_factory=lambda: array("i"))
     results: dict[str, int] = field(default_factory=dict)  # result -> first request with it
     outcomes: tuple[str, ...] = ()  # in order, repetitions collapsed
     turns: tuple[int, ...] = ()  # the request that began each of the outcomes
-    fields: dict[str, dict[Masked, int]] = field(default_factory=dict)  # field -> value -> first request with it
+    fields: _Fields = field(default_factory=dict)  # shared with other spots until has_own_fields
+    has_own_fields: bool = False
     crowded: frozenset[str] = frozenset()  # fields with too many values
     is_blank: bool = False  # the log lacks the Detail of a request that succeeded, so nobody knows all the values
     callers: frozenset[str] = frozenset()
@@ -70,10 +74,11 @@ class Spot:
             self.outcomes += (end,)
             self.turns += (position,)
 
-    def note(self, name: str, value: Masked, position: int) -> None:
+    def note(self, name: str, value: Masked) -> None:
+        """A value of the last request."""
         values = self.fields.setdefault(name, {})
         if len(values) < _MAX_VALUES.get(name, _DEFAULT_MAX_VALUES):
-            values.setdefault(value, position)
+            values.setdefault(value, len(self.requests) - 1)
         elif value not in values:
             self.crowded |= {name}
 
@@ -185,6 +190,7 @@ class Prepared:
         numbers: dict[tuple[int, str, str], int] = {}
         known: dict[tuple[int, str, str, int], int] = {}  # a request with the very same Detail -> its spot
         alone: dict[str, frozenset[str]] = {}  # most spots have one caller, so they can share these
+        firsts: dict[tuple[str, int], tuple[_Fields, frozenset[str]]] = {}  # and what a first request says
         listings = _Listings()
         for position, event in enumerate(self.run.events):
             operation, result = self.request_at(position)
@@ -198,7 +204,8 @@ class Prepared:
                 if key not in numbers:
                     numbers[key] = len(self.spots)
                     masked = self.normalizer.mask(text, network=is_network(operation))
-                    self.spots.append(Spot(event.process, name, masked, is_bookkeeping(event.path, event.caller)))
+                    is_minor = is_bookkeeping(event.path, event.caller)
+                    self.spots.append(Spot(event.process, name, masked, event.path, is_minor))
                 number = known[request] = numbers[key]
             self.spot_of.append(number)
             spot = self.spots[number]
@@ -213,12 +220,21 @@ class Prepared:
             if event.detail and event.detail.get(LAST_CHANGE) and not spot.is_bookkeeping:
                 self.dated.setdefault(spot.path, position)
             if is_new:  # otherwise the spot has all these values already
-                self._note_fields(spot, position, event)
+                kind = event.operation, id(event.detail)
+                if len(spot.requests) == 1 and kind in firsts:
+                    spot.fields, spot.crowded = firsts[kind]
+                    continue
+                self._note_fields(spot, event)
+                if len(spot.requests) == 1:
+                    firsts[kind] = spot.fields, spot.crowded
 
-    def _note_fields(self, spot: Spot, position: int, event: Event) -> None:
+    def _note_fields(self, spot: Spot, event: Event) -> None:
+        if len(spot.requests) > 1 and not spot.has_own_fields:
+            spot.fields = {name: dict(values) for name, values in spot.fields.items()}
+            spot.has_own_fields = True
         for name, value in compared_fields(event).items():
             for item in value.split(ENTRY_SEPARATOR) if name == ENTRIES else (value,):
-                spot.note(name, self.normalizer.mask(item, is_value=True), position)
+                spot.note(name, self.normalizer.mask(item, is_value=True))
 
     def _collect_processes(self) -> None:
         """Also those without an event: the log still says that they were started."""

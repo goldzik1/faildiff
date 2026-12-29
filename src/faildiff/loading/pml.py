@@ -141,6 +141,7 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
     events = _Events(data, reader, numbers, scope.members)
     maps: dict[int, ModuleMap] = {}
     callers: dict[tuple[int, bytes], CallPath] = {}  # process and stack -> call path
+    tids: dict[int, int] = {}  # to have one object for each of them, not for each event
     for position, origin, found in events:
         operation = REMOTE_THREAD if origin is _Origin.REMOTE else found.content.operation
         event_path = processes[found.process].image_path if origin is _Origin.REMOTE else found.path
@@ -168,7 +169,7 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
             Event(
                 row=found.row,
                 process=position,
-                tid=found.tid,
+                tid=tids.setdefault(found.tid, found.tid),
                 operation=operation,
                 path=event_path,
                 result=found.result,

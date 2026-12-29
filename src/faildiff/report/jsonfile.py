@@ -11,5 +11,8 @@ FORMAT_VERSION = 1
 
 
 def render_json(report: Report) -> str:
+    fields = {"format": FORMAT_VERSION, **asdict(report)}
+    if not report.find:  # nobody has asked
+        del fields["find"]
     # ASCII output keeps odd characters from file names, such as lone surrogates, writable.
-    return json.dumps({"format": FORMAT_VERSION, **asdict(report)}, indent=2) + "\n"
+    return json.dumps(fields, indent=2) + "\n"

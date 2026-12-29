@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 
 from .details import NAME_LISTS, NOT_THERE, is_answer, is_failure, outcome
@@ -31,7 +32,7 @@ class SetComparison:
         self._noise = noise
         self._sequences = sequences
         self._with_details = with_details
-        self.partial = 0  # differences that only some bad runs show
+        self.partial: Counter[Key] = Counter()  # differences that only some bad runs show
         self.hidden = dict(lens.invented)  # new names that were recognised as noise -> as recorded
         self.found: list[Difference] = []
         self.bookkeeping: list[Difference] = []  # done by Windows around every start, not ranked
@@ -60,7 +61,7 @@ class SetComparison:
         if not seen:
             return self._new(key, present)
         if len(present) < len(bad):
-            self.partial += self._noise.is_stable(key)
+            self.partial[key] += self._noise.is_stable(key)
             return None
         found = [d for d in (self._result_change(key, present), *self._detail_changes(key, present)) if d]
         return min(found, key=lambda d: _STRENGTH[d.weight]) if found else self._more_names(key, present)
@@ -70,7 +71,7 @@ class SetComparison:
             self.hidden.setdefault(key.path, next(iter(bad[0].names)))
             return None
         if len(bad) < len(self._lens.bad):
-            self.partial += 1
+            self.partial[key] += 1
             return None
         failed = all(is_failure(key.operation, key.path, facts.results) for facts in bad)
         return self._difference(Kind.NEW, Weight.FAILED if failed else Weight.NEW, key)
@@ -104,7 +105,7 @@ class SetComparison:
         if not gained and all(map(_outcomes, new)):
             gained = set.union(*new)  # each bad run gets an error of its own
         if not lost and not gained:
-            self.partial += any(new) or any(always - results for results in got)
+            self.partial[key] += any(new) or any(always - results for results in got)
             return self._other_order(key, bad)
         remaining = _outcomes(set().union(*got))
         outcomes_lost = _outcomes(lost) - remaining
@@ -200,7 +201,7 @@ class SetComparison:
             lost = always.difference(*found)
             gained = set() if varies else set.intersection(*found) - ever
             if not lost and not gained:
-                self.partial += any(always - v or (v - ever and not varies) for v in found)
+                self.partial[key] += any(always - v or (v - ever and not varies) for v in found)
                 if known.vary:
                     yield self._far_smaller(key, name)
                 continue
@@ -344,6 +345,7 @@ class SetComparison:
                     continue
                 lead.weight = Weight.NOT_FOUND
             lead.searched = list(folders)
+            lead.covers = [d.key for d in probes if d is not lead]
             joined |= {id(d) for d in probes if d is not lead}
         self.found = [d for d in self.found if id(d) not in joined]
 
@@ -374,22 +376,19 @@ class SetComparison:
             (True, self._lost_roles, self._lens.reference),
             (False, self._extra_roles, self._lens.bad[0]),
         ):
-            counts: dict[int, int] = {}
-            first: dict[int, Key] = {}
+            work: dict[int, list[Key]] = {}
             for key in view.facts:
                 if key.role in roles:
-                    top = self._topmost(key.role, roles)
-                    counts[top] = counts.get(top, 0) + 1
-                    if key.role == top:
-                        first.setdefault(top, key)
-            for number, count in counts.items():
+                    work.setdefault(self._topmost(key.role, roles), []).append(key)
+            for number, keys in work.items():
                 kind, weight = (Kind.MISSING, Weight.MISSING) if lost else (Kind.NEW, Weight.NEW)
                 creation = next((d for d in self.found if d.kind is kind and self._creates(d, number)), None)
                 if creation:
-                    creation.folded += count
-                elif number in first:
-                    difference = self._difference(kind, weight, first[number])
-                    difference.folded = count
+                    creation.folded += len(keys)
+                    creation.covers += keys
+                elif first := next((key for key in keys if key.role == number), None):
+                    difference = self._difference(kind, weight, first)
+                    difference.folded, difference.covers = len(keys), keys
                     yield difference
 
     def _creates(self, difference: Difference, number: int) -> bool:

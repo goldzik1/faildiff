@@ -11,6 +11,7 @@ from .common import (
     CONDITIONS_TITLE,
     NO_NOISE_TEXT,
     NOISE_TEXT,
+    NOT_FOUND,
     UNEXPLAINED,
     bad_run_text,
     behaviour,
@@ -18,10 +19,12 @@ from .common import (
     differences_text,
     endings,
     fold_text,
+    found_results,
     groups,
     left_out,
     listed,
     lost_text,
+    more_found_text,
     nearby_title,
     not_listed_text,
     notes,
@@ -30,6 +33,7 @@ from .common import (
     parting_title,
     remark,
     results,
+    search_title,
     source,
 )
 from .content import BadRun, Item, NoiseSummary, Report, Side, Split
@@ -114,6 +118,7 @@ class _Writer:
         yield from self._conditions(report)
         yield from self._noise(report)
         yield from self._left_out(report.noise)
+        yield from self._searches(report)
         if report.warnings:
             yield self.paint("Warnings", "bold")
             yield from (f"  {safe(warning)}" for warning in report.warnings)
@@ -262,4 +267,20 @@ class _Writer:
         if lines := [f"  {what}: {safe(str(shown))}" for what, shown, _ in left_out(noise)]:
             yield self.paint("Left out", "bold")
             yield from lines
+            yield ""
+
+    def _searches(self, report: Report) -> Iterator[str]:
+        for search in report.find:
+            yield self.paint(safe(search_title(search)), "bold")
+            if not search.operations:
+                yield from (f"  {line}" for line in NOT_FOUND)
+            for found in search.operations:
+                note = f"  (in {found.process})" if found.process != report.program else ""
+                yield f"  {safe(f'{found.operation}  {found.path}{note}')}"
+                if found.compared_as:
+                    yield f"    compared as {safe(found.compared_as)}"
+                yield f"    {safe(found_results(found, report))}"
+                yield f"    {safe(found.summary)}"
+            if search.not_shown:
+                yield f"  {more_found_text(search)}"
             yield ""

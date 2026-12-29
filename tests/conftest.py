@@ -38,13 +38,15 @@ class Lab:
         top: int = 20,
         redact: bool = False,
         symbols: Symbols | None = None,
+        find: Sequence[str] = (),
     ) -> Report:
         logs = [*good, *(bad if isinstance(bad, Sequence) else [bad])]
         paths = [log if isinstance(log, Path) else log.save(self._folder) for log in logs]
         targets = (process,) if isinstance(process, str) else process
         runs = load_runs(paths, Selection(targets, tuple(include)))
         self.comparison = compare(runs[: len(good)], runs[len(good) :])
-        return build_report(self.comparison, top=top, redactor=Redactor(runs) if redact else None, symbols=symbols)
+        redactor = Redactor(runs, find) if redact else None
+        return build_report(self.comparison, top=top, redactor=redactor, symbols=symbols, find=find)
 
 
 @contextmanager

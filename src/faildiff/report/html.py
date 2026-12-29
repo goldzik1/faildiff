@@ -21,6 +21,7 @@ from .common import (
     CONDITIONS_TITLE,
     NO_NOISE_TEXT,
     NOISE_TEXT,
+    NOT_FOUND,
     UNEXPLAINED,
     bad_run_text,
     behaviour,
@@ -28,10 +29,12 @@ from .common import (
     differences_text,
     endings,
     fold_text,
+    found_results,
     groups,
     ids,
     left_out,
     lost_text,
+    more_found_text,
     nearby_title,
     not_listed_text,
     notes,
@@ -40,6 +43,7 @@ from .common import (
     parting_title,
     remark,
     results,
+    search_title,
     source,
     through,
 )
@@ -161,6 +165,7 @@ def _header(report: Report) -> Iterator[str]:
     yield from _fact("Reference run", _code(report.reference) + ", the most typical good run" * (len(report.good) > 1))
     # On a terminal both are the last thing to be seen. Here they are far down.
     links = [f'<a href="#conditions">{CONDITIONS_TITLE}</a>'] if report.conditions else []
+    links += [f'<a href="#find{n}">{_text(search_title(search))}</a>' for n, search in enumerate(report.find, 1)]
     links += [f'<a href="#warnings">Warnings ({len(report.warnings)})</a>'] if report.warnings else []
     if links:
         yield from _fact("See also", *links)
@@ -187,6 +192,7 @@ def _findings(report: Report) -> Iterator[str]:
     yield from _conditions(report)
     yield from _noise(report)
     yield from _left_out(report)
+    yield from _searches(report)
     yield from _warnings(report)
 
 
@@ -404,6 +410,24 @@ def _left_out(report: Report) -> Iterator[str]:
         else:
             yield f"<p>{line}</p>"
     yield "</section>"
+
+
+def _searches(report: Report) -> Iterator[str]:
+    for number, search in enumerate(report.find, 1):
+        yield f'<section id="find{number}">'
+        yield f"<h2>{_text(search_title(search))}</h2>"
+        if not search.operations:
+            yield f"<p>{' '.join(NOT_FOUND)}</p>"
+        for found in search.operations:
+            note = f" (in {_code(found.process)})" if found.process != report.program else ""
+            yield f"<h3>{_code(f'{found.operation}  {found.path}')}{note}</h3>"
+            if found.compared_as:
+                yield f"<p>compared as {_code(found.compared_as)}</p>"
+            yield f"<p>{_text(found_results(found, report))}</p>"
+            yield f"<p>{_text(found.summary)}</p>"
+        if search.not_shown:
+            yield f"<p>{more_found_text(search)}</p>"
+        yield "</section>"
 
 
 def _warnings(report: Report) -> Iterator[str]:

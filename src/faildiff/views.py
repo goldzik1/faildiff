@@ -120,7 +120,7 @@ class View:
             for path in places_in_tree(key.path):
                 if path in wanted and path not in found:
                     below = key.path.count("\\") - path.count("\\")
-                    found[path] = self.run.events[spot.first].path.rsplit("\\", below)[0]
+                    found[path] = self.run.events[spot.first].path.rstrip("\\").rsplit("\\", below)[0]
         return found
 
     def data(self, position: int, name: str, lens: Lens) -> Iterator[tuple[str, str]]:

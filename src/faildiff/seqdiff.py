@@ -166,6 +166,7 @@ class Sequences:
             difference.changes = [FieldChange(STEPS, [str(len(steps))], [str(len(steps) - len(cut))])]
             difference.seen_in_good = len(self._lens.good)
             difference.in_sets = False
+            difference.covers = list(dict.fromkeys(map(view.key_at, cut)))
             found.append(difference)
         return found
 

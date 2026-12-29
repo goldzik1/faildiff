@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `faildiff compare --find TEXT` says what became of each operation with this text in its path, also if the report
+  does not show it: its place in the ranking, or the reason why it has none.
 - Ctrl+C ends `faildiff catch`, and what was caught until then is compared.
 - An account whose name is also a value of the program, or a part of the name of a computer, no longer looks like a
   difference.

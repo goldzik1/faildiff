@@ -38,7 +38,7 @@ class Analysis:
     conditions: list[Condition]
     entries: list[Entry]  # best first
     bookkeeping: list[Difference]  # done by Windows around every start, not ranked
-    partial: int  # differences that only some of the bad runs show
+    partial: Counter[Key]  # differences that only some of the bad runs show
     hidden: list[str]  # new names that were recognised as noise, as recorded
 
     @property

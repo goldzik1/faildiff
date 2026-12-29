@@ -24,6 +24,7 @@ from .model import InputError, Run, counted, whole_number
 from .record import DOWNLOAD, FOLDER_VARIABLE, Recording, record, summary_of
 from .redact import Redactor
 from .report.content import Report, build_report
+from .report.find import as_recorded
 from .report.html import render_html
 from .report.jsonfile import render_json
 from .report.markdown import render_markdown
@@ -221,6 +222,11 @@ def _add_compare(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "--include-process", action="append", default=[], metavar="NAME",
         help="also take this process, for example a service that works for the program; may be repeated",
     )  # fmt: skip
+    command.add_argument(
+        "--find", action="append", default=[], metavar="TEXT",
+        help="also say what became of each operation with this text in its path, for example of a file that the report "
+        "does not show; * and ? allowed; may be repeated",
+    )  # fmt: skip
     _add_symbols(command)
     _add_report_options(command)
 
@@ -369,6 +375,9 @@ def _positive(text: str) -> int:
 
 
 def _compare(options: argparse.Namespace) -> int:
+    find = [as_recorded(text) for text in options.find]
+    if "" in find:
+        raise InputError("--find needs a text, for example a part of the name of a file")
     selection = Selection(tuple(options.process), tuple(options.include_process))
     good_paths, bad_paths = _expand(options.good), _expand(options.bad)
     paths = [*good_paths, *bad_paths]
@@ -381,7 +390,7 @@ def _compare(options: argparse.Namespace) -> int:
         good, bad = runs[: len(good_paths)], runs[len(good_paths) :]
         redactor = Redactor(runs, map(str, options.symbols)) if options.redact else None
         tell(f"Comparing {len(runs)} runs")
-        report = build_report(compare(good, bad), top=options.top, redactor=redactor, symbols=symbols)
+        report = build_report(compare(good, bad), top=options.top, redactor=redactor, symbols=symbols, find=find)
     problems = []
     for name, path in files.items():
         text = _FORMATS[name](report)

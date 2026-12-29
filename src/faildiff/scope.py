@@ -28,11 +28,16 @@ class Scope:
     included: frozenset[int]
 
 
+def wildcards(pattern: str) -> re.Pattern[str]:
+    """* and ? work, / fits \\ as well, letter case does not matter, and [ is part of a name."""
+    return re.compile(translate(pattern.replace("[", "[[]")).replace("/", r"[/\\]"), re.IGNORECASE)
+
+
 def matches(process: Process, patterns: Iterable[str]) -> bool:
     """A pattern may name the image (".exe" is optional), its full path or the whole command line. * and ? work."""
     texts = (process.name, process.name.rpartition(".")[0], process.image_path, process.command_line)
     for pattern in patterns:
-        expression = re.compile(translate(pattern.replace("[", "[[]")), re.IGNORECASE)  # [ is part of a name here
+        expression = wildcards(pattern)
         if any(expression.match(text) for text in texts if text):
             return True
     return False

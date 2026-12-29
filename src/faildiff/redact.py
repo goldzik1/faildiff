@@ -21,6 +21,7 @@ from .identity import Key
 from .model import Event, Process, Run
 from .normalize import COMMON_WORDS, account_name
 from .passwords import HIDDEN, hide_arguments, hide_secrets, names_secret, split_arguments
+from .scope import wildcards
 from .views import Lens, View
 
 _SID = re.compile(r"S-1-(?:5-21|12-1)(?:-\d+)++", re.IGNORECASE)
@@ -137,6 +138,15 @@ class Redactor:
     def text(self, text: str) -> str:
         """For a recorded path or value."""
         return self.names(self._number(_MAIL, "mail", hide_secrets(text)))
+
+    def sought(self, text: str, found: Sequence[str]) -> str:
+        """For a text that the user looks for. `found` are the paths with it, as the report shows them.
+
+        A part of a name tells as much as the whole one, and a report cannot know what is a part of a name. So the
+        text is shown only if each of these paths has it, too.
+        """
+        shown = self.text(text)
+        return shown if found and all(map(wildcards(f"*{shown}*").match, found)) else HIDDEN
 
     def command_line(self, line: str, program: str = "") -> str:
         """`program` is the first word, if it is not part of `line`."""

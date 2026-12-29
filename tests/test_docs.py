@@ -26,8 +26,9 @@ from faildiff.ranking import (
     POINTS,
     VISIBLE_EFFECT,
 )
-from faildiff.report.content import BadRun, Item, NoiseSummary, Report, RunEnd, Side, Split
+from faildiff.report.content import BadRun, Found, Item, NoiseSummary, Report, RunEnd, Search, Side, Split
 from faildiff.report.context import Line
+from faildiff.report.find import Verdict
 from faildiff.timeline import CAUTION
 from notes import notes_of
 from programs import record_example
@@ -111,12 +112,21 @@ def test_links_lead_somewhere(name: str) -> None:
 
 
 def test_every_field_of_the_json_report_is_described() -> None:
-    for title, kind in ("Report", Report), ("Difference", Item), ("Event", Side), ("Where the runs diverge", Split):
+    def described(title: str) -> list[str]:
         section = JSON.partition(f"\n## {title}\n")[2].partition("\n## ")[0]
-        names = "".join(re.findall(r"^\| (`.*?) \|", section, re.MULTILINE))
-        assert set(re.findall(r"\w+", names)) - {"format"} == {field.name for field in fields(kind)}, title
-    for part in RunEnd, BadRun, NoiseSummary, Fold, Condition, FieldChange, Line:
+        return re.findall(r"\w+", "".join(re.findall(r"^\| (`.*?) \|", section, re.MULTILINE)))
+
+    for title, kind in (
+        ("Report", Report),
+        ("Difference", Item),
+        ("Event", Side),
+        ("Where the runs diverge", Split),
+        ("What became of a path", Found),
+    ):
+        assert set(described(title)) - {"format"} == {field.name for field in fields(kind)}, title
+    for part in RunEnd, BadRun, NoiseSummary, Fold, Condition, FieldChange, Line, Search:
         assert {field.name for field in fields(part)} <= set(re.findall(r"`(\w+)`", JSON)), part
+    assert described("Verdicts") == [verdict.value for verdict in Verdict]  # in the same order
 
 
 def test_program_package_and_readme_give_the_same_address() -> None:

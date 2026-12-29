@@ -43,7 +43,7 @@ EVIL = str.maketrans(
         "S": "S</style></script></title><style>*{display:none}</style>",
     }
 )
-CONSTANTS = frozenset({"kind", "confidence", "mark"})  # faildiff writes them, and decides by them
+CONSTANTS = frozenset({"kind", "confidence", "mark", "verdict"})  # faildiff writes them, and decides by them
 
 
 class Page(HTMLParser):
@@ -184,6 +184,7 @@ def reports(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Report]:
         "registry": lab.compare(good, play(acme, 9, failure="registry")),
         "config": lab.compare(good, play(acme, 9, failure="config")),
         "dll": lab.compare(good, play(acme, 9, failure="dll")),
+        "searches": lab.compare(good, play(acme, 9, failure="dll"), find=["engine", "acm", "lock-", "nowhere"]),
         "nothing": lab.compare(good, play(acme, 9)),
         "another computer": lab.compare(good, play(acme, 9, on=VM, failure="config")),
         "missing": lab.compare(runs(step), play(without, 9)),
@@ -203,6 +204,7 @@ def reports(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Report]:
         "nothing shared": lab.compare(runs(both), [play(first, 7), play(second, 8), play(both, 9)]),
         "one good run": lab.compare(csv[:1], csv[1]),
         "good run cut short": lab.compare([play(step, 1), play(step, 2), play(script(*reads(3)), 3)], play(first, 9)),
+        "search in a helper": lab.compare(runs(suite), play(suite, 9, fails=True), find=[MODE]),
     }
 
 
@@ -234,7 +236,7 @@ def test_these_reports_have_every_sentence_of_the_terminal(reports: dict[str, Re
         "Each bad run compared by itself", "The rest is about", ": no difference\n", "The runs were not made",
         "as if it were bad", "Not possible with one", "Operations that vary", "Differences that only some",
         "Differences in records", "Names that change", "New names from code", "Warnings\n", "(other data)",
-        "(here only in the ",
+        "(here only in the ", "What became of ", "compared as ", "not at all", "No operation that faildiff compares",
     ):  # fmt: skip
         assert part in everything
 

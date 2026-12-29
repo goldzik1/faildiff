@@ -10,7 +10,7 @@ from collections.abc import Iterator, Sequence
 from ..compare import Fold
 from ..differences import Kind
 from ..model import counted
-from .content import BadRun, Item, NoiseSummary, Report, Side, Split
+from .content import BadRun, Found, Item, NoiseSummary, Report, Search, Side, Split
 from .context import Line
 from .wording import verb
 
@@ -26,6 +26,11 @@ NO_NOISE_TEXT = "Not possible with one good run."
 UNEXPLAINED = (  # in lines that fit on a terminal
     "No changed answer from Windows explains this. A log does not show everything a program can look",
     "at: CPU features, timing, DNS answers, its own memory and window messages leave no trace in it.",
+)
+NOT_FOUND = (
+    "No operation that faildiff compares has this text in its path. A log has full paths and no variables",
+    "such as %TEMP%, so try the name of the file or key alone. Left out are the events of other processes,",
+    "and kinds of events that one of the logs does not have. In that case there is a warning.",
 )
 
 
@@ -161,6 +166,23 @@ def fold_text(fold: Fold) -> str:
 def differences_text(report: Report) -> str:
     bad = "bad runs" if len(report.bad) > 1 else "bad run"
     return f"For comparison, the {bad}: {counted(report.differences, 'difference')}."
+
+
+def search_title(search: Search) -> str:
+    return f'What became of "{search.text}"'
+
+
+def more_found_text(search: Search) -> str:
+    return f"... and {search.not_shown} more. Give a longer part of the path to see them."
+
+
+def found_results(found: Found, report: Report) -> str:
+    """What the good and the bad runs get for an operation, and how many of them."""
+    parts = []
+    for title, results, runs in (("good", found.good, len(report.good)), ("bad", found.bad, len(report.bad))):
+        texts = [f"{result or '(no result)'} ({count} of {runs} runs)" for result, count in results.items()]
+        parts.append(f"{title}: {' and '.join(texts) or 'not at all'}")
+    return ", ".join(parts)
 
 
 def left_out(noise: NoiseSummary) -> Iterator[tuple[str, int | str, list[str]]]:

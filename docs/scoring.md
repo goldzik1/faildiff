@@ -67,6 +67,10 @@ Some things are left out on purpose:
   whose details could not be decoded, and all details when PML and CSV logs are mixed. The report has a
   warning for each of them.
 
+To see what became of one file or registry key, give a part of its path to `--find`. For each operation
+there the report says whether it is ranked, belongs to another difference or was left out, and why. This
+only repeats what the steps above have decided. Nothing is judged a second time.
+
 ## Points
 
 A score is the sum of the following, at most 100. The *first significant difference* is the one with

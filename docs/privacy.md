@@ -7,7 +7,7 @@ report with marks. This happens after the comparison, so the findings and their 
 | --- | --- |
 | `<user>`, `<host>` | People and computers that the logs name: accounts, environment variables, profile folders, shares and this end of network connections. If there are several, they are numbered, and each keeps its number in the whole report. |
 | `<sid>`, `<mail>` | Account IDs and mail addresses, numbered in the same way. |
-| `<redacted>` | Passwords, keys and tokens: registry values, environment variables and options whose name says so, logins in URLs, tokens of a known form, the passwords that 7-Zip, RAR, MySQL, sqlcmd, curl, `net use` and `net user` take without such a name, and scripts that PowerShell gets in base64. |
+| `<redacted>` | Passwords, keys and tokens: registry values, environment variables and options whose name says so, logins in URLs, tokens of a known form, the passwords that 7-Zip, RAR, MySQL, sqlcmd, curl, `net use` and `net user` take without such a name, and scripts that PowerShell gets in base64. Also the text of `--find`, unless each path that was found for it shows it as well. |
 
 ## What stays
 

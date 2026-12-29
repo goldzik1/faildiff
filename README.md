@@ -103,6 +103,7 @@ set of runs. `faildiff processes good1.pml` lists the processes in a log, if you
 | `--good`, `--bad` | Logs, PML or CSV. `*` and `?` are allowed. |
 | `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. Give it more than once when several programs belong together. |
 | `--include-process` | Another process to take in, such as a service that works for the program. |
+| `--find` | A part of a path, such as `settings.ini`, with `*` and `?`. The report then also says what became of each operation there, and why it is ranked or not. It can be given more than once. New since 0.1.0. |
 | `--symbols` | A folder with the program files and their PDB files, for example `build\Release`. The report then names the function and the line of each call, see [Called from](#how-to-read-the-report). It can be given more than once. |
 | `--html`, `--markdown`, `--json` | Also write the report as a page for a browser, as text for an issue or a chat, or [for a script](docs/json.md). |
 | `--top` | How many differences to list. The default is 20. |
@@ -174,6 +175,9 @@ confidence and once with high.
 - `-` marks a step that the bad run never makes, `+` one that no good run makes, and `!` one that has another result or
   other data in the bad run.
 - **Row** is the position in the log, counted without a filter.
+- **You suspect a file or registry key that the report does not show?** Run it again with `--find settings.ini`. At the
+  end the report then says for each operation with that text in its path whether it has a place, belongs to another
+  difference or was left out, and why.
 
 ## How it works
 

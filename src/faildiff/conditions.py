@@ -8,7 +8,7 @@ filter it. faildiff cannot repair that, but it can say so.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -70,7 +70,8 @@ def places_of(runs: Sequence[Run]) -> list[Places]:
     ]
 
 
-def find_conditions(lens: Lens) -> list[Condition]:
+def find_conditions(lens: Lens, *, named: int | None = _NAMED_FILES) -> list[Condition]:
+    """`named` is how many files to name, of those with another build and of the others. None is for all of them."""
     good, bad = ([view.prepared for view in views] for views in (lens.good, lens.bad))
     found = [_differs(name, [read(p.run) for p in good], [read(p.run) for p in bad]) for name, read in _ATTRIBUTES]
     found.append(_differs_in_text("Program path", list(map(_program_path, good)), list(map(_program_path, bad))))
@@ -83,8 +84,8 @@ def find_conditions(lens: Lens) -> list[Condition]:
     known += [Condition(f"Name in {counted(alias.names, 'path')}", [alias.good], [alias.bad]) for alias in lens.aliases]
     formats = {prepared.run.format for prepared in (*good, *bad)}  # PML and CSV do not write a time alike
     if len(good) > 1 and len(formats) == 1 and not any(condition.is_broad for condition in known):
-        known += _changed_files(lens, good, bad)
-    return known + _environment(good, bad) + _modules(good, bad)
+        known += _changed_files(lens, good, bad, named)
+    return known + _environment(good, bad) + _modules(good, bad, named)
 
 
 def _target(run: Run) -> Process:
@@ -209,7 +210,7 @@ def _value(run: Prepared, value: str | None) -> tuple[Masked, str]:
     return run.normalizer.mask(value), value or "(empty)"
 
 
-def _changed_files(lens: Lens, good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Condition]:
+def _changed_files(lens: Lens, good: Sequence[Prepared], bad: Sequence[Prepared], named: int | None) -> list[Condition]:
     """Files that were the same in all good runs and had been written again before the bad run."""
     groups = [[_dated(lens, run) for run in runs] for runs in (good, bad)]
     common = set.intersection(*(set(block) for group in groups for block in group))
@@ -219,11 +220,18 @@ def _changed_files(lens: Lens, good: Sequence[Prepared], bad: Sequence[Prepared]
         name = good[0].run.events[groups[0][0][path]].path
         if condition := _differs(f"Last change of {name}", *times):
             found.append(condition)
-    if (rest := len(found) - _NAMED_FILES) > 0:
-        found[_NAMED_FILES:] = [
-            Condition("Last change of other files", [counted(rest, "more file")], ["at another time"])
-        ]
+    if named and (rest := len(found) - named) > 0:
+        found[named:] = [Condition("Last change of other files", [counted(rest, "more file")], ["at another time"])]
     return found
+
+
+def file_states(lens: Lens, run: Prepared) -> Iterator[tuple[str, str, str]]:
+    """What a log tells about files: the path, what it is about, and the value."""
+    for event in _dated(lens, run).values():
+        yield run.run.events[event].path, "last change", _last_change(run, event)
+    for path, build in _loaded(run).values():
+        if build.identity:
+            yield path, "build", build.identity
 
 
 def _dated(lens: Lens, run: Prepared) -> dict[str, int]:
@@ -239,24 +247,26 @@ def _last_change(run: Prepared, event: int) -> str:
     return (_calendar(ticks, "%Y-%m-%d %H:%M:%S") if ticks else "") or text
 
 
-def _modules(good: Sequence[Prepared], bad: Sequence[Prepared]) -> list[Condition]:
-    """DLLs that both groups load, but in another build."""
+def _modules(good: Sequence[Prepared], bad: Sequence[Prepared], named: int | None) -> list[Condition]:
+    """DLLs that both groups load, but in another build. The program itself is a condition of its own."""
     groups = [[_loaded(run) for run in runs] for runs in (good, bad)]
     if not all(block for group in groups for block in group):
         return []
     common = set.intersection(*(set(block) for group in groups for block in group))
     own: list[tuple[tuple[str, Build], tuple[str, Build]]] = []
     of_windows = 0
-    for path in sorted(common - {shape(good[0].images[good[0].run.targets[0]])}):
+    if named:
+        common -= {shape(good[0].images[good[0].run.targets[0]])}
+    for path in sorted(common):
         first, second = ({block[path][1].identity for block in group} for group in groups)
         if len(first) != 1 or first & second or "" in first | second:
             continue
-        if path.startswith(_OF_WINDOWS):
+        if named and path.startswith(_OF_WINDOWS):
             of_windows += 1
         else:
             own.append((groups[0][0][path], groups[1][0][path]))
-    found = [Condition(f"Build of {path}", [_describe(a)], [_describe(b)]) for (path, a), (_, b) in own[:_NAMED_FILES]]
-    if (rest := len(own) - _NAMED_FILES) > 0:
+    found = [Condition(f"Build of {path}", [_describe(a)], [_describe(b)]) for (path, a), (_, b) in own[:named]]
+    if named and (rest := len(own) - named) > 0:
         found.append(Condition("Builds of other DLLs", [counted(rest, "more file")], ["in another build"]))
     if of_windows:
         found.append(Condition("Windows DLLs", [counted(of_windows, "file")], ["in another build"]))

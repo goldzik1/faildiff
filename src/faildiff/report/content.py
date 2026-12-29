@@ -14,6 +14,7 @@ from ..conditions import Condition
 from ..details import is_failure
 from ..differences import FieldChange, Kind
 from ..endings import Ending, endings_of, other_ending
+from ..identity import Key
 from ..model import TICKS_PER_SECOND, Event, Frame
 from ..normalize import arguments
 from ..ranking import Entry
@@ -21,6 +22,7 @@ from ..redact import Redactor
 from ..symbols import Symbols
 from ..views import Lens, View
 from .context import Line, Surroundings
+from .find import Finder, Hit
 from .wording import reasons_of, summary_of
 
 CONTEXT = 5
@@ -118,6 +120,30 @@ class NoiseSummary:
 
 
 @dataclass(slots=True)
+class Found:
+    """What became of one operation that --find has asked for."""
+
+    process: str
+    operation: str
+    path: str  # the first one with the text, as recorded
+    compared_as: str  # "" if all runs have recorded the same path, and if names are hidden
+    good: dict[str, int]  # result -> number of runs that get it, empty if none performs the operation
+    bad: dict[str, int]
+    verdict: str
+    place: int | None  # in the ranking
+    summary: str
+
+
+@dataclass(slots=True)
+class Search:
+    """The answer to one --find."""
+
+    text: str
+    operations: list[Found]  # strongest verdict first
+    not_shown: int
+
+
+@dataclass(slots=True)
 class Report:
     faildiff: str
     headline: str
@@ -138,17 +164,26 @@ class Report:
     calibration: list[Fold]
     noise: NoiseSummary
     warnings: list[str]
+    find: list[Search] = field(default_factory=list)
 
 
 def build_report(
-    comparison: Comparison, *, top: int, redactor: Redactor | None = None, symbols: Symbols | None = None
+    comparison: Comparison,
+    *,
+    top: int,
+    redactor: Redactor | None = None,
+    symbols: Symbols | None = None,
+    find: Sequence[str] = (),
 ) -> Report:
     """The redactor changes the comparison itself before anything is written, so nothing below has to think of it.
 
-    The symbols come last, so that no finding can depend on them.
+    Only what the user looks for has to be found before that. The symbols come last, so that no finding can depend
+    on them.
     """
     groups = comparison.analysis.lens.good, comparison.analysis.lens.bad
     good_ends, bad_ends = ([endings_of(view.run) for view in views] for views in groups)  # reads all events
+    finder = Finder(comparison.analysis, top) if find else None
+    found = {text: finder.find(text) for text in find} if finder else {}
     if redactor:
         redactor.apply(comparison)  # from now on that would be slow
     analysis = comparison.analysis
@@ -188,11 +223,12 @@ def build_report(
             varying_operations=analysis.noise.varying,
             learned_names=analysis.noise.patterns,
             hidden_new_names=analysis.hidden,
-            only_in_some_bad_runs=analysis.partial,
+            only_in_some_bad_runs=analysis.partial.total(),
             bookkeeping=[summary_of(analysis, difference) for difference in analysis.bookkeeping],
             dropped_events=dict(sorted(dropped.items())),
         ),
         warnings=comparison.warnings,
+        find=[_search(analysis, text, hits, more, redactor) for text, (hits, more) in found.items()],
     )
     if symbols:
         _name_callers(report, comparison, symbols, redactor)
@@ -232,6 +268,38 @@ def _run_ends(lens: Lens, view: View, endings: Sequence[Ending], *, is_good: boo
             event = view.run.events[ending.waiting]
             text += f", still waiting for {event.operation} {event.path}"
         yield RunEnd(view.label, lens.title(view.cast[target]), is_good, text)
+
+
+def _search(analysis: Analysis, text: str, hits: Sequence[Hit], more: int, redactor: Redactor | None) -> Search:
+    operations = [_found(analysis, hit) for hit in hits]
+    if redactor:
+        text = redactor.sought(text, [found.path for found in operations])
+        for found in operations:  # numbers and capitals are gone there, and with them the way to recognise a name
+            found.compared_as = ""
+    return Search(text, operations, more)
+
+
+def _found(analysis: Analysis, hit: Hit) -> Found:
+    lens = analysis.lens
+    good, bad = (_results(views, hit.key) for views in (lens.good, lens.bad))
+    summary = hit.text
+    if hit.difference and good.keys() == bad.keys():  # it is in the details or in the number of requests
+        summary += f" {summary_of(analysis, hit.difference)}"
+    return Found(
+        process=lens.title(hit.key.role),
+        operation=hit.key.operation,
+        path=hit.view.run.events[hit.event].path,
+        compared_as="" if hit.has_one_path else hit.key.path,
+        good=good,
+        bad=bad,
+        verdict=hit.verdict.value,
+        place=hit.place or None,
+        summary=summary,
+    )
+
+
+def _results(views: Sequence[View], key: Key) -> dict[str, int]:
+    return dict(Counter(result for view in views if key in view.facts for result in view.facts[key].results))
 
 
 def _is_rated(items: Sequence[Item]) -> bool:

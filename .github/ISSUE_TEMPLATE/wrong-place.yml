@@ -19,7 +19,9 @@ body:
     id: report
     attributes:
       label: What faildiff printed
-      description: Run it again with `--redact`, read the result, and leave out what nobody should see.
+      description: >-
+        Run it again with `--redact`, and after version 0.1.0 also with `--find` and the name of the file or key that
+        made the difference. Read the result, and leave out what nobody should see.
       render: text
     validations:
       required: true

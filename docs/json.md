@@ -35,6 +35,7 @@ meaning. New fields can come at any time, so ignore the ones that you do not kno
 | `calibration` | The noise check. For each good run: `label`, the number of false `differences`, the score of the `strongest` one, how many operations came or went in one go (`parted`), and `kinds`. |
 | `noise` | What was left out: `varying_operations`, `learned_names`, `hidden_new_names`, `only_in_some_bad_runs`, `bookkeeping`, `dropped_events`. |
 | `warnings` | Reasons to trust the result less. |
+| `find` | Only with `--find`: for each `text` the `operations` with [what became of them](#what-became-of-a-path), at most 20, and how many more there are (`not_shown`). |
 
 ## Difference
 
@@ -79,3 +80,32 @@ meaning. New fields can come at any time, so ignore the ones that you do not kno
 | `is_explained` | `false` if no answer of Windows explains why. |
 | `is_shown_above` | `true` if the first difference already shows the same place. |
 | `context` | The steps around it, as for a difference. |
+
+## What became of a path
+
+| Field | |
+| --- | --- |
+| `process`, `operation` | Who does what. |
+| `path` | The first recorded path with the text. |
+| `compared_as` | The form of the path that all runs share, such as `<temp>\acm*.tmp`. Empty if they all recorded the same path, and with `--redact`. |
+| `good`, `bad` | Each result with the number of runs that got it. Empty if none of them performs the operation. |
+| `verdict` | What faildiff made of it, one of the [verdicts](#verdicts). |
+| `place` | Its place in the ranking, or that of the difference to which it belongs, or `null`. It can be a place that `items` does not list. |
+| `summary` | The verdict in one or two sentences, and what differs if `good` and `bad` do not show it. |
+
+## Verdicts
+
+From strong to weak. If several apply, the first one counts, and the operations are listed in this order.
+
+| Verdict | |
+| --- | --- |
+| `ranked` | It has a place of its own. |
+| `nearby` | It is a difference right next to another one and is counted there. |
+| `covered` | Another difference stands for it: a search in several folders, a process that is missing or new, or a thread that repeats its work less often. |
+| `bookkeeping` | A difference in records that Windows keeps for itself around every program start. |
+| `partial` | The bad runs differ from each other there. |
+| `condition` | The file has another build or another last change, or a name in the path is another one. The `conditions` have it, so it is not ranked. |
+| `invented` | A new name that was taken for noise, because the same code makes up another one in every good run. |
+| `varies` | The good runs differ from each other there. |
+| `no_difference` | faildiff has found none between the runs. |
+| `not_compared` | It says nothing by itself, such as closing a file, or one of the logs has no events of the process. |

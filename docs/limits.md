@@ -14,6 +14,9 @@ What faildiff cannot do, and what it leaves out on purpose.
 - Process Monitor keeps only the first 16 bytes of binary registry data. It writes SUCCESS for every network event.
   Only the operation TCP Reconnect tells that an attempt to connect failed, so faildiff takes it as another result of
   TCP Connect.
+- A recording can lack all network events, although Process Monitor does not say that it has lost any. This happened in
+  one of the five recordings of curl in the [validation](../validation/more/README.md). faildiff warns when the program
+  uses the network in some of the logs and others have no network events at all.
 
 ## Runs under different conditions
 

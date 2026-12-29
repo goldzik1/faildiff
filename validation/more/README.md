@@ -7,11 +7,93 @@ from a new version of the program, one makes no error at all, and one is hidden 
 
 ## Result
 
-**Not recorded yet.** The scripts, the [criteria](../README.md#criteria) and the expected rows in
-[cases.toml](cases.toml) are here before the recording that counts. The result will be in this place, whatever it is.
-The first valid recording of all cases counts, and the points and rules of faildiff will not be fitted to it.
+**This round has failed by its own [criteria](../README.md#criteria).** Only three of the nine cases meet all of them.
+The known cause is among the first five differences in six cases. No control run has a difference with high confidence.
 
-Two things came before it. The rehearsal, which records nothing, showed that Windows Sandbox has no VBScript, so the
+All cases were recorded at the first attempt, on 29 December 2026 in Windows Sandbox (Windows 11, build 26100) with
+Process Monitor 4.21. The programs were Windows PowerShell 5.1, cscript 10.0, Git 2.54.0, curl 8.22.0, Python 3.14.6 and
+the robocopy of this Windows. *Place* and *control run* mean the same as in the [first round](../README.md#result), and
+the line diff is the number of lines that it has at least.
+
+| Case | Known cause | Control run | Report | Line diff | Criteria met |
+| --- | --- | --- | --- | --- | --- |
+| `blocked` | **not listed**, only shown next to place 1 | 6 differences, low confidence | 82 lines | 3,254 lines | 2 of 3 |
+| `com` | place 1, high confidence | no difference | 67 lines | 1,255 lines | all |
+| `busy` | place 1, high confidence | no difference | 52 lines | **111 lines** | 2 of 3 |
+| `offline` | place 1, low confidence | no difference | 50 lines | **37 lines** | 2 of 3 |
+| `race` | place 3, medium confidence | no difference | 66 lines | 775 lines | all |
+| `account` | **not listed** | no difference | 90 lines | 1,179 lines | 2 of 3 |
+| `upgrade` | **not listed** | 2 differences, low confidence | 83 lines | 3,177 lines | 2 of 3 |
+| `silent` | place 1, high confidence | no difference | 57 lines | **391 lines** | 2 of 3 |
+| `large` | place 1, medium confidence | no difference | 64 lines | 36,122 lines | all |
+
+The first sentence of the report names what is broken in `blocked`, `com`, `busy`, `silent` and `large`. In the other
+four it does not.
+
+### What went wrong
+
+- **`account`: a mistake in faildiff.** The new account is called `FaildiffTest`, and so is the folder of the program.
+  faildiff replaces the name of the account in paths, so that runs of two accounts can be compared. The bad run was the
+  only one of this account, so only there the name of the folder was replaced as well. All its paths looked different,
+  and the real difference was lost among them.
+- **`upgrade`: a weak spot of the method.** The new version asks for a key that no good run knows, and gives up. The
+  first five places are about the work that it no longer does, and the first sentence is about a temporary file. The
+  request for the new key is one of 22 differences that are joined with place 5, and the text report only counts it.
+- **`blocked`: the right file, but not the expected request.** The first sentence is: QueryOpen
+  …\report.ps1:Zone.Identifier returns SUCCESS instead of NAME NOT FOUND. That is the mark of a file from the internet.
+  The expected `CreateFile` stands next to it, and that does not count.
+- **`busy`, `offline` and `silent`: the report is too long.** The known cause is in place 1, but these programs do so
+  little that a line diff is short as well. There it would do the job, too.
+- **`offline`: named, but not called significant.** The first sentence is only: No significant difference found before
+  the end, but the runs end differently: exit code 7 instead of exit code 0. Process Monitor has recorded no network
+  event at all in the third good run, and it did not say that it had lost any. faildiff warns of that, and a difference
+  that only two of three good runs confirm gets few points.
+- **`race`: consequences come first.** Python reads the script once more to show the failed line in its error message.
+  This is in place 1, and the folder that two threads have created is in place 3.
+
+### After the repair
+
+The mistake with the names of accounts was repaired when the result was known. It had a second half: Process Monitor
+sometimes writes the SID of an account because it cannot find the name, and faildiff took the SID for a name. That had
+added false differences in `blocked`. No points and no rules were changed.
+
+With the repaired faildiff the known cause of `account` is in place 1 with high confidence. All other places are the
+same, in the first round as well. So the known cause is among the first five in seven of nine cases, and four cases
+meet all criteria. The table above stays the result, because these logs were at hand when the repair was made, and so
+they do not test it.
+
+### The same logs in other combinations
+
+[resample.py](../resample.py) compared each case in all combinations of three good runs, with the same faildiff as
+in the table:
+
+| What was compared | How often | What faildiff said |
+| --- | --- | --- |
+| A good run with three others | 36 | Nothing significant 35 times, and **one false alarm with high confidence** |
+| `com`, `busy`, `silent`: the bad run with three good ones | 12 | The known cause was in place 1 with high confidence every time. |
+| `large`: the same | 4 | Place 1 with medium confidence every time |
+| `race`: the same | 4 | Place 3 with medium confidence every time |
+| `offline`: the same | 4 | Place 1, three times with low confidence and once with medium |
+| `blocked`, `account`: the same | 8 | Never listed |
+| `upgrade`: the same | 4 | Not listed three times, and once in place 11 with medium confidence |
+
+The false alarm is the first good run of `blocked`. PowerShell keeps a list of its modules in a file, and in this run
+the file did not exist yet, although PowerShell had run once before the recording. It is the only false alarm with high
+confidence in both rounds. So high confidence is no proof either.
+
+### What this does not show
+
+These are nine failures on one fresh Windows. They were made up for this test, and good and bad runs were recorded
+within minutes. Failures from somebody's daily work would say more. If you have tried faildiff on one, please
+[tell how it went](https://github.com/goldzik1/faildiff/issues), above all when it was wrong.
+
+### Before the recording
+
+The scripts, the criteria and the expected rows in [cases.toml](cases.toml) were in this repository before the recording
+that counts, in commit 32b0d0d. The first valid recording of all cases counts, and the points and rules of faildiff are
+not fitted to it.
+
+Two things had come before it. The rehearsal, which records nothing, showed that Windows Sandbox has no VBScript, so the
 script of `com` was written anew in JScript. Then a trial recording of all nine cases showed that Process Monitor writes
 the expected rows. These logs were only searched for the rows, see [below](#repeat-it). faildiff has not compared them.
 
@@ -19,12 +101,10 @@ A check with invented logs raised two questions, and both were answered before t
 strictly as in the first round:
 
 - faildiff joins requests that stand next to each other into one difference and names it after the strongest of them.
-  Only this one has a place. If the expected row is just shown next to it, which can happen in `upgrade`, the first
-  criterion is not met.
+  Only this one has a place. If the expected row is just shown next to it, the first criterion is not met. That was
+  expected for `upgrade`, and it happened in `blocked` as well.
 - The third criterion asks for a tenth of a line diff, and curl in `offline` may not do enough for a long one. Then this
   criterion is not met there, although it says nothing about the cause.
-
-<!-- The result goes here: date, versions of Windows and Process Monitor, one row for each case, what went wrong. -->
 
 ## The cases
 

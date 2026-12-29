@@ -2,8 +2,12 @@
 
 The automated tests of faildiff use invented logs. They show that the code does what the documentation
 says, not that the method works. This folder has everything for the real question: does faildiff find
-a known cause in logs that Process Monitor has recorded? It asks that for five failures, three of a test
-program and one each of Python and Git. You can repeat it on your own computer.
+a known cause in logs that Process Monitor has recorded? You can repeat it on your own computer.
+
+There were two rounds. This page is about the first one: five failures, three of a test program and one each
+of Python and Git. It has met all criteria. The [second round](more/README.md) has nine harder and more different
+failures, and **it has failed by the same criteria**: the known cause was among the first five differences in six
+of the nine cases.
 
 ## Result
 
@@ -55,9 +59,9 @@ program fails every time. A failure that comes only now and then, one of the net
 program and another account were not tested. A failure whose cause never reaches Process Monitor, such as a
 wrong calculation, cannot be found this way at all.
 
-A [second round](more/README.md) has failures of the kinds that were not tested: one that comes only now and then,
-one of the network, a new version of the program and another account. One of its programs has more to do, too: it
-copies 16,000 files. The round is prepared and not recorded yet.
+The [second round](more/README.md) has failures of the kinds that were not tested here: one that comes only now and
+then, one of the network, a new version of the program and another account. One of its programs has more to do,
+too: it copies 16,000 files.
 
 ### What came before and after
 
@@ -67,8 +71,9 @@ them for a part of the program. That was repaired before the recording. The scri
 expected causes in [cases.toml](cases.toml) were written before it, too.
 
 The recordings showed two more mistakes, which were repaired afterwards. Neither has to do with points or
-rules, and the table above is the result before the repair. The only number that has changed since then is the
-length of the report for `dll`: it is one line shorter.
+rules, and the table above is the result before the repair. Since then, and since another repair after the second
+round, the reports for `dll` and `python` have become shorter, 77 and 56 lines. No place and no confidence has
+changed.
 
 - Process Monitor writes some network events late, at the end of a log. faildiff took them for damaged and left
   them out. Here it was ten events of other programs. A program that uses the network could have lost

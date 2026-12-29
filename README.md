@@ -108,8 +108,9 @@ The exit code is 0 without a significant difference, 1 with one and 2 after an e
 
 - **Development and support:** it fails only now and then, it breaks after a change that you can undo, or it works on
   my machine and not on yours. What is different when it fails?
-- **Bug bounty:** user against administrator, old version against new. Where does the behaviour change?
 - **Malware analysis:** the sample runs on a real PC and does nothing in a VM. What did it look at before it stopped?
+- **Bug bounty:** user against administrator, old version against new. Where does the behaviour change? This is the
+  hardest of the three, and [the test](#does-it-work) shows it.
 
 The more the runs have in common, the better this works. The best case is the same computer, the same account and the
 same build. Between two computers, accounts or builds many other things differ as well, and faildiff cannot tell them
@@ -117,24 +118,37 @@ from the one you are looking for, see [Limits](#limits).
 
 ## Does it work?
 
-Nobody should trust such a tool without a test on real recordings. In the [validation](validation/README.md) programs
-were broken on purpose and recorded with Process Monitor on a fresh Windows. The expected causes and the criteria were
-written down before the first recording.
+Often, but not always. In the [validation](validation/README.md) programs failed on purpose and were recorded with
+Process Monitor on a fresh Windows. The expected causes and the criteria were written down before the recordings.
+**The first round met all criteria. The [second one](validation/more/README.md), with harder cases, failed.**
 
-| What is broken | Known cause: place in the ranking | Lines of the report | Lines of a line diff |
+| What is different in the bad run | Known cause: place in the ranking | Lines of the report | Lines of a line diff, at least |
 | --- | ---: | ---: | ---: |
-| Test program: a registry value is missing | 1 | 77 | 4,698 |
-| Test program: access to the settings file is denied | 1 | 63 | 3,704 |
-| Test program: a DLL is missing | 1 | 78 | 5,328 |
-| Python: a DLL of OpenSSL is missing | 4 | 59 | 768 |
-| Git: a lock file is left over, as from a killed Git | 2 | 52 | 1,872 |
+| **First round** | | | |
+| Test program: a registry value is missing | 1 | 77 | 3,134 |
+| Test program: access to the settings file is denied | 1 | 63 | 3,129 |
+| Test program: a DLL is missing | 1 | 78 | 3,265 |
+| Python: a DLL of OpenSSL is missing | 4 | 59 | 672 |
+| Git: a lock file is left over, as from a killed Git | 2 | 52 | 1,571 |
+| **Second round** | | | |
+| robocopy: one of 16,000 files may not be read | 1 | 64 | 36,122 |
+| cscript: a COM object is not registered any more | 1 | 67 | 1,255 |
+| Git: another program has a file open | 1 | 52 | 111 |
+| Python: a stand-in for malware sees a virtual machine and stops | 1 | 57 | 391 |
+| curl: the server does not run | 1, low confidence | 50 | 37 |
+| Python: two threads create the same folder at the same time | 3 | 66 | 775 |
+| PowerShell: the script has the mark of a downloaded file | not listed | 82 | 3,254 |
+| Python: the user is no administrator | not listed | 90 | 1,179 |
+| Test program: a new version looks for its settings elsewhere | not listed | 83 | 3,177 |
 
-In all five cases the first sentence of the report names what is broken. For Python and Git this sentence is about an
-earlier request for the same file, so the expected request comes only in place 4 and in place 2. The line diff is
-already a short one: it has only the events of the program, without time and PID.
+In 10 of the 14 cases the first sentence of the report names what is broken. PowerShell is one of them, but its sentence
+is about another request for the mark than the expected one, so it does not count. For the user without administrator
+rights a mistake in faildiff was to blame. It has been repaired, and now this cause is in place 1. The new version is a
+real weak spot: a request that no good run knows gets lost among everything that the program no longer does. The line
+diff has only the events of the program, without time and PID.
 
-**It raises false alarms, too.** 12 good runs of the test program were compared in 200 random combinations, one with three
-others. faildiff called a difference significant 33 times, always with medium confidence and never with high.
+**It raises false alarms, too.** 244 times a good run was compared with three others as if it were bad. faildiff called a
+difference significant 34 times: 33 times with medium confidence and once with high.
 
 ## How to read the report
 
@@ -178,7 +192,7 @@ others. faildiff called a difference significant 33 times, always with medium co
 - **With fewer than three good runs nothing is rated**, because there is nothing to rate it by.
 - **PML files of 4 GB and more cannot be read.** A CSV export works, but it says less: it has no call stacks.
 
-Speed and memory have not been measured on very large logs. [docs/limits.md](docs/limits.md) has the details.
+[docs/limits.md](docs/limits.md) has the details, and how much time and memory large logs need.
 
 ## Privacy
 

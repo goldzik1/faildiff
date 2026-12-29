@@ -37,7 +37,8 @@ yourself while faildiff waits.
 | `--settle` | Seconds to go on recording after the end of the program, because some events arrive late. The default is 2. |
 
 The exit code is 0 when there is a good log and 2 when not, for example because events were lost. Only Process Monitor
-4.2 and newer tell that. Ctrl+C ends the recording early, and the log is closed properly then, too.
+4.2 and newer tell that. Ctrl+C ends the recording early, and the log is closed properly then, too. This was tested
+with Process Monitor 4.21 on Windows 11.
 
 The script behind it, [record.ps1](../src/faildiff/record.ps1), also works alone, for example on a computer without
 Python.

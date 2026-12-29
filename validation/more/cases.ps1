@@ -143,12 +143,12 @@ $cases = [ordered]@{
     }
     com = @{
         Program = "$system\cscript.exe"
-        Arguments = '//nologo', 'inventory.vbs'
+        Arguments = '//nologo', 'inventory.js'
         ExitCodes = 0, 1
         Result = 'inventory.txt'
         Create = {
             param($folder)
-            Copy-Program inventory.vbs $folder
+            Copy-Program inventory.js $folder
             New-Letters "$folder\letters" 30
             Register-Class
         }

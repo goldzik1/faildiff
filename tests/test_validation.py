@@ -225,7 +225,7 @@ def test_expected_causes_of_the_second_round_fit_the_scripts() -> None:
     programs["testapp.cpp"] = (HERE / "program" / "testapp.cpp").read_text("ascii").replace("\\\\", "\\")
     traces = {
         "blocked": (table, "report.ps1", "Zone.Identifier"),
-        "com": (table + programs["inventory.vbs"], "FaildiffTest.Files"),
+        "com": (table + programs["inventory.js"], "FaildiffTest.Files"),
         "busy": (table, "report.xlsx"),
         "offline": (table, "8417"),
         "race": (table + programs["sort_letters.py"], "sorted"),

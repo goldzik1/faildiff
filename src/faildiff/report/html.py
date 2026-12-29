@@ -1,7 +1,8 @@
 """The report as one HTML page that loads nothing, neither from a network nor from another file.
 
-What a log says is in <code> or <pre> and has the look of a console, the words of faildiff do not. So a file name cannot
-pose as a sentence of the report. All recorded text passes through _text(), and no attribute holds any.
+All recorded text passes through _text(), and no attribute holds any. Paths, command lines and names are in <code> or
+<pre> where they stand alone, and at the start of a summary. That gives them the look of a console, so that nobody takes
+them for words of faildiff. Values in a sentence, names in a title or a note, and what a warning quotes do not have it.
 """
 
 from __future__ import annotations
@@ -133,7 +134,8 @@ def _block(lines: Sequence[str]) -> str:
 
 def _summary(item: Item) -> str:
     """faildiff has written the text around the recorded part. If that cannot be found, all of it counts as recorded."""
-    candidates = (f"{item.operation} {item.path}".strip(), item.path.rpartition("\\")[2], item.process)
+    operation = f"{item.operation} {item.path}" if item.path else f"{item.operation} of {item.process}"
+    candidates = (operation, item.path.rpartition("\\")[2], item.process)
     recorded = next((text for text in candidates if text and text in item.summary), item.summary)
     before, _, after = item.summary.partition(recorded)
     return f"{_text(before)}{_code(recorded)}{_text(after)}"

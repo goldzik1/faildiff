@@ -265,6 +265,13 @@ def test_names_with_tags_in_a_real_log(lab: Lab) -> None:
     assert '"</pre><img src=x>"' in page.text()
 
 
+def test_name_of_a_process_looks_like_recorded_text(reports: dict[str, Report]) -> None:
+    """Also where it stands for a path that the operation does not have."""
+    item = next(item for item in reports["helper"].items if not item.path)
+    assert f"{item.operation} of {item.process} never happens" in item.summary
+    assert f"{item.operation} of {item.process}" in Page(render_html(reports["helper"])).inside["code"]
+
+
 def test_page_loads_nothing(reports: dict[str, Report]) -> None:
     """The browser accepts the one style and the one script and refuses everything else. The page asks for no more."""
     page = Page(render_html(reports["many"]))

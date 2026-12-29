@@ -16,19 +16,22 @@ judgement. They are not fitted to data, and a score is not a probability.
    one: *worker.exe (any of them)*. Only what each of them does in every good run stays separate.
    Numbers in their arguments, such as `--id 3`, do not keep them apart, and the processes that they
    start belong to the pool as well.
-3. **Names.** Profile, TEMP, Windows folder, computer name, account name and account SID are always
-   replaced. An account name of one or two characters, or one that is also a common word such as
-   `admin` or `user`, is replaced only in the path of the profile. A log that begins after the program
-   was started does not show its profile and TEMP, so there the names from the other logs count. GUIDs,
-   dates, hex strings and numbers with four or more digits are replaced only when the good runs do not
-   agree on them, so a CLSID that every good run opens stays a CLSID. A date and the number behind it,
-   such as a time or a process ID, must be the same together, because good runs are often all from one
-   day and the bad one from the next. Where the good runs have ever other numbers, the bad run may have
-   any number except 0. Random names such as `is-K3F9A.tmp` become a pattern when good runs invent
-   different ones. Servers are compared by address and port, because Process Monitor finds their names
-   only sometimes. All requests of one directory listing count as one operation. All of this only
-   decides what belongs together. The Result column is never changed, and the report shows the recorded
-   text.
+3. **Names.** Profile, TEMP, Windows folder and account SID are always replaced, computer name and
+   account name nearly always. An account name of one or two characters, or one that is also a common
+   word such as `admin` or `user`, is replaced only in the path of the profile. The same holds for an
+   account that is called like something else, such as the folder of the program. faildiff notices that
+   when a log without this account has the name in its paths, too. A computer name is left alone for the
+   same two reasons, when it is that short or when a log of another computer has it in its paths. A log
+   that begins after the program was started does not show its profile and TEMP, so there the names from
+   the other logs count. GUIDs, dates, hex strings and numbers with four or more digits are replaced
+   only when the good runs do not agree on them, so a CLSID that every good run opens stays a CLSID. A
+   date and the number behind it, such as a time or a process ID, must be the same together, because
+   good runs are often all from one day and the bad one from the next. Where the good runs have ever
+   other numbers, the bad run may have any number except 0. Random names such as `is-K3F9A.tmp` become a
+   pattern when good runs invent different ones. Servers are compared by address and port, because
+   Process Monitor finds their names only sometimes. All requests of one directory listing count as one
+   operation. All of this only decides what belongs together. The Result column is never changed, and
+   the report shows the recorded text.
 4. **Noise.** Whatever differs between the good runs is noise. An operation is *stable* when every
    good run performs it. A file that has another size in every good run may have any size in the bad
    run, except 0 and less than a tenth of what it has in each good run. Where the code makes up another
@@ -220,20 +223,21 @@ taken for noise and appears nowhere.
 - Five failures with a known cause were recorded with Process Monitor on a fresh Windows, three of a test
   program and one each of Python and Git: [validation](../validation/README.md). The known cause was in
   place 1 three times, in place 2 with Git and in place 4 with Python. It had high confidence except with
-  Python, where it had medium. The points and rules on this page were fixed before the first recording and
-  have not been changed since.
-- Nine more failures of other kinds were recorded in the same way: the
-  [second round](../validation/more/README.md). The known cause was in place 1 five times and in place 3
-  once, and three times it was not listed. One of these three was a mistake in faildiff, which has been
-  repaired. The other two show a weak spot of the rules. **A request that no good run makes** gets few points
-  when it succeeds or only does not find something, and it is often joined with a stronger difference next to
-  it. So when a new version of the program looks for something else and does not find it, everything that the
-  program no longer does ranks higher.
-- The same logs in other combinations, chosen at random, show how often there is a false alarm. In 200
-  comparisons of a good run of the test program with three others, all from the same 12 recordings, no
-  difference had high confidence, and in 33 the strongest one had medium. 27 of these were a registry key
-  that Windows had created in between.
-- In the second round 36 good runs were compared with three others, and one of them gave a false alarm with
-  high confidence.
+  Python, where it had medium. The points and the rules of the ranking were fixed before the first recording
+  and have not been changed since. How the names of accounts and computers are replaced was repaired after
+  the second round.
+- The logs of this first round in other combinations, chosen at random, show how often there is a false
+  alarm. In 200 comparisons of a good run of the test program with three others, all from the same 12
+  recordings, no difference had high confidence, and in 33 the strongest one had medium. 27 of these were a
+  registry key that Windows had created in between.
+- Nine more failures of other kinds were recorded in the same way. This [second
+  round](../validation/more/README.md) has failed by the same criteria. The known cause was in place 1 five
+  times, once of these with low confidence, and in place 3 once. Three times it was not listed. One of these
+  three was a mistake in faildiff, which has been repaired. The other two show a weak spot of the rules. **A
+  request that no good run makes** gets few points when it succeeds or only does not find something, and it
+  is often joined with a stronger difference next to it. So when a new version of the program looks for
+  something else and does not find it, everything that the program no longer does ranks higher.
+- The logs of the second round gave one false alarm in 36 comparisons of a good run with three others, and it
+  had high confidence.
 - Not measured yet: large programs with a window, logs from different computers, and good and bad runs that
   are more than a few minutes apart.

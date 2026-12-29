@@ -55,7 +55,7 @@ four it does not.
 
 The mistake with the names of accounts was repaired when the result was known. It had a second half: Process Monitor
 sometimes writes the SID of an account because it cannot find the name, and faildiff took the SID for a name. That had
-added false differences in `blocked`. No points and no rules were changed.
+added false differences in `blocked`. No points and no rules of the ranking were changed.
 
 With the repaired faildiff the known cause of `account` is in place 1 with high confidence. All other places are the
 same, in the first round as well. So the known cause is among the first five in seven of nine cases, and four cases

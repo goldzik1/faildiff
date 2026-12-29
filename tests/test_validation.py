@@ -244,5 +244,5 @@ def test_expected_causes_of_the_second_round_fit_the_scripts() -> None:
             assert name in case.path
             assert name in script
             assert name.rpartition("\\")[2] in rows[case.name]
-        assert case.result in rows[case.name] or case.name == "offline"  # there it says nothing
+        assert case.result in rows[case.name]
         assert all(f"`{operation}`" in rows[case.name] for operation in case.operations)

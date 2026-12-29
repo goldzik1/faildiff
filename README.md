@@ -9,9 +9,10 @@
 *Real output: Python lacks one of its DLLs and does not say which. The four recordings are from the
 [validation](validation/README.md), made with Process Monitor in Windows Sandbox.*
 
-[Process Monitor](https://learn.microsoft.com/sysinternals/downloads/procmon) records everything that a program asks
-Windows for. Two recordings of the same program have a hundred thousand events each, and comparing them line by line is
-hopeless: every PID, time stamp and temporary name differs, and the threads run in another order each time.
+[Process Monitor](https://learn.microsoft.com/sysinternals/downloads/procmon) (Procmon) records everything that a
+program asks Windows for. Two recordings of the same program have a hundred thousand events each, and comparing them
+line by line is hopeless: every PID, time stamp and temporary name differs, and the threads run in another order each
+time.
 
 faildiff takes a few recordings of runs that work and at least one of a run that does not. It learns from the good runs
 what varies anyway, and prints the first significant difference that is left, with the place in the code that asked for

@@ -28,7 +28,8 @@ jobs:
       - run: ruff check
       - run: ruff format --check
       - run: mypy --platform win32
-      - run: mypy --platform linux
+      # Some tests and programs of the validation use what only Windows has. They do not run elsewhere.
+      - run: mypy --platform linux src
 
   tests:
     name: Python ${{ matrix.python }} on ${{ matrix.system }}

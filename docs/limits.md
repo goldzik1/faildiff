@@ -33,6 +33,21 @@ What faildiff cannot do, and what it leaves out on purpose.
 - With fewer than three good runs nothing is rated.
 - With only one, changed GUIDs, dates, hex strings and numbers with four or more digits are not seen at all.
 
+## Large logs
+
+Time and memory depend mostly on the events of the program, less on those of all others. So give `--process` the program
+and not `*`. These are four logs each, three good and one bad, from the [validation](../validation/README.md), compared
+with Python 3.12 on a Core i9-12900KF:
+
+| Program | Size of the logs | Events | Events of the program | Time | Memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python, `import ssl` | 116 MB | 304,403 | 3,908 | 1 s | 90 MB |
+| Test program | 203 MB | 504,379 | 12,951 | 1 s | 160 MB |
+| Windows PowerShell with a small script | 143 MB | 363,766 | 238,248 | 7 s | 240 MB |
+| robocopy with 16,000 files | 1,400 MB | 2,585,098 | 1,404,608 | 80 s | 2,400 MB |
+
+[scripts/measure.py](../scripts/measure.py) measures the same for your logs.
+
 ## Formats
 
 - A CSV log says less than a PML log. It has no call sites, and without the TID column threads are not compared. It

@@ -343,6 +343,33 @@ def test_sides_share_a_cell_unless_they_differ(reports: dict[str, Report]) -> No
     assert f"(innermost first) {' '.join([*other.good.called_from, *other.bad.called_from])} --- " in text
 
 
+def test_listing_names_only_a_thread_that_its_lines_come_from(lab: Lab, reports: dict[str, Report]) -> None:
+    """Where the runs diverge, the good run connects to a server. Such an event has no thread, so both threads count."""
+
+    def app(log: Capture, *, fails: bool = False) -> None:
+        process = log.start()
+        loader = process.thread()
+        for number, (operation, path) in enumerate(reads(30)):
+            (loader if number > 25 else process.main).do(operation, path)
+        if fails:
+            process.main.do("CreateFile", r"C:\Acme\error.log")
+        else:
+            process.main.do("TCP Connect", "192.0.2.10:50123 -> 203.0.113.7:443")
+            for operation, path in WORK:
+                process.main.do(operation, path)
+        process.exit()
+
+    several = lab.compare(runs(app), play(app, 9, fails=True))
+    for report, is_one_thread in ((several, False), (reports["parting"], True)):
+        split = report.split
+        assert split and split.instead and split.instead.tid and not split.is_shown_above
+        good, bad = split.only_in_good, split.last_common_bad
+        assert bad
+        first = f"--- {good.run} PID {good.pid}" + (f", TID {good.tid}" if good.tid else "")
+        second = f"+++ {report.bad[0]}" + (f" PID {bad.pid}, TID {bad.tid}" if is_one_thread else "")
+        assert flat(Page(render_html(report)).inside["caption"][1]) == f"{first} {second}"
+
+
 def test_paper_shows_what_nobody_can_open_there(reports: dict[str, Report]) -> None:
     """Browsers print the lines of this class as if they were open. That leaves out what is rated low."""
     first, *rest = reports["registry"].items

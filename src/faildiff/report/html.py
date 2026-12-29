@@ -306,9 +306,15 @@ def _split(report: Report, split: Split) -> Iterator[str]:
     yield f"<p>{_text(lost_text(split))}</p>"
     if not split.is_explained:
         yield f"<p>{' '.join(UNEXPLAINED)}</p>"
-    listing = _listing(split.context, source(split.only_in_good, ""), source(split.instead, report.bad[0]))
+    listing = _listing(split.context, source(split.only_in_good, ""), source(_same_place(split), report.bad[0]))
     yield from _folded("The steps around it", listing)
     yield "</section>"
+
+
+def _same_place(split: Split) -> Side | None:
+    """A step of the bad run in the thread of its lines. They can also come from several threads, or there are none."""
+    good, last = split.only_in_good, split.last_common
+    return split.last_common_bad if last and (last.pid, last.tid) == (good.pid, good.tid) else None
 
 
 def _parting_step(side: Side, result: str) -> str:

@@ -67,9 +67,11 @@ def remark(line: Line) -> str:
 
 def source(side: Side | None, run: str) -> str:
     """Where the steps of one side come from. `run` is all there is to say when it does not perform the operation."""
-    if not side:
-        return run
-    return f"{side.run}  PID {side.pid}" + (f", TID {side.tid}" if side.tid else "")
+    return f"{side.run}  {ids(side)}" if side else run
+
+
+def ids(side: Side) -> str:
+    return f"PID {side.pid}" + (f", TID {side.tid}" if side.tid else "")
 
 
 def callers(side: Side) -> str:

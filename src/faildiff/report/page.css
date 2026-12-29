@@ -1,0 +1,600 @@
+/* The page that html.py writes. What a log says is set in a console font, what faildiff says is not.
+   Red, green and yellow belong to the marks -, + and !, blue to what reacts to a click. */
+
+:root {
+  color-scheme: light;
+  --paper: #ffffff;
+  --ink: #1b1d22;
+  --quiet: #565c67;
+  --rule: #d6d9df;
+  --edge: #858b97;
+  --shade: #f3f5f8;
+  --accent: #1b55ad;
+  --gone: #a01f2d;
+  --gone-shade: #fdecee;
+  --new: #17652f;
+  --new-shade: #e6f5ea;
+  --other: #774c00;
+  --other-shade: #fbf0d3;
+  --mark: var(--ink);
+  --tint: transparent;
+  --label: 8.5rem;
+  --words: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --console: "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace;
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #17191d;
+    --ink: #e3e5e9;
+    --quiet: #a3a9b4;
+    --rule: #363a42;
+    --edge: #7a818e;
+    --shade: #20232a;
+    --accent: #8ab4f8;
+    --gone: #ffa1a8;
+    --gone-shade: #3b1e22;
+    --new: #8ed6a0;
+    --new-shade: #18301f;
+    --other: #efc16a;
+    --other-shade: #372b11;
+  }
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Any text can hold a word that is wider than a phone. */
+body {
+  max-width: 80rem;
+  margin: 0 auto;
+  padding: 2rem clamp(1rem, 4vw, 3rem) 3rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 0.9375rem/1.5 var(--words);
+  overflow-wrap: anywhere;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Recorded text keeps its blanks, and letters that run from right to left cannot move their neighbours. */
+code,
+pre,
+.steps {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: var(--console);
+  font-variant-ligatures: none;
+}
+
+code {
+  font-size: 0.9em;
+  white-space: pre-wrap;
+}
+
+pre {
+  max-height: 16rem;
+  margin: 0;
+  overflow: auto;
+  font-size: 0.84375rem;
+  white-space: pre-wrap;
+}
+
+small {
+  color: var(--quiet);
+  font-size: 0.8125rem;
+}
+
+a {
+  color: var(--accent);
+}
+
+/* Headline and headings */
+
+h1 {
+  max-width: 64rem;
+  margin: 0 0 1.5rem;
+  font-size: clamp(1.1875rem, 0.95rem + 1.1vw, 1.5625rem);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+h1 code {
+  font-weight: 400;
+}
+
+h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+h2 span {
+  font-weight: 400;
+}
+
+h3 {
+  margin: 1.5rem 0 0.375rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+section {
+  margin-top: 2.75rem;
+}
+
+p {
+  max-width: 50rem;
+  margin: 0.375rem 0;
+}
+
+ul {
+  margin: 0.375rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  margin: 0.125rem 0;
+}
+
+/* Names on the left, values on one line of sight from the top of the page to its end */
+
+dl {
+  display: grid;
+  grid-template-columns: var(--label) minmax(0, 1fr);
+  gap: 0.125rem 1rem;
+  margin: 0;
+}
+
+dt {
+  grid-column: 1;
+  color: var(--quiet);
+}
+
+dd {
+  grid-column: 2;
+  margin: 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.facts {
+  table-layout: fixed;
+}
+
+.facts th,
+.facts td {
+  padding: 0.125rem 1rem 0.125rem 0;
+  font-weight: 400;
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.facts th:first-child,
+.facts td:first-child {
+  width: calc(var(--label) + 1rem);
+  color: var(--quiet);
+}
+
+.facts thead th {
+  font-weight: 600;
+}
+
+.facts td small {
+  display: block;
+}
+
+/* The marks */
+
+.gone {
+  --mark: var(--gone);
+  --tint: var(--gone-shade);
+}
+
+.new {
+  --mark: var(--new);
+  --tint: var(--new-shade);
+}
+
+.other {
+  --mark: var(--other);
+  --tint: var(--other-shade);
+}
+
+.mark {
+  display: inline-block;
+  min-width: 1.75rem;
+  background: var(--tint);
+  color: var(--mark);
+  font-family: var(--console);
+  font-weight: 700;
+  text-align: center;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* The listing. Only a hostile operation or result is too wide for it, and that scrolls in here. */
+
+.listing {
+  margin-top: 1.25rem;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+
+.steps {
+  font-size: 0.84375rem;
+  line-height: 1.6;
+}
+
+.steps caption {
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+}
+
+.steps caption span {
+  display: block;
+  color: var(--mark);
+  white-space: pre-wrap;
+}
+
+.steps tr {
+  background: var(--tint);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.steps td {
+  padding: 0 1.25rem 0 0;
+  vertical-align: baseline;
+  white-space: pre;
+}
+
+.steps td:first-child {
+  min-width: 1.75rem;
+  padding: 0;
+  color: var(--mark);
+  font-weight: 700;
+  text-align: center;
+}
+
+.steps td:nth-child(3) {
+  width: 100%;
+  min-width: 14rem;
+  white-space: pre-wrap;
+}
+
+.steps .main {
+  font-weight: 700;
+}
+
+.steps .main td {
+  box-shadow: inset 0 1px var(--mark), inset 0 -1px var(--mark);
+}
+
+.steps small {
+  font-size: inherit;
+}
+
+.steps b {
+  color: var(--mark);
+}
+
+.legend {
+  max-width: none;
+  color: var(--quiet);
+  font-size: 0.8125rem;
+}
+
+.points li {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.points b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* What can be opened */
+
+summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+summary::marker {
+  color: var(--accent);
+}
+
+summary:hover {
+  background: var(--shade);
+}
+
+.body {
+  padding: 0.25rem 0 1.5rem 1.25rem;
+}
+
+/* One line for each of the other differences */
+
+.group > details {
+  border-top: 1px solid var(--rule);
+}
+
+.group > details:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+
+.group summary {
+  display: grid;
+  grid-template-columns: 1.75rem 0.875rem 3rem 1.75rem 4rem 8.25rem minmax(0, 1fr);
+  gap: 0 0.5rem;
+  align-items: baseline;
+  width: auto;
+  padding: 0.3125rem 0.5rem 0.3125rem 0;
+  list-style: none;
+}
+
+.group summary::-webkit-details-marker {
+  display: none;
+}
+
+.group summary::before {
+  grid-row: 1;
+  grid-column: 2;
+  color: var(--accent);
+  content: "\25b8";
+  content: "\25b8" / "";
+}
+
+.group > [open] > summary::before {
+  content: "\25be";
+  content: "\25be" / "";
+}
+
+.group summary > .mark {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+.group summary > span {
+  font-variant-numeric: tabular-nums;
+}
+
+.group summary > .score {
+  text-align: right;
+}
+
+.group summary > .kind {
+  font-size: 0.8125rem;
+}
+
+.group > :not(.matters) > summary {
+  color: var(--quiet);
+}
+
+/* A thousand open differences are only laid out when they come into view. */
+.group .body {
+  padding-left: 2.625rem;
+  contain-intrinsic-size: auto 40rem;
+  content-visibility: auto;
+}
+
+#tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 2.75rem;
+}
+
+#tools:not([hidden]) + section {
+  margin-top: 1.25rem;
+}
+
+input,
+button {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--paper);
+  color: inherit;
+  font: inherit;
+}
+
+/* Safari on a phone zooms into a field with smaller letters. */
+input {
+  width: 20rem;
+  max-width: 100%;
+  font-size: 1rem;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--shade);
+}
+
+output {
+  min-width: 7rem;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+footer {
+  margin-top: 3rem;
+  color: var(--quiet);
+  font-size: 0.8125rem;
+}
+
+footer p {
+  max-width: none;
+}
+
+@media (pointer: coarse) {
+  input,
+  button,
+  summary {
+    min-height: 2.75rem;
+  }
+
+  summary,
+  .group summary {
+    padding-block: 0.625rem;
+  }
+}
+
+/* Too narrow for columns: each step gets a line for its operation, its path and its result. */
+@media screen and (max-width: 48rem) {
+  .steps,
+  .steps caption,
+  .steps tbody {
+    display: block;
+  }
+
+  .steps tr {
+    display: grid;
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+    padding: 0.25rem 0.5rem 0.25rem 0;
+  }
+
+  .steps td,
+  .steps td:nth-child(3) {
+    grid-column: 2;
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    white-space: pre-wrap;
+  }
+
+  .steps td:first-child {
+    grid-row: 1 / span 3;
+    grid-column: 1;
+  }
+
+  .steps .main {
+    box-shadow: inset 0 0 0 1px var(--mark);
+  }
+
+  .steps .main td {
+    box-shadow: none;
+  }
+
+  .group summary {
+    grid-template-columns: 1.75rem 0.875rem auto auto auto minmax(0, 1fr);
+  }
+
+  .group summary > :last-child {
+    grid-column: 2 / -1;
+  }
+
+  .group .body {
+    padding-left: 0;
+  }
+}
+
+/* The name of a fact moves above its two values. */
+@media screen and (max-width: 36rem) {
+  :root {
+    --label: 6.5rem;
+  }
+
+  .facts,
+  .facts thead,
+  .facts tbody {
+    display: block;
+  }
+
+  .facts tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 1rem;
+    padding: 0.25rem 0;
+  }
+
+  .facts th,
+  .facts td {
+    padding: 0;
+  }
+
+  .facts th:first-child,
+  .facts td[colspan] {
+    grid-column: 1 / -1;
+    width: auto;
+  }
+
+  .facts thead td {
+    display: none;
+  }
+}
+
+/* Paper cannot be opened. So all differences are, except for those that are rated low. */
+@media print {
+  :root {
+    font-size: 82%;
+  }
+
+  body {
+    max-width: none;
+    padding: 0;
+  }
+
+  pre {
+    max-height: none;
+  }
+
+  #tools {
+    display: none !important;
+  }
+
+  .listing {
+    overflow: visible;
+  }
+
+  .group .body {
+    content-visibility: visible;
+  }
+
+  .matters::details-content {
+    content-visibility: visible;
+  }
+
+  .group summary::before {
+    visibility: hidden;
+  }
+
+  h2,
+  h3,
+  summary {
+    break-after: avoid;
+  }
+
+  tr,
+  li,
+  summary {
+    break-inside: avoid;
+  }
+}

@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from copy import copy
 from dataclasses import replace
+from itertools import chain
 from typing import overload
 
 from .compare import Analysis, Comparison
@@ -111,7 +112,7 @@ class Redactor:
             _learn_accounts(run, users, hosts)
         servers: dict[str, None] = {}
         profiles: dict[str, None] = {}
-        for text in dict.fromkeys([*folders, *(text for run in runs for text in _texts(run))]):
+        for text in dict.fromkeys(chain(folders, *map(_texts, runs))):
             servers |= dict.fromkeys(share["name"] for form in _SERVERS for share in form.finditer(text))
             profiles |= dict.fromkeys(profile["name"] for form in _PROFILES for profile in form.finditer(text))
         for name in servers:

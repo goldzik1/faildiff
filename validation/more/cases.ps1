@@ -3,7 +3,8 @@
 # says what Process Monitor should show in the bad run.
 #
 # Each case gets a new folder, which is the current one of the program. The script blocks receive its path.
-# "Result" is what a good run leaves there. run.ps1 deletes it before every run, so all of them begin alike.
+# "Result" is what a good run leaves there. run.ps1 deletes it before every run, so all of them begin alike. Two
+# programs have none, because they replace their old files or add to them.
 
 $programs = Join-Path $PSScriptRoot 'programs'
 $testapp = Join-Path (Split-Path $PSScriptRoot) 'program'
@@ -14,8 +15,8 @@ $python = "$copies\python\python.exe"
 $git = "$copies\git\cmd\git.exe"
 
 $className = 'HKCU:\Software\Classes\FaildiffTest.Files'
-# Not 127.0.0.1, because there curl tells Windows to give up after the first attempt. Every address that begins
-# with 127 is this computer.
+# Not 127.0.0.1, because there the curl of Windows gives up at once. Every address that begins with 127 is this
+# computer.
 $address = '127.0.0.2'
 $port = 8417
 $installed = Join-Path $env:ProgramFiles 'FaildiffTest'
@@ -248,7 +249,10 @@ $cases = [ordered]@{
         Result = 'words.csv'
         Create = {
             param($folder)
-            if (Test-Path -LiteralPath $guestKey) { throw 'In a guest of VirtualBox no run can be a good one.' }
+            if (Test-Path -LiteralPath $guestKey) {
+                throw "$guestKey is there already. In a guest of VirtualBox no run can be a good one. " +
+                    'If this is none, an earlier start was aborted. Delete the key then.'
+            }
             Copy-Program stand_in.py $folder
             New-Letters "$folder\letters" 30
         }

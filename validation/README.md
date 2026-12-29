@@ -55,7 +55,9 @@ program fails every time. A failure that comes only now and then, one of the net
 program and another account were not tested. A failure whose cause never reaches Process Monitor, such as a
 wrong calculation, cannot be found this way at all.
 
-A [second round](more/README.md) looks at exactly these. It is prepared and not recorded yet.
+A [second round](more/README.md) has failures of the kinds that were not tested: one that comes only now and then,
+one of the network, a new version of the program and another account. One of its programs has more to do, too: it
+copies 16,000 files. The round is prepared and not recorded yet.
 
 ### What came before and after
 

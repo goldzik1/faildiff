@@ -9,7 +9,8 @@ from a new version of the program, one makes no error at all, and one is hidden 
 
 **Not recorded yet.** The scripts, the [criteria](../README.md#criteria) and the expected rows in
 [cases.toml](cases.toml) are here before the first recording. The result will be in this place, whatever it is. The
-first valid recording counts, and the points and rules of faildiff will not be fitted to it.
+first valid recording of all cases counts, and the points and rules of faildiff will not be fitted to it. Trials of
+single cases can come before it. They are only searched for the expected rows, see [below](#repeat-it).
 
 <!-- The result goes here: date, versions of Windows and Process Monitor, one row for each case, what went wrong. -->
 
@@ -38,17 +39,19 @@ They are simple on purpose, and they do not prove anything about large programs.
   VMware, VirtualBox, Parallels and QEMU. If there is none, it counts the words of some letters. Real samples use
   many more ways to notice a virtual machine, and some of them leave no event.
 - The new version of testapp is the same source code with one other line. A real update changes much more.
-- The server of `offline` has the address 127.0.0.2, which is this computer as well. For 127.0.0.1 curl tells Windows
-  to give up after the first attempt, and then there is no `TCP Reconnect`. It does not do that for servers elsewhere.
+- The server of `offline` has the address 127.0.0.2, which is this computer as well. If nobody listens at 127.0.0.1,
+  the curl of Windows gives up at once, so there would probably be no `TCP Reconnect`. At 127.0.0.2 it gives up after
+  two seconds, as with a server elsewhere.
 
-In `large` there is a lot of noise that is no secret: every file has its own events, and the threads take the files
-in another order each time.
+In `large` every file has events of its own, and the threads take the files in another order each time. The one
+request that fails is somewhere among them.
 
 ## How it is recorded
 
 [run.ps1](run.ps1) records five runs of each case, in the same order as in the first round: good, good, bad, good,
 good. The last one is the control run. All five have the same command line. Before each run the script deletes what the
-last one has made, and whenever something is broken or repaired, the program runs once without a recording first.
+last one has made. Only `account` and `upgrade` find their old files, and they replace them or add to them. Whenever
+something is broken or repaired, the program runs once without a recording first.
 [cases.ps1](cases.ps1) says for each case what is created, broken, repaired and removed.
 
 - In `race` nobody can say which run will fail. It is recorded until there are four good runs and a bad one, at most
@@ -67,7 +70,7 @@ You need the same as for the first round. Its [README](../README.md#repeat-it) s
 to know about the logs. Use Windows Sandbox: this round creates a user account, a folder below `C:\Program Files` and a
 key in `HKEY_LOCAL_MACHINE`. It removes them, but it is not made for a computer that somebody works with. There,
 `com` would fail as well, because COM ignores names that only one user has registered when an administrator runs
-the program and UAC is on.
+the program and UAC is on. The script of `com` needs VBScript, which a newer Windows may not have any more.
 
 ```powershell
 .\validation\sandbox.ps1 -Procmon C:\Tools\ProcessMonitor -Round more -Rehearse

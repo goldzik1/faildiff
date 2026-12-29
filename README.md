@@ -143,6 +143,16 @@ This command is new and was tested only with a stand-in for Process Monitor. It 
 earlier version of this script has recorded the runs of the [validation](validation/README.md) in Windows
 Sandbox, with Process Monitor 4.21.
 
+When a program fails only now and then, let faildiff wait for the failure. `faildiff catch` records one run after
+the other until one fails. It keeps the logs around the failure and compares them at once:
+
+```console
+faildiff catch flaky --procmon C:\Tools\ProcessMonitor -- C:\Acme\app.exe --fast
+```
+
+It gives up after 100 runs, or after the number that you give to `--runs`. The options of `faildiff record` and
+the ones for reports, such as `--html`, work here as well.
+
 By hand, recording goes like this:
 
 1. Start Process Monitor as administrator. It captures at once.
@@ -173,7 +183,7 @@ faildiff compare --good good*.pml --bad bad*.pml --process app.exe
 | Option | |
 | --- | --- |
 | `--good`, `--bad` | Logs, PML or CSV. `*` and `?` are allowed. |
-| `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. Give it more than once when several programs belong together. |
+| `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. Give it more than once when several programs belong together. `faildiff record` itself and the console where you typed it are in the log as well, but they count only when nothing else has the name. |
 | `--include-process` | Another process to take in, such as a service that works for the program. |
 | `--html` | Also write the report as a web page. It is one file that loads nothing from a network. Every listed difference opens to its details: both runs side by side, the call path, the steps around it and the points. |
 | `--markdown` | Also write the report as Markdown, for an issue or a pull request: the difference and the steps around it, and the rest folded up. |

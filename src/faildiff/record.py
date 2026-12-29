@@ -20,11 +20,11 @@ from typing import Any
 from .endings import describe_exit
 from .model import InputError
 from .report.terminal import safe
+from .scope import RECORDER
 
 DOWNLOAD = "https://learn.microsoft.com/sysinternals/downloads/procmon"
 FOLDER_VARIABLE = "FAILDIFF_PROCMON"
 SCRIPT = Path(__file__).with_name("record.ps1")
-_REQUEST = "FAILDIFF_RECORD"
 
 # Nothing that the user typed is in this text, because PowerShell reads quotation marks, blanks and $ in its own way.
 # The answer goes to a file. The recorded program writes to the console as well, and in a pipe PowerShell loses all
@@ -35,8 +35,8 @@ $folders = $env:PSModulePath
 $env:PSModulePath = $PSHOME + '\Modules'
 Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility
 $env:PSModulePath = $folders
-$request = ConvertFrom-Json $env:{_REQUEST}
-Remove-Item Env:\{_REQUEST}
+$request = ConvertFrom-Json $env:{RECORDER}
+Remove-Item Env:\{RECORDER}
 $options = @{{}}
 $request.options.PSObject.Properties | ForEach-Object {{ $options[$_.Name] = $_.Value }}
 $answer = @{{ log = $null; problem = $null }}
@@ -94,6 +94,11 @@ def record(
     return Recording(log, done["Events"], done["MB"], done["Program"], done["ExitCode"], is_complete)
 
 
+def is_script(program: str) -> bool:
+    """Windows runs such a file with cmd.exe."""
+    return program.lower().endswith((".bat", ".cmd"))
+
+
 def is_administrator() -> bool:
     if sys.platform != "win32":
         return False
@@ -113,14 +118,14 @@ def _run_script(options: dict[str, Any]) -> dict[str, Any]:
         before = signal.signal(signal.SIGINT, lambda number, _: presses.append(number))
         try:
             # Not with `env`: os.environ has all names in capitals, and the recorded program would get them like that.
-            os.environ[_REQUEST] = json.dumps(request, ensure_ascii=False)
+            os.environ[RECORDER] = json.dumps(request, ensure_ascii=False)
             command = [str(powershell), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", _COMMAND]
             status = subprocess.run(command, check=False).returncode
         except (OSError, ValueError) as error:  # ValueError: the arguments are too long
             raise InputError(f"cannot start Windows PowerShell: {error}") from error
         finally:
             signal.signal(signal.SIGINT, before)
-            os.environ.pop(_REQUEST, None)
+            os.environ.pop(RECORDER, None)
         answer = json.loads(file.read_text("utf-8-sig")) if file.exists() else {}
     if presses:
         print(file=sys.stderr)  # the cursor can still be behind a question
@@ -144,7 +149,7 @@ def summary_of(recording: Recording) -> str:
         text += f", {program} ended with {describe_exit(str(recording.exit_code))}"
     if not recording.is_complete:
         return safe(text) + "\n"
-    if program.lower().endswith((".bat", ".cmd")):
+    if is_script(program):
         program = f"*{program}*"  # the process is cmd.exe, and its command line has the name of the file
     logs = [str(recording.log.with_name(f"{kind}*.pml")) for kind in ("good", "bad")]
     command = ["faildiff", "compare", "--good", logs[0], "--bad", logs[1], "--process", program or "NAME"]

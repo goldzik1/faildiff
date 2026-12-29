@@ -15,10 +15,11 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from . import __version__
+from .catch import catch, pattern_of
 from .compare import compare
 from .loading import load_overview, load_runs
-from .model import InputError, Run, whole_number
-from .record import DOWNLOAD, FOLDER_VARIABLE, record, summary_of
+from .model import InputError, Run, counted, whole_number
+from .record import DOWNLOAD, FOLDER_VARIABLE, Recording, record, summary_of
 from .redact import Redactor
 from .report.content import Report, build_report
 from .report.html import render_html
@@ -33,6 +34,7 @@ EXIT_OK = 0  # of a command that does not tell with its exit code whether there 
 ISSUES = "https://github.com/goldzik1/faildiff/issues"
 
 _TOP = 20  # differences in a report
+_WITH_PROGRAM = ("record", "catch")  # commands with a program after --
 
 # Reports in files, by the option that names the file.
 _FORMATS: Mapping[str, Callable[[Report], str]] = {
@@ -81,10 +83,13 @@ exit code:
   2  error
 """
 
-_ABOUT_RECORDING = f"""\
+_PROCESS_MONITOR = f"""\
 Process Monitor is not included. Download it from
 {DOWNLOAD} and read its licence, because faildiff
-accepts it for you.
+accepts it for you."""
+
+_ABOUT_RECORDING = f"""\
+{_PROCESS_MONITOR}
 
 Recording needs administrator rights, and a program that faildiff starts gets them as well. If it
 should not have them, leave it out and start it yourself.
@@ -100,13 +105,35 @@ exit code:
   2  error, or the log lacks events
 """
 
+_ABOUT_CATCHING = f"""\
+A run is good when the program ends with exit code 0. A program that says it in another way needs
+a script around it. A run that takes longer than --timeout is bad and the last one, because the
+program is still there. After a failure faildiff goes on until there are three good runs and one
+of them came later than the failure.
+
+FOLDER gets the logs, at most eight: five good runs before the failure and three bad ones. Each
+can have 100 MB, because Process Monitor records the whole computer.
+
+{_PROCESS_MONITOR}
+
+Recording needs administrator rights, and the program gets them as well.
+
+example, for a test that fails now and then:
+  faildiff catch flaky --procmon C:\\Tools\\ProcessMonitor -- py -m pytest tests\\test_sync.py
+
+exit code:
+  0  no run has failed, or there is no significant difference
+  1  a significant difference was found, see faildiff compare --help
+  2  error
+"""
+
 
 def main(arguments: Sequence[str] | None = None) -> int:
     own, program = _without_program(sys.argv[1:] if arguments is None else arguments)
     parser = _parser()
     options, unknown = parser.parse_known_args(own, argparse.Namespace(program=program))
     if unknown:
-        hint = ". The program to record comes after --" if options.command == "record" else ""
+        hint = ". The program to record comes after --" if options.command in _WITH_PROGRAM else ""
         parser.error(f"unrecognized arguments: {' '.join(unknown)}{hint}")
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -140,8 +167,8 @@ def _place(error: Exception) -> str:
 
 
 def _without_program(arguments: Sequence[str]) -> tuple[Sequence[str], Sequence[str]]:
-    """Take off the program that `record` should run. argparse loses it when an option comes between it and the log."""
-    if "--" not in arguments or arguments[0] != "record":
+    """Take off the program that should run. argparse loses it when an option comes between it and the name before."""
+    if "--" not in arguments or arguments[0] not in _WITH_PROGRAM:
         return arguments, []
     end = arguments.index("--")
     return arguments[:end], arguments[end + 1 :]
@@ -155,6 +182,7 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     _add_compare(commands)
     _add_record(commands)
+    _add_catch(commands)
     _add_processes(commands)
     _add_demo(commands)
     return parser
@@ -257,6 +285,29 @@ def _add_record(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -
     )
     command.set_defaults(run=_record)
     command.add_argument("log", type=Path, metavar="LOG", help="the log to write, a new file with the ending .pml")
+    _add_recording_options(command)
+
+
+def _add_catch(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "catch",
+        help="record a program again and again until it fails, and compare the failure with the good runs",
+        usage="%(prog)s [options] FOLDER -- PROGRAM [ARGUMENT ...]",
+        description="Find out about a failure that comes only now and then: record one run after the other until one\n"
+        "fails, and compare it with the good ones.",
+        epilog=_ABOUT_CATCHING,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    command.set_defaults(run=_catch)
+    command.add_argument("folder", type=Path, metavar="FOLDER", help="where to put the logs, a new or empty folder")
+    command.add_argument(
+        "--runs", type=_positive, default=100, metavar="N", help="give up after this number of runs (default: 100)"
+    )
+    _add_recording_options(command)
+    _add_report_options(command)
+
+
+def _add_recording_options(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         "--procmon", metavar="FOLDER",
         help="folder with the unpacked Process Monitor, or one of the programs in it "
@@ -298,7 +349,7 @@ def _compare(options: argparse.Namespace) -> int:
     selection = Selection(tuple(options.process), tuple(options.include_process))
     good_paths, bad_paths = _expand(options.good), _expand(options.bad)
     paths = [*good_paths, *bad_paths]
-    files = {name: path for name in _FORMATS if (path := getattr(options, name))}
+    files = _files(options)
     _check_names(paths, files)
     runs = load_runs(paths, selection)
     _label(runs)
@@ -343,15 +394,25 @@ def _demo(options: argparse.Namespace) -> int:
     logs = Path(__file__).parent / "demo"
     command = ["compare", "--good", str(logs / "good*.pml"), "--bad", str(logs / "bad1.pml"), "--process", "app.exe"]
     command += _report_options(options)
-    line = f"faildiff {' '.join(map(_quoted, command))}"
-    _show(f"app.exe and its four logs are invented. This command gives the same report:\n{line}\n\n")
-    _compare(_parser().parse_args(command))
+    _compare_openly("app.exe and its four logs are invented.", command)
     return EXIT_OK
+
+
+def _compare_openly(notice: str, command: Sequence[str]) -> int:
+    """Say which command does the same, and do it."""
+    line = f"faildiff {' '.join(map(_quoted, command))}"
+    _show(f"{notice} This command gives the same report:\n{line}\n\n")
+    return _compare(_parser().parse_args(command))
+
+
+def _files(options: argparse.Namespace) -> dict[str, Path]:
+    """The reports to write, by the option that names the file."""
+    return {name: path for name in _FORMATS if (path := getattr(options, name))}
 
 
 def _report_options(options: argparse.Namespace) -> list[str]:
     """What _add_report_options() has understood, as somebody would type it."""
-    given = [part for name in _FORMATS if (path := getattr(options, name)) for part in (f"--{name}", str(path))]
+    given = [part for name, path in _files(options).items() for part in (f"--{name}", str(path))]
     given += ["--top", str(options.top)] if options.top != _TOP else []
     return given + ["--redact"] * options.redact
 
@@ -364,19 +425,45 @@ def _quoted(argument: str) -> str:
 def _record(options: argparse.Namespace) -> int:
     if not options.program and (options.timeout is not None or options.directory):
         raise InputError("--timeout and --directory need a program that faildiff starts. Write it at the end, after --")
-    recording = record(
-        options.log, options.procmon, options.program,
-        directory=options.directory or Path.cwd(), timeout=options.timeout, settle=options.settle,
-    )  # fmt: skip
+    recording = _record_to(options.log, options)
     _show(summary_of(recording))
     return EXIT_OK if recording.is_complete else EXIT_ERROR
 
 
-def _check_names(logs: Sequence[Path], reports: Mapping[str, Path]) -> None:
-    """Find mistakes before the logs are read. That can take minutes, and in the end a report would replace a log.
+def _record_to(log: Path, options: argparse.Namespace) -> Recording:
+    return record(
+        log, options.procmon, options.program,
+        directory=options.directory or Path.cwd(), timeout=options.timeout, settle=options.settle,
+    )  # fmt: skip
 
-    `reports` are the files to write, by the option that names them.
-    """
+
+def _catch(options: argparse.Namespace) -> int:
+    if not options.program:
+        raise InputError("catch needs a program that it can start again and again. Write it at the end, after --")
+    folder = options.folder
+    try:
+        folder.mkdir(exist_ok=True)
+        if any(folder.iterdir()):
+            raise InputError(f"{folder} is not empty. Each failure needs a folder of its own")
+    except OSError as error:
+        raise InputError(f"{folder}: {error.strerror or error}") from error
+    _check_names([], _files(options))
+    caught = catch(
+        folder, lambda log: _record_to(log, options), most=options.runs, tell=lambda line: _show(f"{safe(line)}\n")
+    )
+    if not caught.bad:
+        _show(f"\nNo failure in {counted(caught.runs, 'run')}, so there is nothing to compare.\n")
+        return EXIT_SAME
+    if not caught.good:
+        raise InputError("no run was good, so there is nothing to compare with")
+    command = ["compare", "--good", str(folder / "good*.pml"), "--bad", str(folder / "bad*.pml")]
+    command += ["--process", pattern_of(caught.program, options.program[1:]), *_report_options(options)]
+    kept = f"{counted(len(caught.good), 'good run')} and {counted(len(caught.bad), 'bad run')}"
+    return _compare_openly(f"\nThe logs of {kept} are in {folder}.", command)
+
+
+def _check_names(logs: Sequence[Path], reports: Mapping[str, Path]) -> None:
+    """Find mistakes before the logs are read. That can take minutes, and in the end a report would replace a log."""
     times = Counter(path.resolve() for path in logs)
     if repeated := [str(path) for path in times if times[path] > 1]:
         raise InputError(f"the same log is given twice: {', '.join(repeated)}")

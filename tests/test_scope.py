@@ -6,6 +6,7 @@ import pytest
 
 from conftest import quickly
 from faildiff.model import Process
+from faildiff.record import _COMMAND
 from faildiff.scope import Selection, matches, select
 
 
@@ -33,6 +34,25 @@ def test_starts_of_the_program() -> None:
     processes = [Process(pid=4, name="app.exe", start_time=time) for time in (3, 5, 1, 9)]
     processes[0].parent = 2
     assert select(processes, Selection(("app.exe",))).targets == [2, 1, 3]
+
+
+def test_whoever_recorded_is_not_the_program() -> None:
+    """A Python program, recorded with `faildiff record` in a console. faildiff itself runs in Python as well."""
+    names = "explorer.exe", "cmd.exe", "python.exe", "powershell.exe", "python.exe", "cmd.exe", "procmonc64.exe"
+    parents = None, 0, 1, 2, 3, 4, 3
+    processes = [Process(pid=4, name=name, parent=parent) for name, parent in zip(names, parents)]
+    processes[2].command_line = "python.exe -m faildiff record good1.pml -- python.exe app.py"
+    processes[3].command_line = f"powershell.exe -NoProfile -Command {_COMMAND}"
+    processes[4].command_line = "python.exe app.py"
+    for pattern, target, members in (
+        ("python.exe", 4, {4, 5}),
+        ("*app.py", 4, {4, 5}),
+        ("cmd.exe", 5, {5}),
+        ("explorer.exe", 0, set(range(7))),  # nothing else has this name
+    ):
+        scope = select(processes, Selection((pattern,)))
+        assert (scope.targets, set(scope.members)) == ([target], members), pattern
+    assert select(processes, Selection(("*app.py",), ("cmd.exe", "procmonc*"))).included == {6}
 
 
 def test_wildcards_on_a_long_command_line() -> None:

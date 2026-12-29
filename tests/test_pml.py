@@ -214,15 +214,15 @@ def test_equal_events_are_decoded_once(tmp_path: Path, monkeypatch: pytest.Monke
     assert len(asked) < 20
 
 
-def test_damaged_event_that_is_left_out_anyway(tmp_path: Path) -> None:
-    """Its operation is enough to know that it does not count, so there is nothing to warn of."""
+def test_damaged_event_of_an_operation_that_is_left_out(tmp_path: Path) -> None:
+    """It counts as damaged like any other. How much of a log is damaged is worth a warning."""
     log = play(script(("IRP_MJ_CLOSE", r"C:\Acme\part1.bin")), 1)
     row = next(row for row, event in enumerate(log.writer.events, 1) if event.op == "IRP_MJ_CLOSE")
     start = event_offset(log.to_bytes(), row)
     depth = struct.unpack_from("<H", log.to_bytes(), start + 40)[0]
     run = load(patched(log, start + 52 + depth * 8 + 64, b"\x04\x80\0\0\xff\xff\xff\xff"), tmp_path)
-    assert run.dropped.total() == 1
-    assert not any("decoded" in warning for warning in run.warnings)
+    assert not run.dropped
+    assert "skipped 1 event that could not be decoded" in run.warnings
 
 
 def test_service_that_starts_a_child_for_the_program(tmp_path: Path) -> None:

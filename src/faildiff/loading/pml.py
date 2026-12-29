@@ -179,7 +179,6 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
                 address=found.address,
             )
         )
-    run.dropped += events.dropped
     run.end_time = events.end_time
     run.event_classes = frozenset(events.classes)
     run.undecoded = events.undecoded
@@ -327,8 +326,7 @@ class _Events:
         self._computer: str = reader.header.computer_name.lower()
         self._known: dict[tuple[object, ...], _Content] = {}  # parameters of an event -> what they mean
         self._results: dict[int, str] = {}
-        self._reasons: dict[tuple[tuple[int, int], int], str] = {}  # operation and result -> why they are left out
-        self.dropped: Counter[str] = Counter()  # reason -> events that were not even decoded
+
         self.unreadable = 0
         self.undecoded: Counter[str] = Counter()  # operations of unreadable events, as far as they are known
         self.without_detail = 0
@@ -361,9 +359,7 @@ class _Events:
                 origin, actor = _Origin.OTHER, process  # somebody else reached into the program
             if actor not in self._members:
                 continue
-            if reason := self._reason(operation, head.result):
-                self.dropped[reason] += 1
-            elif found := self._decode(head):
+            if found := self._decode(head):
                 yield actor, origin, found
             else:
                 self.unreadable += 1
@@ -418,14 +414,6 @@ class _Events:
     def _claim(self, owner: dict[int, int], detail: int, process: int) -> None:
         with suppress(struct.error):  # the event is counted as unreadable when it is decoded
             owner[_NUMBER.unpack_from(self._data, detail)[0]] = process
-
-    def _reason(self, operation: tuple[int, int], result: int) -> str:
-        """Why an event is left out, if that is certain without its path and Detail."""
-        key = operation, result
-        if (reason := self._reasons.get(key)) is None:
-            name = _OPERATIONS.get(operation, "")
-            reason = self._reasons[key] = background_reason(name, "", self._result(result), None)
-        return reason
 
     def _result(self, code: int) -> str:
         if (text := self._results.get(code)) is None:

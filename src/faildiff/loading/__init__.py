@@ -76,6 +76,8 @@ def _is_pml(path: Path) -> bool:
     try:
         with path.open("rb") as stream:
             signature = stream.read(4)
+    except PermissionError as error:
+        raise InputError(f"{path}: {error.strerror}. Maybe Process Monitor still has it open") from error
     except OSError as error:
         raise InputError(f"{path}: {error.strerror or error}") from error
     return signature == b"PML_"

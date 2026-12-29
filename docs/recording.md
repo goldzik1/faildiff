@@ -64,7 +64,7 @@ there are three good runs and one of them came after the failure, and compares t
 Of many good runs in a row only the last five are kept, and the first one after a failure, so a long hunt does not fill
 the disk. The log of the very first run is deleted at the end if there are three other good ones: it fills caches, and
 so it is seldom like the rest. The other logs stay in the folder, and above the report is the `faildiff compare` command
-that gives the same one.
+that gives the same one. With `--redact` this command is left out, because nothing in it can be hidden.
 
 Two failures can have different reasons, so the report also compares each bad run by itself and says when they fail in
 different ways.

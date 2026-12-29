@@ -21,8 +21,7 @@ This is pattern matching, and it has limits. **Read a report before you share it
   `/home/bob` and `\\server\home$\bob`.
 - So does a password that nothing announces, as in `app.exe -psecret` or `reg add ... /v Password /d secret`.
 - People and computers that are called like an ordinary word (`admin`, `desktop`) are not replaced.
-- `faildiff catch` and `faildiff demo` print a command above the report. It has to work when somebody pastes it, so
-  nothing in it is hidden, not even a password that is an argument of the program. Do not copy it with the report.
+- What faildiff prints beside a report, such as an error message, is not changed. It can name a folder.
 
 The logs themselves are never changed. A PML file has the events of all programs that were running, so do not attach
 a real one to a public issue.

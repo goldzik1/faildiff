@@ -21,7 +21,8 @@ it.
 
 **Without Python:** download `faildiff-0.1.0-windows.zip` from the
 [latest release](https://github.com/goldzik1/faildiff/releases/latest), unpack it, open a console in its folder and type
-`.\faildiff demo`. Nothing gets installed, so this is also the way for a virtual machine or a server.
+`.\faildiff demo`. Nothing gets installed, so this is also the way for a virtual machine or a server. The examples below
+say `faildiff`: write `.\faildiff` instead, or add the folder to PATH.
 
 **With Python 3.11 or newer** and [pipx](https://pipx.pypa.io):
 
@@ -106,7 +107,9 @@ set of runs. `faildiff processes good1.pml` lists the processes in a log, if you
 | `--top` | How many differences to list. The default is 20. |
 | `--redact` | Hide user names, computer names, account IDs, mail addresses and secrets, see [Privacy](#privacy). |
 
-The exit code is 0 without a significant difference, 1 with one and 2 after an error.
+The exit code is 0 without a significant difference, 1 with one and 2 after an error. Another exit code of the program
+is a significant difference, too, and with fewer than three good runs any difference counts as one. To keep a report,
+use `--html` or `--markdown`: with `>` letters such as é can get lost.
 
 ## What it is good for
 
@@ -223,6 +226,7 @@ git clone https://github.com/goldzik1/faildiff
 cd faildiff
 python -m venv .venv
 .venv\Scripts\activate
+python -m pip install --upgrade pip
 pip install -e . --group dev
 pytest
 ```

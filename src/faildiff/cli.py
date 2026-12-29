@@ -431,10 +431,10 @@ def _demo(options: argparse.Namespace) -> int:
 
 def _compare_openly(notice: str, command: Sequence[str]) -> int:
     """Say which command does the same, and do it."""
-    line = f"faildiff {' '.join(map(_quoted, command))}"
-    # It has to work when it is pasted, so no mark can stand for a folder or a password in it.
-    warning = ". Do not share the command itself, nothing in it is hidden" if "--redact" in command else ""
-    _show(f"{notice} This command gives the same report{warning}:\n{line}\n\n")
+    if "--redact" in command:  # it has to work when it is pasted, so no mark can stand for a password in it
+        _show(f"{notice} The command for the same report is left out, because nothing in it can be hidden.\n\n")
+    else:
+        _show(f"{notice} This command gives the same report:\nfaildiff {' '.join(map(_quoted, command))}\n\n")
     return _compare(_parser().parse_args(command))
 
 
@@ -474,6 +474,8 @@ def _catch(options: argparse.Namespace) -> int:
     if not options.program:
         raise InputError("catch needs a program that it can start again and again. Write it at the end, after --")
     folder = options.folder
+    if folder.is_file():
+        raise InputError(f"{folder} is a file, but the logs need a folder")
     try:
         folder.mkdir(exist_ok=True)
         if any(folder.iterdir()):
@@ -499,7 +501,8 @@ def _catch(options: argparse.Namespace) -> int:
     command += ["--process", pattern_of(caught.program, options.program[1:]), *_report_options(options)]
     command += [part for symbols in options.symbols for part in ("--symbols", str(symbols))]
     kept = f"{counted(len(caught.good), 'good run')} and {counted(len(caught.bad), 'bad run')}"
-    return _compare_openly(f"\nThe logs of {kept} are in {folder}.", command)
+    place = "the folder" if options.redact else folder
+    return _compare_openly(f"\nThe logs of {kept} are in {place}.", command)
 
 
 def _check_names(logs: Sequence[Path], reports: Mapping[str, Path]) -> None:

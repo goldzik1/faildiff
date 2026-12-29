@@ -150,6 +150,18 @@ def test_missing_log_is_noticed_before_the_others_are_read(tmp_path: Path, capsy
     assert capsys.readouterr().err == f"faildiff: {logs[1]}: No such file or directory\n"
 
 
+def test_log_that_another_program_has_open(
+    good: list[str], bad: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(path: Path, *_: object) -> None:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(Path, "open", refused)
+    assert main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe"]) == 2
+    message = f"faildiff: {good[0]}: Permission denied. Maybe Process Monitor still has it open\n"
+    assert capsys.readouterr().err == message
+
+
 @pytest.mark.parametrize("option", ["--process", "--include-process"])
 def test_name_that_matches_no_process(
     good: list[str], bad: str, option: str, capsys: pytest.CaptureFixture[str]
@@ -315,7 +327,7 @@ def test_redacted_report(good: list[str], bad: str, tmp_path: Path, capsys: pyte
         assert "SYNTH-PC" not in text
 
 
-@pytest.mark.parametrize("options", [[], ["--redact", "--top", "1", "--json", "my report.json"]], ids=["bare", "all"])
+@pytest.mark.parametrize("options", [[], ["--top", "1", "--json", "my report.json"]], ids=["bare", "all"])
 def test_demo_shows_the_command_that_does_the_same(
     options: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -324,7 +336,6 @@ def test_demo_shows_the_command_that_does_the_same(
     assert main(["demo", *options]) == 0, "1 would look like an error here"
     notice, line, empty, report = capsys.readouterr().out.split("\n", 3)
     assert "invented" in notice
-    assert ("Do not share the command itself, nothing in it is hidden" in notice) == ("--redact" in options)
     assert empty == ""
     files = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
     assert len(files) == options.count("--json")
@@ -333,6 +344,14 @@ def test_demo_shows_the_command_that_does_the_same(
     assert main(command) == 1
     assert capsys.readouterr().out == report
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == files
+
+
+def test_demo_without_names(capsys: pytest.CaptureFixture[str]) -> None:
+    """The command would name the folder of faildiff, which is often in a profile."""
+    assert main(["demo", "--redact"]) == 0
+    notice, empty, headline, _ = capsys.readouterr().out.split("\n", 3)
+    assert notice.endswith(" The command for the same report is left out, because nothing in it can be hidden.")
+    assert (empty, headline.partition(":")[0]) == ("", "First significant difference")
 
 
 def test_demo_that_cannot_write_its_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

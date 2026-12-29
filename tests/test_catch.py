@@ -193,6 +193,20 @@ def test_command_compares_what_it_has_caught(
     assert symbols == [[Path("build"), Path("my libs")]] * 3, "before the first run, for the report, by hand"
 
 
+def test_nothing_private_is_beside_the_report(
+    recordings: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Somebody copies all of it. The command for the same report has the folder and the arguments of the program."""
+    recordings += ["", "", "", "config", ""]
+    assert main(["catch", str(tmp_path / "logs"), "--redact", "--", PROGRAM]) == 1
+    _, notice, report = capsys.readouterr().out.split("\n\n", 2)
+    assert notice == (
+        "The logs of 3 good runs and 1 bad run are in the folder. "
+        "The command for the same report is left out, because nothing in it can be hidden."
+    )
+    assert SETTINGS in report.splitlines()[0]
+
+
 @pytest.mark.parametrize(
     ("options", "remark"),
     [
@@ -238,9 +252,11 @@ def test_command_that_cannot_go_on(recordings: list[str], tmp_path: Path, capsys
     full = tmp_path / "full"
     full.mkdir()
     (full / "notes.txt").touch()
+    (tmp_path / "taken").touch()
     for folder, program, message in (
         ("new", [], "catch needs a program that it can start again and again. Write it at the end, after --"),
         ("full", ["--", PROGRAM], f"{full} is not empty. Each failure needs a folder of its own"),
+        ("taken", ["--", PROGRAM], f"{tmp_path / 'taken'} is a file, but the logs need a folder"),
         ("new", ["--runs", "2", "--", PROGRAM], "no run was good, so there is nothing to compare with"),
     ):
         recordings[:] = ["config", "config"]

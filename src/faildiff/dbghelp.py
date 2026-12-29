@@ -41,6 +41,7 @@ class Place:
     function: str
     file: str = ""  # with its path; "" if the PDB file has no line numbers
     line: int = 0
+    distance: int | None = None  # from the start of the function, if the PDB file does not tell where it ends
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,10 +104,11 @@ class DbgHelp:
             return None
         if symbol.Size and distance.value >= symbol.Size:  # behind the end of the nearest function, so in another one
             return None
+        unsure = None if symbol.Size else distance.value
         line = _Line(sizeof(_Line))
         if not self._library.SymGetLineFromAddrW64(_SESSION, address, byref(c_uint32()), byref(line)):
-            return Place(symbol.Name)
-        return Place(symbol.Name, line.FileName or "", line.LineNumber)
+            return Place(symbol.Name, distance=unsure)
+        return Place(symbol.Name, line.FileName or "", line.LineNumber, unsure)
 
 
 class _Module(Structure):

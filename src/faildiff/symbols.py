@@ -128,7 +128,9 @@ def _described(place: Place) -> str:
     if "`" in function:  # `anonymous namespace'::Batch::load, `main'::`2'::<lambda_1>::operator()
         function = _SCOPE.sub("", function).replace("`", "").replace("'", "")
     is_known = bool(file) and place.line not in _NO_LINE
-    return _shortened(function) + (f" {_shortened(file)}:{place.line}" if is_known else "")
+    # The call can be in a later function that has no name. As in a debugger, the distance shows how likely that is.
+    distance = "" if place.distance is None else f"+0x{place.distance + 1:x}"  # to the return address, like the RVA
+    return _shortened(function) + distance + (f" {_shortened(file)}:{place.line}" if is_known else "")
 
 
 def _shortened(name: str) -> str:

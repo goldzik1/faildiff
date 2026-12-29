@@ -247,11 +247,23 @@ def test_program_without_its_pdb_file(shelf: Shelf, tmp_path: Path, change: dict
         (Place("`anonymous namespace'::Batch::load", r"D:\src\batch.cpp", 7), "Batch::load batch.cpp:7"),
         (Place("``anonymous namespace'::run'::`2'::<lambda_1>::operator()"), "run::<lambda_1>::operator()"),
         (Place("Load"), "Load"),
+        (Place("Load", distance=0x3F), "Load+0x40"),
+        (Place("Load", r"D:\src\load.asm", 7, 0x3F), "Load+0x40 load.asm:7"),
         (Place("Load", r"D:\src\license.cpp", 0xFEEFEE), "Load"),
         (Place("", r"D:\src\license.cpp", 7), None),
         (Place("std::map<" + "int," * 5000 + ">::find", "a" * 5000 + ".cpp", 7), None),
     ],
-    ids=["path", "nameless", "lambda", "without lines", "code of the compiler", "without a function", "very long"],
+    ids=[
+        "path",
+        "nameless",
+        "lambda",
+        "without lines",
+        "without an end",
+        "with a line, but without an end",
+        "code of the compiler",
+        "without a function",
+        "very long",
+    ],
 )
 def test_what_is_shown_of_a_name(shelf: Shelf, tmp_path: Path, place: Place, text: str | None) -> None:
     folder = shelf.build(tmp_path / "build", {range(0x1300, 0x1340): place})
@@ -494,7 +506,10 @@ def tiny(tmp_path_factory: pytest.TempPathFactory) -> Path:
         pytest.skip("Visual Studio with the C++ tools is not installed")
     folder = tmp_path_factory.mktemp("tiny")
     (folder / "tiny.cpp").write_text(TINY, "utf-8")
-    compiler = rf'call "{studio}\VC\Auxiliary\Build\vcvars64.bat" && cl /nologo /O2 /Zi tiny.cpp /link /DEBUG'
+    compiler = (
+        rf'call "{studio}\VC\Auxiliary\Build\vcvars64.bat" && cl /nologo /O2 /Zi tiny.cpp'
+        " /link /DEBUG /PDBSTRIPPED:stripped.pdb"
+    )
     environment = os.environ | {"VSCMD_SKIP_SENDTELEMETRY": "1"}
     done = subprocess.run(
         f'cmd.exe /d /s /c "{compiler}"', cwd=folder, env=environment, capture_output=True, check=False
@@ -567,6 +582,19 @@ def test_gap_between_two_functions_has_no_name(tiny: Path) -> None:
     assert pdb
     assert pdb.places[calls["load"]].function == "acme::License<int>::load"
     assert set(pdb.places) < set(addresses)
+
+
+@only_on_windows
+def test_symbol_without_an_end(tiny: Path, tmp_path: Path) -> None:
+    """A stripped PDB file only says where a function starts. Behind it can come another one that nobody has named."""
+    build, calls = calls_of(tiny)
+    whole = DbgHelp().read(tiny / "tiny.pdb", build.size, range(calls["load"] - 0x40, calls["load"]))
+    assert whole
+    start = min(address for address, place in whole.places.items() if place.function == "acme::License<int>::load")
+    shutil.copy(tiny / "tiny.exe", tmp_path)
+    shutil.copy(tiny / "stripped.pdb", tmp_path / "tiny.pdb")
+    names, warnings = Symbols([tmp_path]).names([Frame("tiny.exe", calls["load"], build)])
+    assert (list(names.values()), warnings) == ([f"acme::License<int>::load+0x{calls['load'] - start:x}"], [])
 
 
 @only_on_windows

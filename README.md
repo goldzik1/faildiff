@@ -196,7 +196,7 @@ command line.
 | --- | --- |
 | `--process` | List only this program with its child processes. The name works like above. |
 | `--all` | Also list the processes without events. Without this option they are only counted. |
-| `--redact` | Hide names and secrets, see [Privacy](#privacy). |
+| `--redact` | Hide names and secrets, see [Privacy](#privacy). Here faildiff learns the names only from the list of processes, not from the events. |
 
 Records that Process Monitor makes of every process from time to time, such as *Process Profiling*, do not
 count as events of a process. Long command lines are shortened on the screen, but not in a file or a pipe.

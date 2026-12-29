@@ -70,7 +70,7 @@ exit code:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     given = list(sys.argv[1:] if arguments is None else arguments)
-    options = _parser().parse_args(given, argparse.Namespace(given=given))
+    options = _parser().parse_args(given, argparse.Namespace(given=given))  # _demo() passes on what was given
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")

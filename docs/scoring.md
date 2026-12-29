@@ -30,8 +30,9 @@ judgement. They are not fitted to data, and a score is not a probability.
    other numbers, the bad run may have any number except 0. Random names such as `is-K3F9A.tmp` become a
    pattern when good runs invent different ones. Servers are compared by address and port, because
    Process Monitor finds their names only sometimes. All requests of one directory listing count as one
-   operation. All of this only decides what belongs together. The Result column is never changed, and
-   the report shows the recorded text.
+   operation. All of this only decides what belongs together. The Result column is never changed, a
+   value with the same text in the good and in the bad runs is no difference, and the report shows the
+   recorded text.
 4. **Noise.** Whatever differs between the good runs is noise. An operation is *stable* when every
    good run performs it. A file that has another size in every good run may have any size in the bad
    run, except 0 and less than a tenth of what it has in each good run. Where the code makes up another

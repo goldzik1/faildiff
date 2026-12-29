@@ -214,14 +214,17 @@ class SetComparison:
         if unasked:
             name, lost, firsts = unasked[0]
             yield self._not_repeated(key, firsts, name, lost)
-        if changed:
-            name, lost, gained = changed[0]
+        changes = [self._field_change(key, name, lost) for name, lost, _ in changed]
+        # The same text can look different when it has the name of one account or computer, but not that of the other.
+        real = [i for i, change in enumerate(changes) if not change.good or set(change.good) != set(change.bad)]
+        if real:
+            name, lost, gained = changed[real[0]]
             weight = Weight.ANSWER if is_answer(key.operation, name) else Weight.REQUEST
             difference = self._difference(Kind.DETAIL_CHANGED, weight, key)
             known = self._noise.values(key, name)
             values = [known.first_events(facts.fields[name]) for facts in (good, bad[0])]
             self._show(difference, values[0], lost, values[1], gained)
-            difference.changes = [self._field_change(key, name, lost) for name, lost, _ in changed]
+            difference.changes = [changes[i] for i in real]
             yield difference
 
     def _far_smaller(self, key: Key, name: str) -> Difference | None:

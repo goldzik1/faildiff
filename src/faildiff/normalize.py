@@ -337,14 +337,17 @@ def words_among_names(runs: Sequence[Run], known: Sequence[Surroundings]) -> fro
 
     An account can have the same name as the folder of the program. The profile of another account does not count.
     """
-    names = [each.users | {each.computer} - {""} for each in known]
+    every = Surroundings.of_all(known)  # for a log that does not show its own names, as in Normalizer.for_run()
+    names = [(each.users or every.users) | {each.computer or every.computer} - {""} for each in known]
+    everyone: frozenset[str] = frozenset().union(*names)
     found: set[str] = set()
     for run, own in zip(runs, names):
-        if others := frozenset().union(*names) - own:
+        if others := everyone - own:
             search = re.compile(rf"(?<!\\users\\){_whole(*others).pattern}")
             paths = {event.path for event in run.events} | {process.image_path for process in run.processes}
             found.update(name for path in paths for name in search.findall(path.lower()))
-    return frozenset(found)
+    # The search finds only the longest name in a place: the computer "kim-pc", but not the account "kim" in it.
+    return frozenset(found | {name for name in everyone if any(map(_whole(name).search, found))})
 
 
 def _whole(*texts: str) -> re.Pattern[str]:

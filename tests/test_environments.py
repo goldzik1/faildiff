@@ -543,6 +543,46 @@ def test_name_that_is_also_the_folder_of_the_program(lab: Lab, other: Machine) -
     assert not {"Program path", "Current directory"} & conditions(report).keys()
 
 
+def test_name_that_is_also_a_value_of_the_program(lab: Lab) -> None:
+    """The report would say that the data is build instead of build."""
+
+    def app(log: Capture) -> None:
+        kind = (
+            "RegQueryValue",
+            r"HKLM\Software\Acme\Kind",
+            "SUCCESS",
+            {"Type": "REG_SZ", "Length": 12, "Data": "build"},
+        )
+        script(*BEFORE, kind, *AFTER, arguments="--kind build")(log)
+
+    assert lab.compare(runs(app), play(app, 9, on=replace(PC, user="build"))).differences == 0
+
+
+def test_account_that_is_part_of_the_name_of_a_server(lab: Lab) -> None:
+    """All runs open a file on KIM-PC. One of them is from this computer, where Kim works."""
+
+    def app(log: Capture) -> None:
+        script(*BEFORE, ("CreateFile", r"\\KIM-PC\share\settings.ini"), *AFTER)(log)
+
+    good = [play(app, seed, on=Machine("SRV-2", "bob")) for seed in (1, 2, 3)]
+    assert lab.compare(good, play(app, 9, on=Machine("KIM-PC", "kim"))).differences == 0
+
+
+def test_log_that_does_not_show_its_own_account(lab: Lab) -> None:
+    """Its paths have the name all the same. That does not make a word of it."""
+
+    def app(log: Capture) -> None:
+        name = log.machine.user
+        own = ("CreateFile", rf"C:\ProgramData\Acme\{name}.dat")
+        script(*BEFORE, own, *AFTER, environment={"USERNAME": name})(log)
+
+    logs = [*runs(app), play(app, 9, on=VM)]
+    first = next(i for i, event in enumerate(logs[1].writer.events) if event.path == BEFORE[0][1])
+    del logs[1].writer.events[4:first]
+    paths = lab.save(logs, csv=True, without=["User"])
+    assert {item.operation for item in lab.compare(paths[:3], paths[3]).items} <= {"Load Image"}
+
+
 @pytest.mark.parametrize("process", [0, 1], ids=["another program", "the program"])
 def test_account_whose_name_is_not_known(lab: Lab, process: int) -> None:
     """Procmon writes the ID of the account then, which also occurs in paths."""

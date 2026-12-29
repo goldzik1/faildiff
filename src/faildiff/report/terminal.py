@@ -81,6 +81,13 @@ def render_terminal(report: Report, *, colour: bool = False, width: int | None =
     return "\n".join(_Writer(colour, width).report(report)).rstrip("\n") + "\n"
 
 
+def render_listing(report: Report) -> str:
+    """Only the steps around the difference in the headline, like a unified diff. Empty if it names none."""
+    if not report.items or report.items[0].confidence == "low" or report.bad_runs_differ:
+        return ""
+    return "\n".join(_Writer(colour=False, width=None).context(report, report.items[0]))
+
+
 class _Writer:
     def __init__(self, colour: bool, width: int | None):
         self._colour = colour
@@ -144,7 +151,7 @@ class _Writer:
             yield from self._field("", f"... and {more} more")
         yield from self._call_site(good, bad)
         yield ""
-        yield from self._context(report, item)
+        yield from self.context(report, item)
         yield "Why it ranks first"
         yield from (f"  {item.points[name]:+}  {safe(reason)}" for name, reason in item.reasons.items())
         yield ""
@@ -169,7 +176,7 @@ class _Writer:
         elif shown:
             yield from self._field("Called from", shown[0])
 
-    def _context(self, report: Report, item: Item) -> Iterator[str]:
+    def context(self, report: Report, item: Item) -> Iterator[str]:
         yield self.paint(f"--- {safe(source(item.good, report.reference))}", "red")
         yield self.paint(f"+++ {safe(source(item.bad, report.bad[0]))}", "green")
         operations = min(30, max((len(safe(line.operation)) for line in item.context), default=0))

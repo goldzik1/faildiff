@@ -64,7 +64,7 @@ function Set-World([string] $State, [hashtable] $Command) {
 function Save-Run([string] $Case, [string] $Name, [hashtable] $Command) {
     $run = & $record -Procmon $Procmon -Log "$Logs\$Case\$Name.pml" @Command -WarningVariable problems
     $run.Log = "$Case\$Name.pml"
-    $run
+    $run | Select-Object Log, Events, MB, ExitCode
     if ($problems) { throw "$Name is no good recording. $problems" } # for example because events were lost
     if ($null -eq $run.ExitCode -or ($run.ExitCode -eq 0) -eq ($Name -like 'bad*')) {
         throw "$Name ended with exit code '$($run.ExitCode)', so it is not what it should be."

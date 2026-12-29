@@ -86,6 +86,16 @@ function Get-NewLogPath([string] $Path) {
     $full
 }
 
+function Find-Program([string] $Name) {
+    # With a wildcard Get-Command would name any program that fits, and that one would run.
+    $found = if ($Name -notmatch '[*?]') { Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue }
+    if (-not $found) {
+        $hint = if (-not (Split-Path $Name)) { " Write .\$Name if it is in the current folder." }
+        throw "There is no program $Name.$hint"
+    }
+    @($found)[0].Source
+}
+
 function Assert-NothingRecords {
     # After the last recording Process Monitor may need a moment to end.
     $null = Wait-Until { -not (Get-Process -Name 'procmon*') } 10
@@ -110,6 +120,18 @@ function Wait-Until([scriptblock] $Condition, [int] $Seconds) {
         Start-Sleep -Milliseconds 200
     }
     $true
+}
+
+function Invoke-WithoutCtrlC([scriptblock] $Action) {
+    # It would also end the command that starts or stops Process Monitor, and then the recording would just go on.
+    try { [Console]::TreatControlCAsInput = $true } catch { } # without a console nobody can press it
+    try { & $Action } finally { try { [Console]::TreatControlCAsInput = $false } catch { } }
+}
+
+function Test-CtrlC {
+    # Whether somebody has pressed it while it was only a key like the others.
+    try { while ([Console]::KeyAvailable) { if ([Console]::ReadKey($true).KeyChar -eq 3) { return $true } } } catch { }
+    $false
 }
 
 function Invoke-Procmonc {
@@ -175,8 +197,18 @@ function Invoke-Program {
     $start = New-Object Diagnostics.ProcessStartInfo $programPath, ($Arguments -join ' ')
     $start.WorkingDirectory = $WorkingDirectory
     $start.UseShellExecute = $false
-    $process = [Diagnostics.Process]::Start($start)
-    if ($process.WaitForExit($Timeout * 1000)) { return $process.ExitCode }
+    # PowerShell hands its execution policy on. Scripts that the program runs would not meet the usual one.
+    $policy = $env:PSExecutionPolicyPreference
+    $env:PSExecutionPolicyPreference = $null
+    try {
+        $process = [Diagnostics.Process]::Start($start)
+    } catch {
+        throw "$programPath cannot be started: $($_.Exception.GetBaseException().Message)"
+    } finally {
+        $env:PSExecutionPolicyPreference = $policy
+    }
+    # Not with WaitForExit, because PowerShell takes no notice of Ctrl+C until such a call is over.
+    if (Wait-Until { $process.HasExited } $Timeout) { return $process.ExitCode }
     Write-Warning "$Program is still running after $Timeout seconds. The recording ends here."
     return $null
 }
@@ -197,11 +229,15 @@ function Get-EventCount([string] $Path) {
 }
 
 function Close-Session([string] $Session) {
+    # Returns whether the log has all events, or nothing when Process Monitor does not say it.
     try {
         $answer = Invoke-Procmonc session results --session $Session
         if ($answer -match '"loss_detected"\s*:\s*true') {
             Write-Warning 'Process Monitor has lost events, so this log has gaps. Record the run again.'
-        } elseif ($answer -notmatch '"loss_detected"\s*:\s*false') {
+            $false
+        } elseif ($answer -match '"loss_detected"\s*:\s*false') {
+            $true
+        } else {
             Write-Warning 'Process Monitor does not say whether it has lost events, so this log may have gaps.'
         }
         $null = Invoke-Procmonc session cleanup --session $Session --yes
@@ -210,34 +246,66 @@ function Close-Session([string] $Session) {
     }
 }
 
+function Complete-Recording([string] $Session) {
+    if (-not (Wait-Until { Get-EventCount $logPath } $SecondsToClose)) {
+        throw "$logPath was not closed within $SecondsToClose seconds, so it cannot be read. Is Process Monitor still running?"
+    }
+    if ($isConsole) { Close-Session $Session }
+}
+
+function Stop-InterruptedRecording([string] $Session) {
+    # After Ctrl+C nothing else runs, and nobody would see an error.
+    try {
+        Stop-Recording $Session
+        if (-not (Test-Path -LiteralPath $logPath)) { return }
+        $null = Complete-Recording $Session
+        Write-Warning "The recording was interrupted. $logPath is closed and has what happened until then."
+    } catch {
+        Write-Warning "The recording was interrupted, and Process Monitor may still be running: $_"
+    }
+}
+
 $tool = Find-Procmon $Procmon
 $isConsole = (Split-Path $tool -Leaf) -like 'procmonc*'
 $logPath = Get-NewLogPath $Log
-if ($Program) { $programPath = (Get-Command $Program -CommandType Application | Select-Object -First 1).Source }
+$programPath = if ($Program) { Find-Program $Program }
+if (-not (Test-Path -LiteralPath $WorkingDirectory -PathType Container)) { throw "The folder $WorkingDirectory does not exist." }
 Assert-NothingRecords
 if (-not $isConsole) { Assert-NothingIsDropped }
 
 $seconds = if ($Program) { $Timeout + $Settle + 60 } else { $LongestCapture }
-$session = Start-Recording $seconds
+$session = Invoke-WithoutCtrlC { Start-Recording $seconds }
+$state = 'interrupted'
 try {
-    Wait-ForRecording $session
+    Invoke-WithoutCtrlC { Wait-ForRecording $session }
+    if (Test-CtrlC) { return }
     $exitCode = Invoke-Program
     Start-Sleep -Seconds $Settle
+    $state = 'finished'
+} catch {
+    $state = 'failed'
+    throw
 } finally {
-    Stop-Recording $session
+    $isComplete = Invoke-WithoutCtrlC {
+        if ($state -eq 'interrupted') {
+            Stop-InterruptedRecording $session
+        } else {
+            Stop-Recording $session
+            if ($state -eq 'finished') { Complete-Recording $session }
+        }
+    }
 }
-if (-not (Wait-Until { Get-EventCount $logPath } $SecondsToClose)) {
-    throw "$logPath was not closed within $SecondsToClose seconds, so it cannot be read. Is Process Monitor still running?"
-}
-if ($isConsole) { Close-Session $session }
 
 $file = Get-Item -LiteralPath $logPath
 if (Get-ChildItem -LiteralPath $file.DirectoryName -Filter "$($file.BaseName)-*.pml" | Where-Object BaseName -Match '-\d+$') {
     Write-Warning 'Process Monitor split the log into several files. faildiff reads only one of them, so record a shorter run.'
+    $isComplete = $false
 }
 [pscustomobject]@{
     Log      = $file.Name
+    Program  = "$programPath" # empty when somebody else has started it
     Events   = Get-EventCount $logPath
     MB       = [math]::Round($file.Length / 1MB, 1)
     ExitCode = $exitCode
+    Complete = [Nullable[bool]] $isComplete # empty when nobody knows
 }

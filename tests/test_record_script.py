@@ -331,7 +331,8 @@ def test_rehearsal_of_the_second_round(desk: Desk) -> None:
     ]  # fmt: skip
     assert [line[1] for line in lines[6:11]] == ["bad1", "good1", "good2", "good3", "control"]
     assert done.stdout.splitlines()[-1] == "All runs have ended as they should."
-    assert "session start" not in desk.commands()
+    state = ["create", *["run"] * 3, "break", *["run"] * 2, "repair", *["run"] * 3, "remove"]
+    assert steps_of(desk) == [*state, "create", *["run"] * 8]
 
 
 def test_rehearsal_finds_mistakes(desk: Desk) -> None:

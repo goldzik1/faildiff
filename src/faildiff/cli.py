@@ -20,6 +20,7 @@ from .loading import load_overview, load_runs
 from .model import InputError, Run, whole_number
 from .redact import Redactor
 from .report.content import build_report
+from .report.html import render_html
 from .report.jsonfile import render_json
 from .report.processes import render_processes
 from .report.terminal import render_terminal, safe
@@ -176,8 +177,12 @@ def _add_report_options(command: argparse.ArgumentParser) -> None:
     """What every command that ends in a report has in common."""
     command.add_argument("--json", type=Path, metavar="FILE", help="also write the report as JSON")
     command.add_argument(
+        "--html", type=Path, metavar="FILE",
+        help="also write the report as a web page: one file with more details, which loads nothing from a network",
+    )  # fmt: skip
+    command.add_argument(
         "--top", type=_positive, default=20, metavar="N",
-        help="number of differences to list, on the screen and in JSON (default: 20)",
+        help="number of differences to list, on the screen, in JSON and in HTML (default: 20)",
     )  # fmt: skip
     _add_redact(command)
 
@@ -201,20 +206,22 @@ def _compare(options: argparse.Namespace) -> int:
     selection = Selection(tuple(options.process), tuple(options.include_process))
     good_paths, bad_paths = _expand(options.good), _expand(options.bad)
     paths = [*good_paths, *bad_paths]
-    _check_names(paths, {"--json": options.json})
+    _check_names(paths, {"--json": options.json, "--html": options.html})
     runs = load_runs(paths, selection)
     _label(runs)
     good, bad = runs[: len(good_paths)], runs[len(good_paths) :]
     report = build_report(compare(good, bad), top=options.top, redactor=Redactor(runs) if options.redact else None)
-    problem = None
-    if options.json:
-        try:
-            options.json.write_text(render_json(report), encoding="utf-8")
-        except OSError as error:
-            problem = InputError(f"{options.json}: {error.strerror or error}")
+    problems = []
+    for path, render in ((options.json, render_json), (options.html, render_html)):
+        if path:
+            text = render(report)
+            try:
+                path.write_text(text, encoding="utf-8")
+            except OSError as error:
+                problems.append(f"{path}: {error.strerror or error}")
     _show(render_terminal(report, colour=_supports_colour(), width=_width()))
-    if problem:
-        raise problem
+    if problems:
+        raise InputError("; ".join(problems))
     return EXIT_DIFFERENT if report.is_significant else EXIT_SAME
 
 
@@ -263,6 +270,7 @@ def _check_names(logs: Sequence[Path], reports: Mapping[str, Path | None]) -> No
     times = Counter(path.resolve() for path in logs)
     if repeated := [str(path) for path in times if times[path] > 1]:
         raise InputError(f"the same log is given twice: {', '.join(repeated)}")
+    taken: dict[Path, str] = {}
     for option, report in reports.items():
         if not report:
             continue
@@ -272,6 +280,9 @@ def _check_names(logs: Sequence[Path], reports: Mapping[str, Path | None]) -> No
             raise InputError(f"{option} needs the name of a file, but {report} is a folder")
         if not report.absolute().parent.is_dir():
             raise InputError(f"{option}: the folder {report.parent} does not exist")
+        if other := taken.get(report.resolve()):
+            raise InputError(f"{other} and {option} name the same file, {report}")
+        taken[report.resolve()] = option
 
 
 def _show(text: str) -> None:

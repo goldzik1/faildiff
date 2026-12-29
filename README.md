@@ -93,7 +93,7 @@ Five failures of small programs that fail every time are not enough for a succes
 too: 12 good runs of the test program were compared in 200 random combinations, one with three others, and
 faildiff called a difference significant 33 times, always with medium confidence and never with high. If it
 points at the wrong place in your logs, please [open an issue](https://github.com/goldzik1/faildiff/issues)
-and describe what it should have found. An HTML report is planned.
+and describe what it should have found.
 
 ## Try it
 
@@ -162,6 +162,7 @@ faildiff compare --good g1.pml g2.pml g3.pml --bad b1.pml b2.pml --process app.e
 | `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. Give it more than once when several programs belong together. |
 | `--include-process` | Another process to take in, such as a service that works for the program. |
 | `--json` | Also write the report as JSON, with time, TID, command line and all Detail fields of each listed difference. |
+| `--html` | Also write the report as a web page. It is one file that loads nothing from a network. Every listed difference opens to its details: both runs side by side, the call path, the steps around it and the points. |
 | `--top` | How many differences to list, on the screen and in JSON. The default is 20. |
 | `--redact` | Hide user names, computer names, account IDs, mail addresses and secrets, see [Privacy](#privacy). |
 

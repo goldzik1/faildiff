@@ -198,8 +198,11 @@ function Get-EventCount([string] $Path) {
 
 function Close-Session([string] $Session) {
     try {
-        if ((Invoke-Procmonc session results --session $Session) -match '"loss_detected"\s*:\s*true') {
+        $answer = Invoke-Procmonc session results --session $Session
+        if ($answer -match '"loss_detected"\s*:\s*true') {
             Write-Warning 'Process Monitor has lost events, so this log has gaps. Record the run again.'
+        } elseif ($answer -notmatch '"loss_detected"\s*:\s*false') {
+            Write-Warning 'Process Monitor does not say whether it has lost events, so this log may have gaps.'
         }
         $null = Invoke-Procmonc session cleanup --session $Session --yes
     } catch {

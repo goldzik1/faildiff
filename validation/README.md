@@ -12,7 +12,8 @@ in [cases.toml](cases.toml) were written first. The results will be added here, 
 
 Only a trial came before, with a harmless command (`cmd.exe /c type input.txt`) and none of the cases below.
 It showed a mistake: logs from Windows Sandbox list the DLLs of Windows under another name, and faildiff
-took them for a part of the program. That is repaired.
+took them for a part of the program. That is repaired. The scripts were also rehearsed with a stand-in for
+Process Monitor, which records nothing.
 
 ## What is recorded
 
@@ -40,8 +41,18 @@ and only the copies get broken:
 | `python` | A DLL of OpenSSL is missing. `python -c "import ssl"` fails and does not say which one. | `CreateFile` or `QueryOpen` of `libcrypto-3*.dll` in the folder `DLLs` of Python with NAME NOT FOUND |
 | `git` | A Git that was killed has left its lock behind, so `git commit` fails. | `CreateFile` of `.git\index.lock` in the repository with NAME COLLISION |
 
+In both cases an earlier answer already points to the same file: Git asks whether `index.lock` exists before
+it creates it, and Python lists the folder `DLLs`. Only the operations in the table count as the known cause.
+
 For each case [run.ps1](run.ps1) records five runs in this order: good, good, bad, good, good. The last
 one is the control run. All five have the same command line, and the program does not know what is broken.
+Whenever something is broken or repaired, the program runs once without a recording first. Its first run is
+not typical, and a failure is usually recorded after somebody has seen it.
+
+A recording is only valid if Process Monitor has lost no events, the program has ended as it should, and
+the log shows its start and its end. run.ps1 looks at the first two. If something goes wrong with a
+recording, it records the whole case once more. [evaluate.py](evaluate.py) looks for the start and the end
+in all logs before it compares any of them.
 
 ## Criteria
 
@@ -49,42 +60,48 @@ They were fixed before the first recording. The validation has passed only if al
 every case:
 
 1. **The known cause is among the first five differences** of the report, which compares the first
-   three good runs with the bad one.
-2. **The control run does not look like a failure.** Compared with the same three good runs, it shows no
-   difference with high confidence.
+   three good runs with the bad one. Its confidence does not matter for this, but it is reported.
+2. **The control run shows nothing with high confidence** when it is compared with the same three good
+   runs. A difference with medium confidence is allowed, although faildiff calls it significant. It is
+   reported, too.
 3. **The report is much shorter than a line diff**: at most a tenth of the lines that a diff of the two
-   CSV exports has at least, even without the columns for time, PID and TID.
+   CSV exports has at least, even if they show only the events of the program and no columns for time,
+   PID and TID.
 
 If a criterion is not met, that is the result. The points and rules of faildiff will not be fitted to
-these cases, because then they would prove nothing. For the same reason the first complete set of
-recordings counts. It will not be recorded again because of what it shows.
+these cases, because then they would prove nothing. For the same reason the first valid set of recordings
+counts. It will not be recorded again because of what it shows.
 
 ## Repeat it
 
-You need Windows 11, [Process Monitor](https://learn.microsoft.com/sysinternals/downloads/procmon),
-Python with faildiff, Git, and the C++ compiler of Visual Studio or of its free Build Tools. The scripts
-accept the licence of Process Monitor for you, so read it first.
+You need Windows 11, Python 3.11 or newer, Git, the C++ compiler of Visual Studio or of its free Build
+Tools, and [Process Monitor](https://learn.microsoft.com/sysinternals/downloads/procmon) 4.2 or newer. An
+older one does not say whether it has lost events. The scripts accept its licence for you, so read it first.
 
 The runs are recorded in
 [Windows Sandbox](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/),
 a fresh Windows that forgets everything when it ends. So your computer stays as it is, and the logs say
-nothing about you. Open PowerShell in the folder of this repository:
+nothing about you. Only `validation.wsb` beside them names folders of your computer. Open Windows PowerShell
+in the folder of this repository. The first lines install faildiff into a folder of its own, because
+evaluate.py needs it as a package:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
+python -m venv .venv
+.venv\Scripts\activate
+pip install .
 .\validation\sandbox.ps1 -Procmon C:\Tools\ProcessMonitor
 python validation\evaluate.py
 ```
 
-This takes a few minutes. The Home edition of Windows has no sandbox. There you can record directly, in a
-PowerShell window with administrator rights:
+This takes a few minutes. The test program and the copies of Python and Git stay in the `build` folders of
+[program](program) and [apps](apps). Delete them when you no longer need them.
 
-```powershell
-.\validation\run.ps1 -Procmon C:\Tools\ProcessMonitor
-```
+The Home edition of Windows has no sandbox. There you can record directly. Close everything else that uses
+Python or Git, because its events would count as well. Then open Windows PowerShell as administrator, go to
+the folder of this repository and use the same lines, but with `run.ps1` instead of `sandbox.ps1`.
 
-Close everything else that uses Python or Git first, because its events would count as well. Then the logs
-in `validation\logs` contain names, paths and command lines of everything that was running on your computer.
-Git ignores them. Do not publish them. What the programs need is removed again, but Process Monitor leaves
-its driver in memory, and some games refuse to start until it is gone. *Restart* Windows for that: after
-shutting down, Fast Startup can bring the driver back.
+These logs contain names, paths and command lines of everything that was running on your computer. Git
+ignores them. Do not publish them. Process Monitor also leaves its driver in memory, and some games refuse
+to start until it is gone. *Restart* Windows for that: after shutting down, Fast Startup can bring the
+driver back.

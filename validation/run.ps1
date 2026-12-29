@@ -1,4 +1,5 @@
 #Requires -RunAsAdministrator
+#Requires -PSEdition Desktop
 
 <#
 .SYNOPSIS
@@ -6,9 +7,12 @@
 
 .DESCRIPTION
     Records for each case in cases.toml two good runs, a bad one and two more good ones. The last of them is
-    the control run. If necessary, it builds the test program and copies the installed Python and Git first,
-    so that it can break the copies. In the end only the logs and the three programs in the build folders
-    are left. README.md in this folder explains the purpose.
+    the control run. If something goes wrong with a recording, the whole case is recorded once more. The logs
+    of the attempt that failed are kept in a folder of their own.
+
+    If necessary, the script builds the test program and copies the installed Python and Git first, so that
+    it can break the copies. In the end only the logs and the three programs in the build folders are left.
+    README.md in this folder explains the purpose.
 
 .PARAMETER Procmon
     The folder with the unpacked Process Monitor, or one of the two programs in it.
@@ -49,20 +53,39 @@ $cases = [ordered]@{
     git = $git
 }
 
+function Set-World([string] $State, [hashtable] $Command) {
+    .\world.ps1 -Do $State
+    # The first run is not typical: Windows examines a new program, and Python and Git leave files for the
+    # next one. A failure, too, is usually recorded after somebody has seen it.
+    $ErrorActionPreference = 'Continue' # an error message of the program can be an exception for PowerShell 5.1
+    & $Command.Program $Command.Arguments 2>&1 | Out-Null
+}
+
 function Save-Run([string] $Case, [string] $Name, [hashtable] $Command) {
-    $log = "$Logs\$Case\$Name.pml"
-    try {
-        $run = & $record -Procmon $Procmon -Log $log @Command
-    } catch {
-        # One hitch of Process Monitor should not cost all the other recordings.
-        Write-Warning "$Case $Name is recorded once more: $_"
-        Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
-        $run = & $record -Procmon $Procmon -Log $log @Command
-    }
+    $run = & $record -Procmon $Procmon -Log "$Logs\$Case\$Name.pml" @Command -WarningVariable problems
     $run.Log = "$Case\$Name.pml"
     $run
+    if ($problems) { throw "$Name is no good recording. $problems" } # for example because events were lost
     if ($null -eq $run.ExitCode -or ($run.ExitCode -eq 0) -eq ($Name -like 'bad*')) {
-        throw "The run $Name of $Case ended with exit code '$($run.ExitCode)', so it is not what it should be."
+        throw "$Name ended with exit code '$($run.ExitCode)', so it is not what it should be."
+    }
+}
+
+function Save-Case([string] $Case, [hashtable] $Command) {
+    $null = New-Item -ItemType Directory "$Logs\$Case"
+    Push-Location -LiteralPath $Command.WorkingDirectory
+    try {
+        Set-World create $Command
+        Save-Run $Case good1 $Command
+        Save-Run $Case good2 $Command
+        Set-World "break-$Case" $Command
+        Save-Run $Case bad1 $Command
+        Set-World repair $Command
+        Save-Run $Case good3 $Command
+        Save-Run $Case control $Command
+    } finally {
+        try { .\world.ps1 -Do remove } catch { Write-Warning "Something of $Case is left behind: $_" }
+        Pop-Location
     }
 }
 
@@ -74,22 +97,16 @@ if (-not (Test-Path -LiteralPath $git.Program)) { & "$apps\build.ps1" }
 $Logs = (New-Item -ItemType Directory $Logs).FullName
 
 foreach ($case in $cases.Keys) {
-    $command = $cases[$case]
-    $null = New-Item -ItemType Directory "$Logs\$case"
-    Push-Location -LiteralPath $command.WorkingDirectory
-    try {
-        .\world.ps1 -Do create
-        # Windows examines a new program at its first start, and Python and Git create some files only then.
-        & $command.Program $command.Arguments | Out-Null
-        Save-Run $case good1 $command
-        Save-Run $case good2 $command
-        .\world.ps1 -Do "break-$case"
-        Save-Run $case bad1 $command
-        .\world.ps1 -Do repair
-        Save-Run $case good3 $command
-        Save-Run $case control $command
-    } finally {
-        try { .\world.ps1 -Do remove } catch { Write-Warning "Something of $case is left behind: $_" }
-        Pop-Location
+    foreach ($attempt in 'first', 'second') {
+        try {
+            Save-Case $case $cases[$case]
+            break
+        } catch {
+            # evaluate.py looks for the plain name, so only valid recordings may have it.
+            Rename-Item -LiteralPath "$Logs\$case" "$case-$attempt-attempt"
+            if ($attempt -eq 'second') { throw }
+            # From the beginning, because a run can leave something behind that the next one finds.
+            Write-Warning "$case is recorded once more: $_"
+        }
     }
 }

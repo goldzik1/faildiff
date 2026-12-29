@@ -9,7 +9,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$libraries = Join-Path $PSScriptRoot 'build\python\DLLs'
+$python = Join-Path $PSScriptRoot 'build\python'
+# For the missing DLL. Python lists the folder DLLs, so the file must not stay there under another name.
+$aside = Join-Path $PSScriptRoot 'build'
 $git = Join-Path $PSScriptRoot 'build\git\cmd\git.exe'
 # It is outside of the repository of faildiff, so that no command can reach that one by mistake.
 $repository = Join-Path $env:LOCALAPPDATA 'FaildiffTestRepository'
@@ -27,10 +29,18 @@ function New-Repository {
     }
 }
 
-function Repair-Library {
+function Clear-Python {
+    # It keeps what it has compiled. Every case begins without that.
+    Get-ChildItem -LiteralPath "$python\Lib" -Filter '__pycache__' -Directory -Recurse | Remove-Item -Recurse -Force
+}
+
+function Move-Library([string] $From, [string] $To) {
     # Its full name depends on who has built this Python.
-    Get-ChildItem -LiteralPath $libraries -Filter 'libcrypto-3*.disabled' |
-        Rename-Item -NewName { $_.Name -replace '\.disabled$' }
+    Get-ChildItem -LiteralPath $From -Filter 'libcrypto-3*.dll' | Move-Item -Destination $To -Force
+}
+
+function Repair-Library {
+    Move-Library $aside "$python\DLLs"
 }
 
 function Repair-Repository {
@@ -41,13 +51,13 @@ function Repair-Repository {
 
 switch ($Do) {
     'create' {
+        Clear-Python
         Repair-Library
         New-Repository
         Repair-Repository
     }
     'break-python' {
-        Get-ChildItem -LiteralPath $libraries -Filter 'libcrypto-3*.dll' |
-            Rename-Item -NewName { "$($_.Name).disabled" }
+        Move-Library "$python\DLLs" $aside
     }
     'break-git' {
         # Git leaves this file behind when it is killed at the wrong moment.

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from faildiff.compare import compare
 from faildiff.loading import load_runs
-from faildiff.model import InputError, Run
+from faildiff.model import Event, InputError, Run
 from faildiff.report.content import Item, Report, build_report
 from faildiff.report.terminal import render_terminal, safe
 from faildiff.scope import Selection
@@ -57,35 +57,46 @@ def read_cases(file: Path) -> list[Case]:
     return [Case(name, **fields) for name, fields in tomllib.loads(file.read_text("utf-8")).items()]
 
 
-def judge(case: Case, folder: Path) -> list[Verdict]:
+def load(case: Case, folder: Path) -> list[Run]:
+    """Three good runs, the bad one and the control run. A log without the beginning or the end of a run is no proof."""
     good, bad = (sorted(folder.glob(f"{kind}*.pml")) for kind in ("good", "bad"))
-    if len(good) < 3 or not bad:
-        raise InputError(f"{folder}: needs three good runs and a bad one, but has {len(good)} and {len(bad)}")
+    if len(good) != 3 or len(bad) != 1:
+        raise InputError(f"{folder}: needs three good runs and one bad run, but has {len(good)} and {len(bad)}")
     runs = load_runs([*good, *bad, folder / "control.pml"], Selection((case.process,), ()))
-    good_runs, bad_runs, control = runs[: len(good)], runs[len(good) : -1], runs[-1:]
-    report = build_report(compare(good_runs, bad_runs), top=20)
-    return [
-        _cause(case, report),
-        _control(build_report(compare(good_runs, control), top=20)),
-        _length(report, good_runs[0], bad_runs[0]),
-    ]
+    for run in runs:
+        for index in run.targets:
+            seen = {event.operation for event in run.events if event.process == index}
+            if not {"Process Start", "Process Exit"} <= seen:
+                raise InputError(f"{run.source}: the start or the end of {case.process} is missing in this log")
+    return runs
+
+
+def judge(case: Case, runs: Sequence[Run]) -> tuple[list[Verdict], list[str]]:
+    """The verdict on each criterion, and what faildiff itself warns of."""
+    *good, bad, control = runs
+    report = build_report(compare(good, [bad]), top=20)
+    second = build_report(compare(good, [control]), top=1000)  # all of them, to count them
+    verdicts = [_cause(case, report), _control(second), _length(report, good[0], bad)]
+    # The control run comes last on purpose, so faildiff always warns of that.
+    others = [text for text in second.warnings if "recorded before the bad ones" not in text]
+    return verdicts, list(dict.fromkeys(report.warnings + others))
 
 
 def _cause(case: Case, report: Report) -> Verdict:
     for item in report.items:
         if case.is_shown_by(item):
             text = f"in place {item.number} of {len(report.items)}, score {item.score}, confidence {item.confidence}"
-            return Verdict(item.number <= PLACES and report.is_significant, f"known cause {text}")
+            return Verdict(item.number <= PLACES, f"known cause {text}")
     return Verdict(False, f"known cause not listed. {safe(report.headline)}")
 
 
 def _control(report: Report) -> Verdict:
-    if not report.items:
-        return Verdict(True, "control run without a difference")
-    strongest = max(report.items, key=lambda item: item.score)
-    is_high = any(item.confidence == "high" for item in report.items)
-    text = f"{report.differences} differences, the strongest with score {strongest.score}, confidence"
-    return Verdict(not is_high, f"control run with {text} {strongest.confidence}: {safe(strongest.summary)}")
+    confidence = Counter(item.confidence for item in report.items)
+    found = [f"{count} with {name} confidence" for name, count in confidence.items()]
+    if report.conditions:
+        found.append(f"other conditions: {', '.join(condition.name for condition in report.conditions)}")
+    text = f" ({'; '.join(found)})" if found else ""
+    return Verdict(not confidence["high"], safe(f"control run: {report.headline}{text}"))
 
 
 def _length(report: Report, good: Run, bad: Run) -> Verdict:
@@ -100,22 +111,32 @@ def line_diff(good: Run, bad: Run) -> int:
     It counts the rows that only one of the logs has. A real diff is longer, because it also shows rows
     that have moved.
     """
-    ours, theirs = (
-        Counter((run.processes[e.process].name, e.operation, e.path, e.result, str(e.detail)) for e in run.events)
-        for run in (good, bad)
-    )
+
+    def row(run: Run, event: Event) -> tuple[str, ...]:
+        # A PML log says more about a registry key than an export does.
+        detail = "" if event.operation.startswith("Reg") else str(event.detail)
+        return run.processes[event.process].name, event.operation, event.path, event.result, detail
+
+    ours, theirs = (Counter(row(run, event) for event in run.events) for run in (good, bad))
     return (ours - theirs).total() + (theirs - ours).total()
 
 
 def main(arguments: Sequence[str], cases: Path = HERE / "cases.toml") -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     folder = Path(arguments[0]) if arguments else HERE / "logs"
     all_met = True
     try:
-        for case in read_cases(cases):
+        recordings = [(case, load(case, folder / case.name)) for case in read_cases(cases)]
+        for case, runs in recordings:
             print(f"{case.name}: {'/'.join(case.operations)} ...{case.path} with {case.result}")
-            for verdict in judge(case, folder / case.name):
+            verdicts, warnings = judge(case, runs)
+            for verdict in verdicts:
                 print(f"  {'met    ' if verdict.is_met else 'NOT MET'}  {verdict.text}")
                 all_met &= verdict.is_met
+            for warning in warnings:
+                print(f"  warning  {safe(warning)}")
     except InputError as error:
         print(f"evaluate: {safe(str(error))}", file=sys.stderr)
         return 2

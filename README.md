@@ -107,7 +107,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 `-Procmon` is the folder where you have unpacked Process Monitor. A program that the script starts gets
 administrator rights, too. If it should not have them, leave out `-Program` and start it yourself while
-the script waits. The script is new and has been tried only with a stand-in for Process Monitor so far.
+the script waits. The script is new. So far it has only recorded in Windows Sandbox, with Process Monitor 4.21.
 
 By hand it goes like this:
 

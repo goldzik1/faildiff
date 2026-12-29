@@ -23,6 +23,7 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Process Monitor
 ROOT = Path(__file__).parents[1]
 CATEGORIES = "process,file-system,registry,network"
 FOR_ANYBODY = ("#Requires -RunAsAdministrator\n", "")
+FAILURE = "It does not work."  # says the program in the recordings of the validation
 
 
 def changed(script: Path, *changes: tuple[str, str]) -> str:
@@ -132,28 +133,31 @@ def test_console_version(desk: Desk) -> None:
 def test_window_version(desk: Desk) -> None:
     [result] = desk.record({"Log": "good1.pml", "Procmon": str(desk.window), **desk.program("", status=3)})
     assert (result["Log"], result["ExitCode"]) == ("good1.pml", 3)
-    assert desk.calls.read_text("utf-8").splitlines() == [
+    calls = desk.calls.read_text("utf-8").splitlines()
+    assert sorted(calls[:2]) == [  # both run at the same time, so either can be the first one
         f"/AcceptEula /Quiet /Minimized /BackingFile {desk.log}",
         "/AcceptEula /WaitForIdle",
-        "program",
-        "/AcceptEula /Terminate",
     ]
+    assert calls[2:] == ["program", "/AcceptEula /Terminate"]
 
 
 def test_trouble_with_process_monitor(desk: Desk) -> None:
     """A passing error does not matter, and after a lasting one no recording goes on unnoticed."""
     desk.cause_trouble(
-        passing={"session status": 1}, never={"session status": -1}, lossy={"loss": 1}, untidy={"session cleanup": -1}
-    )
-    names = "passing", "never", "lossy", "untidy"
-    passing, never, lossy, untidy = desk.record(*({"Log": f"{name}.pml", **desk.program("")} for name in names))
-    assert passing["Events"] == lossy["Events"] == untidy["Events"] > 100
+        passing={"session status": 1}, never={"session status": -1}, lossy={"loss": 1}, silent={"silence": 1},
+        untidy={"session cleanup": -1},
+    )  # fmt: skip
+    names = "passing", "never", "lossy", "silent", "untidy"
+    passing, never, *others = desk.record(*({"Log": f"{name}.pml", **desk.program("")} for name in names))
+    assert passing["Events"] > 100
+    assert [other["Events"] for other in others] == [passing["Events"]] * 3
     assert "did not begin to record within 2 seconds" in never
     assert desk.printed.count("has lost events, so this log has gaps") == 1
+    assert desk.printed.count("does not say whether it has lost events, so this log may have gaps") == 1
     assert desk.printed.count("could not tidy up: procmonc64.cmd session cleanup failed with exit code 10") == 1
     commands = desk.commands()
-    assert commands.count("session start") == commands.count("session stop") == 4
-    assert commands.count("program") == 3
+    assert commands.count("session start") == commands.count("session stop") == 5
+    assert commands.count("program") == 4
 
 
 def test_recording_that_ends_too_early(desk: Desk) -> None:
@@ -245,12 +249,9 @@ def build_programs(folder: Path) -> None:
         file.touch()
 
 
-def test_recordings_of_the_validation(desk: Desk) -> None:
-    """The runs are in the right order, and in the end the surroundings are healthy and removed.
-
-    A recording that fails is repeated before the next one.
-    """
-    desk.cause_trouble(bad1={"session start": 1})
+def record_validation(desk: Desk, start: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Only the first case, with a small program that fails while something is broken. The second part of the result
+    is what happened to its surroundings and which recordings were started."""
     folder = desk.folder / "validation"
     program = folder / "program"
     build_programs(folder)
@@ -262,25 +263,53 @@ def test_recordings_of_the_validation(desk: Desk) -> None:
         "ascii",
     )
     code = (
-        'class P { static int Main() { string s = "state"; if (!System.IO.File.Exists(s)) return 9;'
-        ' return System.IO.File.ReadAllText(s).StartsWith("break") ? 3 : 0; } }'
+        'class P { static int Main() { if (!System.IO.File.ReadAllText("state").StartsWith("break")) return 0;'
+        f' System.Console.Error.WriteLine("{FAILURE}"); return 3; }} }}'
     )
     compiled = desk.folder.parent / "testapp.exe"  # Add-Type cannot write to a folder with brackets
     make = (
         f"Add-Type -OutputType ConsoleApplication -OutputAssembly '{compiled}' '{code}'; "
         f"Move-Item -Force '{compiled}' '{program}\\build\\testapp.exe'"
     )
-    run = f"powershell.exe -NoProfile -ExecutionPolicy Bypass -File '{folder}\\run.ps1' -Procmon '{desk.console}'"
-    done = powershell(f"{make}; {run}", desk.folder)
-    assert not done.stderr
+    done = powershell(f"{make}; {start.format(script=folder / 'run.ps1', procmon=desk.console)}", desk.folder)
     steps = [line.partition(" --duration")[0] for line in desk.calls.read_text("utf-8").splitlines()]
-    start = f"session start --output {folder}\\logs\\registry\\"
-    assert [step.removeprefix(start) for step in steps if step.startswith(("world", start))] == [
-        "world create", "good1.pml", "good2.pml", "world break-registry", "bad1.pml", "bad1.pml", "world repair",
-        "good3.pml", "control.pml", "world remove",
+    recording = f"session start --output {folder}\\logs\\registry\\"
+    return done, [step.removeprefix(recording) for step in steps if step.startswith(("world", recording))]
+
+
+def recorded(desk: Desk) -> dict[str, int]:
+    """The number of logs in each folder."""
+    return {folder.name: len(list(folder.glob("*.pml"))) for folder in (desk.folder / "validation/logs").iterdir()}
+
+
+def test_recordings_of_the_validation(desk: Desk) -> None:
+    """The runs are in the right order, and in the end the surroundings are healthy and removed.
+
+    If a log has gaps, the whole case is recorded once more, because a run can leave something behind.
+    """
+    desk.cause_trouble(bad1={"loss": 1})
+    start = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File '{script}' -Procmon '{procmon}'"
+    done, steps = record_validation(desk, start)
+    begin = ["world create", "good1.pml", "good2.pml", "world break-registry", "bad1.pml"]
+    assert steps == [*begin, "world remove", *begin, "world repair", "good3.pml", "control.pml", "world remove"]
+    assert done.stderr.splitlines() == [FAILURE] * 2  # of the two recordings, but not of the runs before them
+    text = " ".join(done.stdout.split())
+    assert "registry is recorded once more: bad1 is no good recording. Process Monitor has lost events" in text
+    assert recorded(desk) == {"registry": 5, "registry-first-attempt": 3}
+
+
+def test_validation_that_cannot_be_recorded(desk: Desk) -> None:
+    """It ends after the second attempt and leaves only logs that evaluate.py does not find. All its output may go
+    into a file."""
+    desk.cause_trouble(good3={"session start": -1})
+    done, steps = record_validation(desk, "& '{script}' -Procmon '{procmon}' *>&1 | Out-File -LiteralPath all.txt")
+    assert steps == 2 * [
+        "world create", "good1.pml", "good2.pml", "world break-registry", "bad1.pml", "world repair", "good3.pml",
+        "world remove",
     ]  # fmt: skip
-    assert "registry bad1 is recorded once more" in " ".join(done.stdout.split())
-    assert len(list((folder / "logs" / "registry").glob("*.pml"))) == 5
+    assert done.returncode == 1
+    assert "session start failed with exit code 10" in " ".join(done.stderr.split())
+    assert recorded(desk) == {"registry-first-attempt": 3, "registry-second-attempt": 3}
 
 
 def test_sandbox_of_the_validation(desk: Desk) -> None:

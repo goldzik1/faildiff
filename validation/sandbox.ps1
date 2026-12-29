@@ -44,10 +44,16 @@ function Invoke-InTheSandbox {
     } catch {
         $result = "failed: $_"
     }
-    if (Test-Path C:\faildiff\logs) { Copy-Item C:\faildiff\logs\* C:\logs -Recurse }
+    $isKept = $false
+    try {
+        if (Test-Path C:\faildiff\logs) { Copy-Item C:\faildiff\logs\* C:\logs -Recurse }
+        $isKept = $true
+    } catch {
+        $result = "failed: Some logs are only in C:\faildiff\logs of the sandbox. Copy them before you close it. $_"
+    }
     $null = Stop-Transcript
     Set-Content C:\logs\result.txt $result
-    Stop-Computer -Force
+    if ($isKept) { Stop-Computer -Force }
 }
 
 function New-Share([string] $Folder, [string] $Name, [bool] $ReadOnly) {
@@ -87,14 +93,15 @@ $settings = @(
 $file = Join-Path $Logs 'validation.wsb'
 Set-Content -LiteralPath $file $settings -Encoding UTF8
 $null = [Diagnostics.Process]::Start($sandbox, "`"$file`"")
-'Recording in Windows Sandbox. Its window closes when everything is done.'
+'Recording in Windows Sandbox. Leave its window open. It closes when everything is done, and only then the logs are kept.'
 
 $result = Join-Path $Logs 'result.txt'
 $deadline = (Get-Date).AddMinutes($MinutesToWait)
-while (-not (Test-Path -LiteralPath $result)) {
-    if ((Get-Date) -gt $deadline) { throw "There is no result after $MinutesToWait minutes. Close the sandbox and look into $Logs\transcript.txt." }
+while (-not ($text = Get-Content -Raw -LiteralPath $result -ErrorAction SilentlyContinue)) {
+    if ((Get-Date) -gt $deadline) {
+        throw "There is no result after $MinutesToWait minutes. Look into the sandbox and into $Logs\transcript.txt. Logs that are only in the sandbox are lost when you close it."
+    }
     Start-Sleep -Seconds 1
 }
-$text = Get-Content -Raw -LiteralPath $result
-if ($text -notlike 'finished*') { throw "The recording $text See $Logs\transcript.txt for more." }
+if ($text -notlike 'finished*') { throw "The recording $($text.Trim()) See $Logs\transcript.txt for more." }
 "The logs are in $Logs. Now run: python validation\evaluate.py"

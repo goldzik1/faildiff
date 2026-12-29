@@ -7,9 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from evaluate import HERE, PLACES, SHORTER, main, read_cases
-from programs import LICENSE, acme
-from synth import play
+from evaluate import HERE, PLACES, SHORTER, line_diff, main, read_cases
+from faildiff.loading import load_runs
+from faildiff.scope import Selection
+from programs import LICENSE, SETTINGS, acme
+from synth import Capture, play, script
 
 CASE = """\
 [licence]
@@ -20,13 +22,16 @@ result = "NAME NOT FOUND"
 """
 
 
-def record(folder: Path, *, failure: str = "registry", control: str = "", jobs: int = 300) -> None:
-    """Three good runs, a bad one and one more that should be good."""
+def record(folder: Path, *, control: str = "", jobs: int = 300, without: dict[str, str] | None = None) -> None:
+    """In the order of the validation. `without` says for a log how the operations begin that it does not show."""
     target = folder / "licence"
     target.mkdir()
-    states = {"good1": "", "good2": "", "good3": "", "bad1": failure, "control": control}
+    states = {"good1": "", "good2": "", "bad1": "registry", "good3": "", "control": control}
     for seed, (name, state) in enumerate(states.items(), 1):
-        play(acme, seed, label=f"{name}.pml", failure=state, jobs=jobs).save(target)
+        log = play(acme, seed, label=f"{name}.pml", failure=state, jobs=jobs)
+        if hidden := (without or {}).get(name):
+            log.writer.events = [event for event in log.writer.events if not event.op.startswith(hidden)]
+        log.save(target)
 
 
 def evaluate(folder: Path, path: str = r"\Software\A*\LicenseServer") -> int:
@@ -40,8 +45,9 @@ def test_all_criteria_are_met(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert evaluate(tmp_path) == 0
     text = capsys.readouterr().out
     assert "known cause in place 1 of" in text
-    assert "control run without a difference" in text
+    assert "control run: No difference found.\n" in text
     assert text.count("  met  ") == 3
+    assert "warning" not in text
     assert text.endswith("All criteria are met.\n")
 
 
@@ -51,7 +57,8 @@ def test_nothing_is_glossed_over(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert evaluate(tmp_path, path=r"\Software\Acme\Other") == 1
     text = capsys.readouterr().out
     assert rf"known cause not listed. First significant difference: RegQueryValue {LICENSE}" in text
-    assert "confidence high: CreateFile" in text
+    assert rf"control run: First significant difference: CreateFile {SETTINGS} returns ACCESS DENIED" in text
+    assert "1 with high confidence" in text
     assert text.count("NOT MET") == 3
     assert text.endswith("The validation has failed.\n")
 
@@ -60,7 +67,52 @@ def test_recordings_that_are_missing(tmp_path: Path, capsys: pytest.CaptureFixtu
     record(tmp_path)
     (tmp_path / "licence" / "good2.pml").unlink()
     assert evaluate(tmp_path) == 2
-    assert "needs three good runs and a bad one, but has 2 and 1" in capsys.readouterr().err
+    assert "needs three good runs and one bad run, but has 2 and 1" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("name", "operation"), [("good2", "Process Start"), ("bad1", "Process Exit"), ("control", "Process Exit")]
+)
+def test_log_without_the_start_or_the_end(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str, operation: str
+) -> None:
+    """It is no valid recording, and this is said before anybody has seen a result."""
+    record(tmp_path, jobs=2, without={name: operation})
+    assert evaluate(tmp_path) == 2
+    printed = capsys.readouterr()
+    assert f"{name}.pml: the start or the end of app.exe is missing in this log" in printed.err
+    assert not printed.out
+
+
+@pytest.mark.parametrize("name", ["bad1", "control"])
+def test_warnings_are_shown(tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
+    record(tmp_path, without={name: "Reg"})
+    evaluate(tmp_path)
+    assert f"  warning  no registry events at all in {name}.pml" in capsys.readouterr().out
+
+
+def test_everything_about_the_control_run_is_told(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Also the differences that the report leaves out, because it lists only 20, and that the conditions differ."""
+    (tmp_path / "licence").mkdir()
+    for seed, name in enumerate(("good1", "good2", "bad1", "good3", "control"), 1):
+        result, mode = ("NAME NOT FOUND", "test") if name == "control" else ("SUCCESS", "normal")
+        values = [("RegQueryValue", rf"HKCU\Software\Acme\Option{number}", result) for number in range(35)]
+        log = play(script(*values, environment={"ACME_MODE": mode}), seed, label=f"{name}.pml")
+        log.save(tmp_path / "licence")
+    evaluate(tmp_path)
+    text = capsys.readouterr().out
+    assert "(35 with medium confidence; other conditions: Environment variable ACME_MODE)" in text
+
+
+def test_line_diff_counts_only_what_an_export_shows(tmp_path: Path) -> None:
+    """The runs differ in the length of a read and in the data of a registry value. Only the first of them counts."""
+
+    def run(number: int) -> Capture:
+        registry = ("RegSetValue", r"HKCU\Software\Acme\LastRun", {"Type": "REG_DWORD", "Data": number})
+        return play(script(registry, ("ReadFile", SETTINGS, {"Length": number})), 1, label=f"run{number}.pml")
+
+    good, bad = load_runs([run(number).save(tmp_path) for number in (1, 2)], Selection(("app.exe",), ()))
+    assert line_diff(good, bad) == 2
 
 
 def test_criteria_are_the_ones_in_the_text() -> None:

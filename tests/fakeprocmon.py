@@ -5,7 +5,8 @@ recording. It cannot show that the script works with the real programs.
 
 Its folder has a file "log.pml", the log that it hands out. Each call adds a line to "calls.txt".
 "trouble.json" can say for the name of a log how often a command fails, for example
-{"good1.pml": {"session start": 1}}, and with "loss" that events are lost.
+{"good1.pml": {"session start": 1}}, and with "loss" how often events are lost. -1 means always. With
+"silence" it does not say whether events are lost.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ def _console(folder: Path, arguments: Sequence[str]) -> int:
         if command == "session stop":  # there is nothing to stop, because the recording is over already
             _finish(folder, output)
         return _fail("PMON_INTERNAL_ERROR", 10)
-    data = {"state": "completed", "loss_detected": bool(trouble.get("loss"))}
+    data = {"state": "completed", "loss_detected": None if trouble.get("silence") else bool(trouble.get("loss"))}
     if command == "session start":
         output.write_bytes(_UNFINISHED)
         data["state"] = "starting"
@@ -57,13 +58,14 @@ def _console(folder: Path, arguments: Sequence[str]) -> int:
 
 
 def _trouble(folder: Path, log: str, command: str) -> dict[str, int]:
-    """What goes wrong now. A command with a number above 0 fails so many times, with -1 always."""
+    """What goes wrong now, and one time less is left of it."""
     file = folder / "trouble.json"
     plan: dict[str, dict[str, int]] = json.loads(file.read_text("utf-8")) if file.exists() else {}
     now = dict(plan.get(log, {}))
-    if now.get(command, 0) > 0:
-        plan[log][command] -= 1
-        file.write_text(json.dumps(plan), "utf-8")
+    for name in (command, "loss") if command == "session results" else (command,):
+        if now.get(name, 0) > 0:
+            plan[log][name] -= 1
+            file.write_text(json.dumps(plan), "utf-8")
     return now
 
 

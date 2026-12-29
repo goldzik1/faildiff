@@ -134,6 +134,16 @@ def test_mistakes_are_found_before_anything_starts(desk: Desk) -> None:
     assert not desk.log.exists()
 
 
+def test_brackets_in_a_path_are_no_wildcards(desk: Desk) -> None:
+    """For Get-Command they are, so it would name the program in the other folder."""
+    other = desk.folder.with_name("my logs 1")
+    other.mkdir()
+    for folder, status in (desk.folder, 5), (other, 6):
+        (folder / "tool.cmd").write_text(f"@exit {status}\n", "ascii")
+    [result] = desk.record({"Log": "good1.pml", "Program": str(desk.folder / "tool.cmd")})
+    assert result["ExitCode"] == 5
+
+
 def test_recording_ends_when_the_program_cannot_start(desk: Desk) -> None:
     broken = desk.folder / "broken.exe"
     broken.write_bytes(b"not a program")

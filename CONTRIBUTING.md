@@ -62,6 +62,5 @@ ruff format --check
 
 From time to time, give `scripts/portable.py` a newer Python: its version and the SHA-256 of the file on python.org.
 
-Before the first upload, PyPI has to know this repository. Log in there, open *Publishing* in the account settings and
-add a pending publisher: project `faildiff`, owner `goldzik1`, repository `faildiff`, workflow `publish.yml`,
+PyPI knows this repository as a trusted publisher: owner `goldzik1`, repository `faildiff`, workflow `publish.yml`,
 environment `pypi`. No password or token is stored anywhere.

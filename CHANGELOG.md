@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.1 (not released yet)
+
+faildiff is on [PyPI](https://pypi.org/project/faildiff/) now:
+
+```console
+pipx install faildiff
+```
+
+Without Python, download `faildiff-0.2.1-windows.zip` below, unpack it, open a console in its folder and type
+`.\faildiff demo`.
+
+Repaired:
+
+- The page on PyPI shows the picture, and its links to the documentation work.
+
 ## 0.2.0 (2026-12-29)
 
 You suspect a file, but the report does not show it? Now you can ask what became of it.

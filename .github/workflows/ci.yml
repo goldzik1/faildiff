@@ -71,6 +71,11 @@ jobs:
           persist-credentials: false
       - run: pipx run build
       - run: pipx run twine check --strict dist/*
+      - name: Every link of the README works on PyPI, too
+        run: |
+          unzip -p dist/*.whl "*/METADATA" > metadata.txt
+          grep -q "^Description-Content-Type: text/markdown" metadata.txt
+          if grep -nP '\]\((?!https:|#)|HFPR_VERSION' metadata.txt; then exit 1; fi
       # What a user does: install the package, not the repository, and run it somewhere else.
       - run: pipx install dist/*.whl
       - run: |

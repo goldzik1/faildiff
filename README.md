@@ -1,6 +1,7 @@
 # faildiff
 
 [![CI](https://github.com/goldzik1/faildiff/actions/workflows/ci.yml/badge.svg)](https://github.com/goldzik1/faildiff/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/faildiff)](https://pypi.org/project/faildiff/)
 
 **`git diff` for runs of the same program on Windows.** It works in one run and fails in the next. What is different?
 
@@ -28,11 +29,11 @@ say `faildiff`: write `.\faildiff` instead, or add the folder to PATH.
 **With Python 3.11 or newer** and [pipx](https://pipx.pypa.io):
 
 ```console
-pipx install https://github.com/goldzik1/faildiff/releases/download/v0.2.0/faildiff-0.2.0-py3-none-any.whl
+pipx install faildiff
 faildiff demo
 ```
 
-With [uv](https://docs.astral.sh/uv/) it runs without being installed: `uvx --from`, the same address, `faildiff demo`.
+With [uv](https://docs.astral.sh/uv/) it runs without being installed: `uvx faildiff demo`.
 
 `faildiff demo` needs no recording and no administrator rights. It compares four small logs that come with faildiff:
 

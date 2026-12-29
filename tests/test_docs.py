@@ -29,6 +29,7 @@ from faildiff.ranking import (
 from faildiff.report.content import BadRun, Item, NoiseSummary, Report, RunEnd, Side, Split
 from faildiff.report.context import Line
 from faildiff.timeline import CAUTION
+from notes import notes_of
 from programs import record_example
 
 ROOT = Path(__file__).parents[1]
@@ -53,6 +54,15 @@ def test_version_is_the_same_everywhere() -> None:
     assert {file or tag for file, tag in named} == {__version__}
     sections = re.findall(r"^## (\S+)", (ROOT / "CHANGELOG.md").read_text("utf-8"), re.MULTILINE)
     assert __version__ in sections[:2]
+
+
+def test_notes_of_a_release_have_whole_paragraphs() -> None:
+    """The page of a release shows every line break. The code must stay as it is."""
+    new = "One long\nline.\n\n```console\na\nb\n```\n\n- first\n  item\n- second"
+    text = f"# Changelog\n\n## 2.0 (now)\n\n{new}\n\n## 1.0\n\nOld.\n"
+    assert notes_of("2.0", text) == "One long line.\n\n```console\na\nb\n```\n\n- first item\n- second"
+    assert (notes_of("1.0", text), notes_of("3.0", text)) == ("Old.", "")
+    assert notes_of(__version__, (ROOT / "CHANGELOG.md").read_text("utf-8"))
 
 
 def test_example_logs_are_the_synthetic_ones(tmp_path: Path) -> None:

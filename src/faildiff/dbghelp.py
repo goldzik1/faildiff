@@ -12,6 +12,7 @@ from collections.abc import Callable, Collection
 from ctypes import POINTER, Structure, byref, c_int, c_ubyte, c_uint32, c_uint64, c_void_p, c_wchar, c_wchar_p, sizeof
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 
 from .model import InputError
 
@@ -32,6 +33,7 @@ _SESSION = 0xFA11D1FF  # dbghelp wants a process handle, but any number does
 _BASE = 1 << 32  # where the module is said to lie in memory
 _DEBUG_SYMBOLS = (3, 7)  # SymPdb and SymDia
 _LONGEST_NAME = 2000  # MAX_SYM_NAME
+_ONE_THREAD = Lock()  # dbghelp crashes when two of them use it at a time
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,15 +76,16 @@ class DbgHelp:
 
     def read(self, path: Path, size: int, addresses: Collection[int]) -> Pdb | None:
         """Look up some RVAs. `size` is that of the module in memory. None means that this is no readable PDB file."""
-        try:
-            if not self._library.SymInitializeW(_SESSION, _NO_SEARCH_PATH, False):
-                return None
+        with _ONE_THREAD:
             try:
-                return self._read(str(path.absolute()), size, addresses)
-            finally:
-                self._library.SymCleanup(_SESSION)
-        except OSError:  # ctypes reports a crash inside of the DLL like this
-            return None
+                if not self._library.SymInitializeW(_SESSION, _NO_SEARCH_PATH, False):
+                    return None
+                try:
+                    return self._read(str(path.absolute()), size, addresses)
+                finally:
+                    self._library.SymCleanup(_SESSION)
+            except OSError:  # ctypes reports a crash inside of the DLL like this
+                return None
 
     def _read(self, path: str, size: int, addresses: Collection[int]) -> Pdb | None:
         module = _Module(sizeof(_Module))

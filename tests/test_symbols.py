@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 from collections.abc import Collection
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -610,3 +611,14 @@ def test_folder_that_is_called_like_a_variable(tiny: Path, tmp_path: Path, monke
     assert dbghelp.read(folder / "tiny.pdb", build.size, calls.values()) is None
     monkeypatch.delenv("FAILDIFF_TEST")
     assert dbghelp.read(folder / "tiny.pdb", build.size, calls.values())
+
+
+@only_on_windows
+def test_several_threads(tiny: Path) -> None:
+    """dbghelp.dll is made for one thread at a time. With two it crashes, or finds nothing."""
+    build, calls = calls_of(tiny)
+    dbghelp = DbgHelp()
+    with ThreadPoolExecutor(3) as pool:
+        found = list(pool.map(lambda _: dbghelp.read(tiny / "tiny.pdb", build.size, calls.values()), range(12)))
+    assert found[0]
+    assert found == found[:1] * 12

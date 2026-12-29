@@ -405,8 +405,7 @@ class _Events:
         """Count the events of all processes. Only the end of a process is decoded, for its exit code."""
         overview = Overview(run)
         for head in self._heads():
-            if not overview.begin_time:
-                overview.begin_time = _HEAD.unpack_from(self._data, head.offset)[7]
+            overview.begin_time = overview.begin_time or head.time
             overview.operations[head.process, _OPERATIONS.get(head.operation, "")] += 1
             if head.operation == _PROCESS_EXIT:
                 event = self._ask(head.offset)
@@ -424,11 +423,7 @@ class _Events:
         """Why an event is left out, if that is certain without its path and Detail."""
         key = operation, result
         if (reason := self._reasons.get(key)) is None:
-            group, kind = operation
-            try:
-                name = EventClassOperation[EventClass(group)](kind).csv_name
-            except _DECODE_ERRORS:  # nobody knows this operation
-                name = ""
+            name = _OPERATIONS.get(operation, "")
             reason = self._reasons[key] = background_reason(name, "", self._result(result), None)
         return reason
 

@@ -50,7 +50,7 @@ ruff format --check
 | `src/faildiff/report` | `content.py` turns a comparison into sentences and fields, and one module for each format shows them. |
 | `tests` | One file for each topic, named after what a user would notice. |
 | `validation` | Failures with a known cause, recorded with Process Monitor, and the scripts to repeat that. |
-| `scripts` | `measure.py` measures time and memory, `portable.py` makes the ZIP file with Python. |
+| `scripts` | `measure.py` measures time and memory, `portable.py` makes the ZIP file with Python, `notes.py` takes the notes of a release from `CHANGELOG.md`. |
 
 ## Releases
 

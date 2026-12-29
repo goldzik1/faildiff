@@ -38,11 +38,11 @@ jobs:
       fail-fast: false
       matrix:
         system: [windows]
-        python: ["3.11", "3.12", "3.13", "3.14"]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
           - { system: ubuntu, python: "3.11" }
-          - { system: ubuntu, python: "3.14" }
-          - { system: macos, python: "3.14" }
+          - { system: ubuntu, python: "3.15" }
+          - { system: macos, python: "3.15" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,3 +75,13 @@ jobs:
       - run: |
           cd "$RUNNER_TEMP"
           faildiff --version
+          faildiff demo --html report.html --json report.json
+          test -s report.html -a -s report.json
+      - name: The ZIP file for computers without Python
+        if: matrix.system == 'windows'
+        shell: pwsh
+        run: |
+          python scripts/portable.py (Get-Item dist/*.whl)
+          Expand-Archive dist/*-windows.zip "$env:RUNNER_TEMP/a folder"
+          & (Get-Item "$env:RUNNER_TEMP/a folder/*/faildiff.cmd") demo
+          exit $LASTEXITCODE

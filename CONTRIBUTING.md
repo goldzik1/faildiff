@@ -50,13 +50,16 @@ ruff format --check
 | `src/faildiff/report` | `content.py` turns a comparison into sentences and fields, and one module for each format shows them. |
 | `tests` | One file for each topic, named after what a user would notice. |
 | `validation` | Failures with a known cause, recorded with Process Monitor, and the scripts to repeat that. |
+| `scripts` | `measure.py` measures time and memory, `portable.py` makes the ZIP file with Python. |
 
 ## Releases
 
 1. Set the version in `src/faildiff/__init__.py` and write its section in `CHANGELOG.md`.
-2. Push a tag with the same number, such as `v0.1.0`. The workflow *Release* builds the package and makes the release
-   on GitHub.
+2. Push a tag with the same number, such as `v0.1.0`. The workflow *Release* builds the package and the ZIP file with
+   Python, and makes the release on GitHub.
 3. Start the workflow *Publish on PyPI* by hand with this tag. It uploads the files of the release.
+
+From time to time, give `scripts/portable.py` a newer Python: its version and the SHA-256 of the file on python.org.
 
 Before the first upload, PyPI has to know this repository. Log in there, open *Publishing* in the account settings and
 add a pending publisher: project `faildiff`, owner `goldzik1`, repository `faildiff`, workflow `publish.yml`,

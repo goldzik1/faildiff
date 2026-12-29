@@ -1,4 +1,5 @@
-# Pushing a tag such as v0.1.0 makes a release on GitHub with the package. pipx can install it from there.
+# Pushing a tag such as v0.1.0 makes a release on GitHub with the package, which pipx can install from there, and with a
+# ZIP file for Windows that needs no Python.
 name: Release
 
 on:
@@ -32,8 +33,34 @@ jobs:
             notes.md
           if-no-files-found: error
 
-  release:
+  portable:
     needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - run: |
+          python scripts/portable.py (Get-Item dist/*.whl)
+          Expand-Archive dist/*-windows.zip "$env:RUNNER_TEMP/a folder"
+          & (Get-Item "$env:RUNNER_TEMP/a folder/*/faildiff.cmd") demo
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portable
+          path: dist/*-windows.zip
+          if-no-files-found: error
+
+  release:
+    needs: [build, portable]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -43,6 +70,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: portable
+          path: dist
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*

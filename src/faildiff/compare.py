@@ -128,9 +128,9 @@ def _calibrate(good: Sequence[Prepared]) -> tuple[list[Fold], Baseline]:
     folds: list[Fold] = []
     habits: Counter[Habit] = Counter()
     for i, run in enumerate(good if len(good) > 1 else ()):
-        check = analyse([*good[:i], *good[i + 1 :]], [run])
-        folds.append(_fold(run.label, check))
-        habits.update({habit for difference in check.differences for habit in habits_of(check.lens, difference)})
+        fold, shown = _fold([*good[:i], *good[i + 1 :]], run)
+        folds.append(fold)
+        habits.update(shown)
     baseline = Baseline(
         habits=habits,
         strongest=max((fold.strongest for fold in folds), default=0),
@@ -140,10 +140,13 @@ def _calibrate(good: Sequence[Prepared]) -> tuple[list[Fold], Baseline]:
     return folds, baseline
 
 
-def _fold(label: str, check: Analysis) -> Fold:
+def _fold(others: Sequence[Prepared], run: Prepared) -> tuple[Fold, set[Habit]]:
+    """Only the numbers and habits are kept. The analysis itself takes a lot of memory."""
+    check = analyse(others, [run])
     kinds = Counter(difference.kind.value for difference in check.differences)
     strongest = max((entry.score.total for entry in check.entries), default=0)
-    return Fold(label, kinds.total(), strongest, check.timeline.parted, dict(sorted(kinds.items())))
+    habits = {habit for difference in check.differences for habit in habits_of(check.lens, difference)}
+    return Fold(run.label, kinds.total(), strongest, check.timeline.parted, dict(sorted(kinds.items()))), habits
 
 
 def _drop_undecoded_operations(runs: Sequence[Run]) -> tuple[list[Run], list[str]]:

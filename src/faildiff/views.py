@@ -25,9 +25,9 @@ class Facts:
     first: int
     is_bookkeeping: bool
     spots: list[Spot] = field(default_factory=list)  # more than one when several paths or processes share the key
-    results: dict[str, int] = field(default_factory=dict)  # result -> first event with it
+    results: Mapping[str, int] = field(default_factory=dict)  # result -> first event with it
     fields: dict[str, dict[str, int]] = field(default_factory=dict)  # field -> value -> first event with it
-    callers: set[str] = field(default_factory=set)
+    callers: frozenset[str] = frozenset()
     names: dict[str, None] = field(default_factory=dict)  # paths behind the key, more than one only for patterns
     requests: int = 0
 
@@ -39,7 +39,7 @@ class Facts:
     @property
     def outcomes(self) -> tuple[str, ...] | None:
         """How the operation ended each time, in order."""
-        return tuple(self.spot.outcomes) if self.spot else None
+        return self.spot.outcomes if self.spot else None
 
     def turn_of(self, request: int) -> tuple[int, int]:
         """(2, 3): it is the second request for its path, and the run had asked for three paths twice by then."""
@@ -156,8 +156,7 @@ class View:
             found.requests += len(spot.requests)
             found.is_bookkeeping &= spot.is_bookkeeping
             found.names[self.run.events[spot.first].path] = None
-            for result, position in spot.results.items():
-                found.results[result] = min(position, found.results.get(result, position))
+            found.results = _first_events(found.results, spot.results) if found.results else spot.results
             for name, recorded in spot.fields.items():
                 values, folder, last = found.fields.setdefault(name, {}), "", -1
                 for masked, position in recorded.items():
@@ -165,7 +164,7 @@ class View:
                         folder, last = self._listed_folder(key, name, spot, position), position
                     value = self._value(masked, folder, lens)
                     values[value] = min(position, values.get(value, position))
-            found.callers |= spot.callers
+            found.callers = found.callers | spot.callers if found.callers else spot.callers
         for key, spot in zip(self.keys, self.prepared.spots):
             if spot.is_blank:
                 facts[key].fields.clear()
@@ -174,21 +173,40 @@ class View:
         return facts
 
 
-class Lens:
-    """Constants, name patterns and process roles for one set of good and bad runs."""
+def _first_events(a: Mapping[str, int], b: Mapping[str, int]) -> dict[str, int]:
+    return {result: min(events[result] for events in (a, b) if result in events) for result in {**a, **b}}
+
+
+class _Forms:
+    """Turns masked texts into keys, with the constants and name patterns of one set of runs."""
 
     def __init__(self, good: Sequence[Prepared], bad: Sequence[Prepared]):
-        # One good run cannot say which literals vary and which work moves, so the bad run has to help.
+        # One good run cannot say which literals vary, so the bad run has to help.
         self._constants = constants(run.literals for run in (good if len(good) > 1 else [*good, *bad]))
         if len(good) > 1:
             # Patterns of temporary names are learned more precisely than the fixed rule could mask them.
             self._constants |= {name for run in (*good, *bad) for name in run.temporary}
         self.patterns = NamePatterns([{render(spot.path, self._constants) for spot in run.spots} for run in good])
         self._known: dict[Masked, str] = {}  # the runs have most of their paths and values in common
-        self.table = RoleTable(self.general_form)
+
+    def __call__(self, masked: Masked) -> str:
+        known = self._known.get(masked)
+        if known is None:
+            known = self._known[masked] = self.patterns(render(masked, self._constants))
+        return known
+
+
+class Lens:
+    """Constants, name patterns and process roles for one set of good and bad runs."""
+
+    def __init__(self, good: Sequence[Prepared], bad: Sequence[Prepared]):
+        self.general_form = _Forms(good, bad)
+        self.patterns = self.general_form.patterns
+        self.table = RoleTable(self.general_form)  # not of the lens itself: such a circle keeps its memory for long
         self.good = [View(run, self) for run in good]
         self.bad = [View(run, self) for run in bad]
         views = (*self.good, *self.bad)
+        # One good run cannot say which work moves either.
         if pools := Pools(self.roles, [view.work(self) for view in (self.good if len(good) > 1 else views)]):
             for view in views:
                 view.share_work(pools, self)
@@ -242,12 +260,6 @@ class Lens:
     def is_ranked(self, key: Key) -> bool:
         """Compared, and not one of the things that Windows does for itself."""
         return self.is_compared(key) and key not in self._bookkeeping
-
-    def general_form(self, masked: Masked) -> str:
-        known = self._known.get(masked)
-        if known is None:
-            known = self._known[masked] = self.patterns(render(masked, self._constants))
-        return known
 
     def _typicality(self, view: View) -> float:
         return sum(self.seen[key] for key in view.facts) / max(1, len(view.facts))

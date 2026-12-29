@@ -42,12 +42,12 @@ class Spot:
     is_bookkeeping: bool
     requests: array[int] = field(default_factory=lambda: array("i"))
     results: dict[str, int] = field(default_factory=dict)  # result -> first request with it
-    outcomes: list[str] = field(default_factory=list)  # in order, repetitions collapsed
-    turns: list[int] = field(default_factory=list)  # the request that began each of the outcomes
+    outcomes: tuple[str, ...] = ()  # in order, repetitions collapsed
+    turns: tuple[int, ...] = ()  # the request that began each of the outcomes
     fields: dict[str, dict[Masked, int]] = field(default_factory=dict)  # field -> value -> first request with it
-    crowded: set[str] = field(default_factory=set)  # fields with too many values
+    crowded: frozenset[str] = frozenset()  # fields with too many values
     is_blank: bool = False  # the log lacks the Detail of a request that succeeded, so nobody knows all the values
-    callers: set[str] = field(default_factory=set)
+    callers: frozenset[str] = frozenset()
 
     @property
     def first(self) -> int:
@@ -67,15 +67,15 @@ class Spot:
         self.results.setdefault(result, position)
         end = outcome(result)
         if end and len(self.outcomes) <= _MAX_OUTCOMES and (not self.outcomes or self.outcomes[-1] != end):
-            self.outcomes.append(end)
-            self.turns.append(position)
+            self.outcomes += (end,)
+            self.turns += (position,)
 
     def note(self, name: str, value: Masked, position: int) -> None:
         values = self.fields.setdefault(name, {})
         if len(values) < _MAX_VALUES.get(name, _DEFAULT_MAX_VALUES):
             values.setdefault(value, position)
         elif value not in values:
-            self.crowded.add(name)
+            self.crowded |= {name}
 
 
 @dataclass(slots=True)
@@ -184,6 +184,7 @@ class Prepared:
     def _collect_spots(self) -> None:
         numbers: dict[tuple[int, str, str], int] = {}
         known: dict[tuple[int, str, str, int], int] = {}  # a request with the very same Detail -> its spot
+        alone: dict[str, frozenset[str]] = {}  # most spots have one caller, so they can share these
         listings = _Listings()
         for position, event in enumerate(self.run.events):
             operation, result = self.request_at(position)
@@ -206,8 +207,8 @@ class Prepared:
                 spot.is_blank |= outcome(result) == "SUCCESS"
             if spot.is_bookkeeping:
                 spot.is_bookkeeping = is_bookkeeping(event.path, event.caller)
-            if event.caller.key:
-                spot.callers.add(event.caller.key)
+            if (caller := event.caller.key) and caller not in spot.callers:
+                spot.callers = spot.callers | {caller} if spot.callers else alone.setdefault(caller, frozenset({caller}))
             if event.detail and event.detail.get(LAST_CHANGE) and not spot.is_bookkeeping:
                 self.dated.setdefault(spot.path, position)
             if is_new:  # otherwise the spot has all these values already

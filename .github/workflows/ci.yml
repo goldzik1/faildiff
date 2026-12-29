@@ -75,7 +75,7 @@ jobs:
       - run: |
           cd "$RUNNER_TEMP"
           faildiff --version
-          faildiff demo --html report.html --json report.json
+          faildiff demo --html report.html --json report.json --markdown "$GITHUB_STEP_SUMMARY"
           test -s report.html -a -s report.json
       - name: The ZIP file for computers without Python
         if: matrix.system == 'windows'

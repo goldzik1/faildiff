@@ -11,17 +11,32 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dynamic = ["version"]
 dependencies = ["procmon-parser>=0.4,<0.5"]
-keywords = ["procmon", "process-monitor", "diff", "debugging", "reverse-engineering"]
+keywords = [
+    "procmon", "process-monitor", "sysinternals", "windows", "diff", "debugging", "troubleshooting",
+    "reverse-engineering", "malware-analysis",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
     "Operating System :: Microsoft :: Windows",
-    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Security",
     "Topic :: Software Development :: Debuggers",
+    "Topic :: System :: Monitoring",
     "Typing :: Typed",
 ]
 
 [project.urls]
+Changelog = "https://github.com/goldzik1/faildiff/blob/main/CHANGELOG.md"
 Repository = "https://github.com/goldzik1/faildiff"
 Issues = "https://github.com/goldzik1/faildiff/issues"
 

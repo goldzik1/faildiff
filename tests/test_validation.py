@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import resample
 from evaluate import HERE, PLACES, SHORTER, line_diff, main, read_cases
 from faildiff.loading import load_runs
 from faildiff.scope import Selection
@@ -113,6 +114,21 @@ def test_line_diff_counts_only_what_an_export_shows(tmp_path: Path) -> None:
 
     good, bad = load_runs([run(number).save(tmp_path) for number in (1, 2)], Selection(("app.exe",), ()))
     assert line_diff(good, bad) == 2
+
+
+def test_other_combinations_of_the_same_logs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    record(tmp_path, jobs=20)
+    evaluate(tmp_path)
+    capsys.readouterr()
+    assert resample.main([str(tmp_path)], tmp_path / "cases.toml", count=3) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "app.exe",
+        "  3 times a good run with three others",
+        "    a difference with high confidence: 0, no difference at all: 3",
+        "    called significant: 0",
+        "  3 times the bad run of licence with three good ones",
+        "    known cause in place 1 with high confidence: 3",
+    ]
 
 
 def test_criteria_are_the_ones_in_the_text() -> None:

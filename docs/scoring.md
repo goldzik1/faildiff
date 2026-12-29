@@ -217,4 +217,15 @@ taken for noise and appears nowhere.
   confidence was written with this log at hand, so it is no independent test either. The log is
   `LogFileUTC64Process` from the test files of
   [procmon-parser](https://github.com/eronnen/procmon-parser).
-- Runs with known failures of real programs have not been measured yet.
+- Five failures with a known cause were recorded with Process Monitor on a fresh Windows, three of a test
+  program and one each of Python and Git: [validation](../validation/README.md). The known cause was in
+  place 1 three times, in place 2 with Git and in place 4 with Python. It had high confidence except with
+  Python, where it had medium. The points and rules on this page were fixed before the first recording and
+  have not been changed since.
+- The same logs in other combinations, chosen at random, show how often there is a false alarm. In 200
+  comparisons of a good run of the test program with three others, all from the same 12 recordings, no
+  difference had high confidence, and in 33 the strongest one had medium. 27 of these were a registry key
+  that Windows had created in between.
+- Not measured yet: failures that come only now and then, failures of the network, large programs, other
+  versions and accounts, logs from different computers, and good and bad runs that are more than a few
+  minutes apart.

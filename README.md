@@ -73,12 +73,27 @@ a noise check follow.
 
 ## State of the project
 
-This is an early version. The engine runs and has tests, but only on synthetic logs. It has not yet
-been measured on real programs with known failures, so there are no success rates to quote here. That
-comes next: [validation](validation/README.md) has a test program, scripts and criteria that are fixed
-in advance. If faildiff points at the wrong place in your logs, please
-[open an issue](https://github.com/goldzik1/faildiff/issues) and describe what it should have found. An
-HTML report is planned.
+This is an early version. It has passed its first [validation](validation/README.md) on real logs: five
+failures with a known cause, recorded with Process Monitor on a fresh Windows. The criteria were fixed
+before the first recording.
+
+| What is broken | Known cause: place in the ranking | Lines of the report | Lines of a line diff |
+| --- | ---: | ---: | ---: |
+| Test program: a registry value is missing | 1 | 77 | 4,698 |
+| Test program: access to the settings file is denied | 1 | 63 | 3,704 |
+| Test program: a DLL is missing | 1 | 78 | 5,328 |
+| Python: a DLL of OpenSSL is missing | 4 | 59 | 768 |
+| Git: a lock file is left over, as from a killed Git | 2 | 52 | 1,872 |
+
+In all five cases the first sentence of the report names what is broken. For Python and Git this sentence is
+about an earlier request for the same file, so the expected request comes only in place 4 and in place 2. The
+line diff is already a short one: it has only the events of the program, without time and PID.
+
+Five failures of small programs that fail every time are not enough for a success rate. False alarms happen,
+too: 12 good runs of the test program were compared in 200 random combinations, one with three others, and
+faildiff called a difference significant 33 times, always with medium confidence and never with high. If it
+points at the wrong place in your logs, please [open an issue](https://github.com/goldzik1/faildiff/issues)
+and describe what it should have found. An HTML report is planned.
 
 ## Try it
 

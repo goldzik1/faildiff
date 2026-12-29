@@ -13,6 +13,7 @@ import pytest
 from desk import ROOT, SCRIPT, Desk
 from faildiff import record
 from faildiff.cli import main
+from synth import Capture
 
 on_windows = pytest.mark.skipif(sys.platform != "win32", reason="Process Monitor runs on Windows only")
 
@@ -155,6 +156,28 @@ def test_ctrl_c_when_process_monitor_does_not_answer(desk: Desk) -> None:
     done = desk.faildiff("record", "good1.pml", "--procmon", str(desk.console), "--", sys.executable, "-B", str(file))
     assert done.returncode == 2
     assert "Warning: The recording was interrupted, and Process Monitor may still be running: " in done.stderr
+
+
+@on_windows
+def test_ctrl_c_ends_a_hunt_with_a_report(desk: Desk) -> None:
+    """The second run fails, and somebody presses the keys during the third one."""
+    file = desk.write_program(
+        "import ctypes\nruns = open('calls.txt').read().split().count('program')\n"
+        "if runs == 3:\n    ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, 0)\n    time.sleep(60)\n"
+        "sys.exit(runs - 1)"
+    )
+    log = Capture(1)
+    log.start(sys.executable, f'-B "{file}"').main.do("CreateFile", r"C:\Acme\a.txt")
+    (desk.folder / "log.pml").write_bytes(log.to_bytes())
+    options = "--failures", "2", "--procmon", str(desk.console)
+    done = desk.faildiff("catch", "hunt", *options, "--", sys.executable, "-B", str(file))
+    progress, remark, notice, headline, *_ = done.stdout.split("\n\n")
+    assert progress.splitlines()[2:] == ["run 3: interrupted, so its log is not used"]
+    assert remark == "Only 1 failure instead of 2 in 3 runs, so faildiff compares what there is."
+    assert notice.startswith("The logs of 1 good run and 1 bad run are in hunt. ")
+    assert headline.startswith("No difference found"), "it was the same log"
+    assert done.returncode == 0
+    assert {path.name for path in (desk.folder / "hunt").iterdir()} == {"good1.pml", "bad2.pml"}
 
 
 @on_windows

@@ -372,6 +372,8 @@ def start_sandbox(desk: Desk, options: str, logs: Path) -> subprocess.CompletedP
         ("-Round more -Rehearse", "more/rehearsal", "-Round more -Rehearse", "ended as they should"),
         ("-Round more -Case busy, race -Logs trial", "../trial", "-Round more -Case busy,race",
          "python validation\\more\\look.py"),
+        ("-Round more -Rehearse -Case 'busy, race'", "more/rehearsal", "-Round more -Rehearse -Case busy,race",
+         "The rehearsal runs in Windows Sandbox."),
     ],
 )  # fmt: skip
 def test_sandbox_of_the_second_round(desk: Desk, options: str, logs: str, command: str, advice: str) -> None:
@@ -385,6 +387,52 @@ def test_sandbox_of_the_second_round(desk: Desk, options: str, logs: str, comman
     assert advice.format(logs=target) in " ".join(done.stdout.split())
     settings = ElementTree.parse(target / "validation.wsb").getroot()
     assert (settings.findtext("LogonCommand/Command") or "").endswith(f'-Tool "procmonc64.cmd" {command}')
+
+
+# In place of run.ps1. It says what it was given and leaves a log when it should.
+INSIDE = """\
+[CmdletBinding()]
+param([string] $Procmon, [string] $Logs, [switch] $Rehearse, [string[]] $Case)
+foreach ($file in 'scripts\\record.ps1', 'procmon\\tool.exe', {needed}) {{
+    if (-not (Test-Path "Box:\\faildiff\\$file")) {{ throw "$file is missing." }}
+}}
+if (Test-Path Box:\\faildiff\\validation\\more\\logs) {{ throw 'The old logs are there, too.' }}
+"given: $($PSBoundParameters.GetEnumerator() | Sort-Object Key | ForEach-Object {{ "$($_.Key)=$($_.Value)" }})"
+if ($Logs) {{ $null = New-Item -Force "$Logs\\busy\\good1.pml" }}
+"""
+
+
+@pytest.mark.parametrize(
+    ("options", "given"),
+    [
+        ("", r"Logs=Box:\faildiff\logs Procmon=Box:\faildiff\procmon\tool.exe Verbose=True"),
+        ("-Round more -Case 'busy,race'",  # one text, as from the command line of the sandbox
+         r"Case=busy,race Logs=Box:\faildiff\logs Procmon=Box:\faildiff\procmon\tool.exe Verbose=True"),
+        ("-Round more -Rehearse", "Rehearse=True Verbose=True"),
+    ],
+)  # fmt: skip
+def test_inside_the_sandbox(tmp_path: Path, options: str, given: str) -> None:
+    """The part that runs there. Here it has a drive of its own in place of C:, and Windows is not shut down."""
+    validation = tmp_path / "repository/validation"
+    script, needed = "run.ps1", ["program/world.ps1", "apps/world.ps1"]
+    if "more" in options:
+        script, needed = "more/run.ps1", [*needed, "more/cases.ps1", "more/programs/start.ps1"]
+    files = {validation / name: "" for name in (*needed, "more/logs/old.pml")}
+    files[validation / script] = INSIDE.format(needed=", ".join(f"'validation\\{name}'" for name in needed))
+    files |= {
+        tmp_path / name: "" for name in ("repository/scripts/record.ps1", "procmon/tool.exe", "logs/validation.wsb")
+    }
+    for file, text in files.items():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, "ascii")
+    text = changed(ROOT / "validation" / "sandbox.ps1", ("Stop-Computer -Force", "'Windows would stop here.'"))
+    (tmp_path / "sandbox.ps1").write_text(text.replace("C:\\", "Box:\\"), "ascii")
+    drive = f"$null = New-PSDrive Box FileSystem '{tmp_path}'"
+    done = powershell(f"{drive}; & '{tmp_path}\\sandbox.ps1' -Tool tool.exe {options}", tmp_path)
+    assert (tmp_path / "logs/result.txt").read_text("ascii") == "finished\n"
+    assert f"given: {given}" in (tmp_path / "logs/transcript.txt").read_text("utf-8-sig").splitlines()
+    assert (tmp_path / "logs/busy/good1.pml").exists() == ("Rehearse" not in options)
+    assert "Windows would stop here." in done.stdout
 
 
 def test_sandbox_of_the_validation(desk: Desk) -> None:

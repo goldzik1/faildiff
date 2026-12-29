@@ -115,7 +115,7 @@ $Logs = (New-Item -ItemType Directory $Logs).FullName
 $command = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\repository\validation\sandbox.ps1 -Tool `"$name`""
 if ($Round -eq 'more') { $command += ' -Round more' }
 if ($Rehearse) { $command += ' -Rehearse' }
-if ($Case) { $command += " -Case $($Case -join ',')" }
+if ($Case) { $command += " -Case $($Case -join ',' -replace ' ')" } # with a blank it would be two arguments
 $settings = @(
     '<Configuration>'
     '<VGpu>Disable</VGpu><Networking>Disable</Networking><AudioInput>Disable</AudioInput>'
@@ -131,7 +131,8 @@ $settings = @(
 $file = Join-Path $Logs 'validation.wsb'
 Set-Content -LiteralPath $file $settings -Encoding UTF8
 $null = [Diagnostics.Process]::Start($sandbox, "`"$file`"")
-'Recording in Windows Sandbox. Leave its window open. It closes when everything is done, and only then the logs are kept.'
+$what = if ($Rehearse) { 'rehearsal' } else { 'recording' }
+"The $what runs in Windows Sandbox. Leave its window open. It closes when everything is done, and only then the logs are kept."
 
 $result = Join-Path $Logs 'result.txt'
 $deadline = (Get-Date).AddMinutes($MinutesToWait)
@@ -141,10 +142,7 @@ while (-not ($text = Get-Content -Raw -LiteralPath $result -ErrorAction Silently
     }
     Start-Sleep -Seconds 1
 }
-if ($text -notlike 'finished*') {
-    $what = if ($Rehearse) { 'rehearsal' } else { 'recording' }
-    throw "The $what $($text.Trim()) See $Logs\transcript.txt for more."
-}
+if ($text -notlike 'finished*') { throw "The $what $($text.Trim()) See $Logs\transcript.txt for more." }
 if ($Rehearse) {
     "All runs have ended as they should, see $Logs\transcript.txt."
 } elseif ($Case) {

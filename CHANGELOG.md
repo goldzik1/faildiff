@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 (not released yet)
+## 0.2.1 (2026-12-29)
 
 faildiff is on [PyPI](https://pypi.org/project/faildiff/) now:
 

@@ -20,6 +20,6 @@ body:
     id: version
     attributes:
       label: Versions
-      placeholder: faildiff 0.2.0, Python 3.14, Process Monitor 4.21, Windows 11 24H2
+      placeholder: faildiff 0.2.1, Python 3.14, Process Monitor 4.21, Windows 11 24H2
     validations:
       required: true

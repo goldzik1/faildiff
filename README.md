@@ -21,7 +21,7 @@ it.
 
 ## Try it
 
-**Without Python:** download `faildiff-0.2.0-windows.zip` from the
+**Without Python:** download `faildiff-0.2.1-windows.zip` from the
 [latest release](https://github.com/goldzik1/faildiff/releases/latest), unpack it, open a console in its folder and type
 `.\faildiff demo`. Nothing gets installed, so this is also the way for a virtual machine or a server. The examples below
 say `faildiff`: write `.\faildiff` instead, or add the folder to PATH.

@@ -5,6 +5,7 @@
 ERROR.txt is what `python -c "import ssl"` printed when a DLL of OpenSSL was missing, and LOGS the folder with the
 recordings of that failure (validation/logs/python). The report is made anew, so the animation shows what faildiff
 prints today. It ends after one screen, and only the speed is not real: the reader gets more time than faildiff needs.
+The last picture is the first one, too, because browsers that play no animations show nothing else.
 """
 
 from __future__ import annotations
@@ -132,6 +133,7 @@ def report(logs: Path) -> str:
 
 def main(error: Path, logs: Path) -> None:
     pictures, times = zip(*frames(Screen(), [error.read_text("utf-8"), report(logs)]))
+    pictures, times = (pictures[-1], *pictures), (3000, *times)
     target = Path(__file__).with_suffix(".gif")
     pictures[0].save(target, save_all=True, append_images=pictures[1:], duration=times, loop=0, optimize=False)
     print(f"{target}: {len(pictures)} pictures, {sum(times) / 1000:.0f} s, {target.stat().st_size / 1024:.0f} KB")

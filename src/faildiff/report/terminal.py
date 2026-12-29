@@ -5,13 +5,36 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from ..differences import Kind
-from ..model import counted
+from .common import (
+    BAD_RUNS_TITLE,
+    CONDITIONS_TEXT,
+    CONDITIONS_TITLE,
+    NO_NOISE_TEXT,
+    NOISE_TEXT,
+    UNEXPLAINED,
+    bad_run_text,
+    behaviour,
+    callers,
+    differences_text,
+    endings,
+    fold_text,
+    groups,
+    left_out,
+    listed,
+    lost_text,
+    nearby_title,
+    not_listed_text,
+    notes,
+    one_by_one_text,
+    parting_steps,
+    parting_title,
+    remark,
+    results,
+    source,
+)
 from .content import BadRun, Item, NoiseSummary, Report, Side, Split
 from .context import Line
-from .wording import verb
 
-_LISTED_VALUES = 4
 _LISTED_FOLDERS = 10
 _LISTED_CONDITIONS = 12
 _LABEL = 12
@@ -72,8 +95,7 @@ class _Writer:
         yield from self._endings(report)
         if report.bad_runs_differ:
             yield from self._bad_runs(report.bad_runs)
-            rest = " The rest is about the difference that all share." if report.items else ""
-            yield f"Give only one of them to --bad to see its details.{rest}"
+            yield one_by_one_text(report)
             yield ""
         if report.items:
             yield from self._main(report)
@@ -91,15 +113,8 @@ class _Writer:
             yield ""
 
     def _endings(self, report: Report) -> Iterator[str]:
-        has_several = len({end.process for end in report.endings}) > 1
-        for is_good, title in ((True, "good"), (False, "bad")):
-            ends = [end for end in report.endings if end.is_good is is_good]
-            if len(ends) > 1 and len({end.text for end in ends}) == 1:
-                yield f"All {title} runs: {safe(ends[0].text)}"
-            else:
-                for end in ends:
-                    program = f", {end.process}" if has_several else ""
-                    yield f"{title.capitalize()} run {safe(end.run + program)}: {safe(end.text)}"
+        for runs, name, text in endings(report):
+            yield f"{runs}{f' {safe(name)}' if name else ''}: {safe(text)}"
         yield ""
 
     def _main(self, report: Report) -> Iterator[str]:
@@ -121,8 +136,8 @@ class _Writer:
         yield from self._field("Bad", self._behaviour(item, bad, is_good=False, runs=len(report.bad)))
         for change in item.changes:
             if change.field != "Result":
-                both = f"  (both: {_listed(change.same)})" if change.same else ""
-                yield from self._field(change.field, f"{_listed(change.good)}  ->  {_listed(change.bad)}{both}")
+                both = f"  (both: {listed(change.same)})" if change.same else ""
+                yield from self._field(change.field, f"{listed(change.good)}  ->  {listed(change.bad)}{both}")
         for number, folder in enumerate(item.searched[:_LISTED_FOLDERS]):
             yield from self._field("" if number else "Not found in", folder)
         if (more := len(item.searched) - _LISTED_FOLDERS) > 0:
@@ -141,19 +156,13 @@ class _Writer:
 
     @staticmethod
     def _behaviour(item: Item, side: Side | None, *, is_good: bool, runs: int) -> str:
-        if side is None and not (is_good and item.seen_in_good):
-            return "does not happen again" if item.kind == Kind.MISSING and item.changes else "does not happen"
-        change = next((change for change in item.changes if change.field == "Result"), None)
-        results = [*(change.good if is_good else change.bad), *change.same] if change else []
-        results = results or ([side.compared_as[1]] if side else [])
-        text = " or ".join(result or "(no result)" for result in results)
-        count = f"{item.seen_in_good if is_good else runs} of {runs} runs"
+        text, count = behaviour(item, side, is_good=is_good, runs=runs)
         # An operation that only some good runs perform can be absent from the one that is shown.
         where = f"; {side.run} row {side.row}, PID {side.pid}" if side else ""
-        return f"{text}  [{count}{where}]"
+        return f"{text}  [{count}{where}]" if count else text
 
     def _call_site(self, good: Side | None, bad: Side | None) -> Iterator[str]:
-        shown = [_callers(side) for side in (good, bad) if side and side.called_from]
+        shown = [callers(side) for side in (good, bad) if side and side.called_from]
         if len(shown) == 2 and shown[0] != shown[1]:
             yield from self._field("Called, good", shown[0])
             yield from self._field("Called, bad", shown[1])
@@ -161,21 +170,17 @@ class _Writer:
             yield from self._field("Called from", shown[0])
 
     def _context(self, report: Report, item: Item) -> Iterator[str]:
-        yield self.paint(f"--- {safe(_source(item.good, report.reference))}", "red")
-        yield self.paint(f"+++ {safe(_source(item.bad, report.bad[0]))}", "green")
+        yield self.paint(f"--- {safe(source(item.good, report.reference))}", "red")
+        yield self.paint(f"+++ {safe(source(item.bad, report.bad[0]))}", "green")
         operations = min(30, max((len(safe(line.operation)) for line in item.context), default=0))
         for line in item.context:
             yield self._line(line, operations)
         yield ""
 
     def _line(self, line: Line, operations: int) -> str:
-        result = _results(line.good_result, line.bad_result)
+        result = safe(results(line.good_result, line.bad_result))
         operation = safe(line.operation)
-        note = ""
-        if line.mark == " " and None in (line.good_result, line.bad_result):  # the other run does it at another moment
-            note = f"  (here only in the {'good' if line.bad_result is None else 'bad'} run)"
-        elif line.mark == "!" and line.good_result == line.bad_result:
-            note = "  (other data)"
+        note = f"  {text}" if (text := remark(line)) else ""
         if line.is_main:
             note += "   <<<"
         room = (self._width or 0) - max(len(operation), operations) - len(result) - len(note) - 6
@@ -186,77 +191,52 @@ class _Writer:
         return text if self._width is None else shortened(text, room, keep_end=keep_end)
 
     def _split(self, split: Split, items: list[Item]) -> Iterator[str]:
-        is_elsewhere = not items or items[0].process != split.process
-        yield self.paint(f"Where the runs diverge{safe(f' (in {split.process})') if is_elsewhere else ''}", "bold")
-        for title, side, twin in (
-            ("Last in common", split.last_common, split.last_common_bad),
-            ("Good runs do", split.only_in_good, None),
-            ("Bad run does", split.instead, None),
-        ):
+        yield self.paint(safe(parting_title(split, items)), "bold")
+        for title, side, result in parting_steps(split):
             if side:
-                operation, result = side.compared_as
-                other = twin.compared_as[1] if twin else None
-                yield f"  {title:<15} {safe(f'{operation} {side.path}'.strip())}  {_results(result, other)}"
+                yield f"  {title:<15} {safe(f'{side.compared_as[0]} {side.path}'.strip())}  {safe(result)}"
                 if side.called_from:
-                    yield f"  {'':<15} {self.paint(safe(f'called from {_callers(side)}'), 'dim')}"
+                    yield f"  {'':<15} {self.paint(safe(f'called from {callers(side)}'), 'dim')}"
             else:
                 yield f"  {title:<15} (nothing)"
-        yield f"  From here on, {split.never_happen} of {split.of_later} operations of the good runs never happen."
+        yield f"  {lost_text(split)}"
         if not split.is_explained:
-            yield "  No changed answer from Windows explains this. A log does not show everything a program can look"
-            yield "  at: CPU features, timing, DNS answers, its own memory and window messages leave no trace in it."
+            yield from (f"  {line}" for line in UNEXPLAINED)
         yield ""
 
     def _others(self, report: Report) -> Iterator[str]:
         if report.items and report.items[0].nearby:
             main = report.items[0]
-            yield self.paint(f"Next to it ({counted(main.nearby, 'more difference')})", "bold")
+            yield self.paint(nearby_title(main), "bold")
             yield from (self.paint(f"  {safe(text)}", "dim") for text in main.nearby_summaries)
             if more := main.nearby - len(main.nearby_summaries):
                 yield self.paint(f"  ... and {more} more", "dim")
             yield ""
-        rest = report.items[1:]
-        for title, items in (
-            ("Later differences, possibly consequences", [item for item in rest if item.is_later]),
-            ("Other differences; some may come earlier", [item for item in rest if not item.is_later]),
-        ):
-            if not items:
-                continue
+        for title, items in groups(report):
             yield self.paint(title, "bold")
             for item in items:
                 line = f"  #{item.number:<3}{item.score:>3}  {item.confidence:<8} {item.kind:<14}  {safe(item.summary)}"
-                notes = [f"in {safe(item.process)}"] if _is_elsewhere(item, report.items[0]) else []
-                notes += [f"+{item.nearby} next to it"] if item.nearby else []
-                if count := item.shown_by:
-                    notes.append(f"{counted(count, 'good run')} {verb('differ', count)} in the same way")
-                yield line + (self.paint(f"  ({', '.join(notes)})", "dim") if notes else "")
+                note = safe(notes(item, report.items[0]))
+                yield line + (self.paint(f"  {note}", "dim") if note else "")
             yield ""
         if report.not_shown:
-            yield f"Not listed: {counted(report.not_shown, 'weaker difference')}. Raise --top to see more."
+            yield not_listed_text(report)
             yield ""
 
     def _bad_runs(self, runs: list[BadRun]) -> Iterator[str]:
         """A difference has to occur in every bad run. This shows what each of them has on its own."""
-        if not runs:
-            return
-        yield self.paint("Each bad run compared by itself", "bold")
-        for run in runs:
-            if not run.item:
-                text = f"no difference before the end, but {run.other_ending}" if run.other_ending else "no difference"
-            elif run.is_same:
-                text = f"the same difference comes first (score {run.item.score}, {run.item.confidence})"
-            else:
-                text = f"score {run.item.score}, {run.item.confidence}: {run.item.summary}"
-            yield f"  {safe(run.run)}: {safe(text)}"
-        yield ""
+        if runs:
+            yield self.paint(BAD_RUNS_TITLE, "bold")
+            yield from (f"  {safe(run.run)}: {safe(bad_run_text(run))}" for run in runs)
+            yield ""
 
     def _conditions(self, report: Report) -> Iterator[str]:
         if not report.conditions:
             return
-        yield self.paint("The runs were not made under the same conditions", "bold")
-        yield "  What depends on the items below looks like a significant difference. More good runs cannot filter it."
+        yield self.paint(CONDITIONS_TITLE, "bold")
+        yield f"  {CONDITIONS_TEXT}"
         for condition in report.conditions[:_LISTED_CONDITIONS]:
-            yield f"  {safe(condition.name)}: {safe(_listed(condition.good))}  ->  {safe(_listed(condition.bad))}"
+            yield f"  {safe(condition.name)}: {safe(listed(condition.good))}  ->  {safe(listed(condition.bad))}"
         if (more := len(report.conditions) - _LISTED_CONDITIONS) > 0:
             yield f"  ... and {more} more"
         yield ""
@@ -264,60 +244,15 @@ class _Writer:
     def _noise(self, report: Report) -> Iterator[str]:
         yield self.paint("Noise check", "bold")
         if report.calibration:
-            yield "  Each good run compared with the other good runs, as if it were bad. What this finds is false:"
-            for fold in report.calibration:
-                kinds = ", ".join(f"{count} {kind}" for kind, count in fold.kinds.items())
-                text = f"{counted(fold.differences, 'difference')} ({kinds}), strongest score {fold.strongest}"
-                yield f"  {safe(fold.label)}: {text if kinds else 'none'}"
-            bad = "bad runs" if len(report.bad) > 1 else "bad run"
-            yield f"  For comparison, the {bad}: {counted(report.differences, 'difference')}."
+            yield f"  {NOISE_TEXT}"
+            yield from (f"  {safe(fold.label)}: {safe(fold_text(fold))}" for fold in report.calibration)
+            yield f"  {differences_text(report)}"
         else:
-            yield "  Not possible with one good run."
+            yield f"  {NO_NOISE_TEXT}"
         yield ""
 
     def _left_out(self, noise: NoiseSummary) -> Iterator[str]:
-        records = "records that Windows keeps for itself (Prefetch, application compatibility)"
-        counts = (
-            ("Operations that vary between good runs", noise.varying_operations),
-            ("Differences that only some bad runs show", noise.only_in_some_bad_runs),
-            (f"Differences in {records}", len(noise.bookkeeping)),
-        )
-        lines = [f"  {what}: {count}" for what, count in counts if count]
-        if noise.learned_names:
-            lines.append(f"  Names that change in every run, learned as patterns: {safe(_listed(noise.learned_names))}")
-        if noise.hidden_new_names:
-            names = safe(_listed(noise.hidden_new_names))
-            lines.append(f"  New names from code that invents another one in every good run: {names}")
-        if lines:
+        if lines := [f"  {what}: {safe(shown)}" for what, shown, _ in left_out(noise)]:
             yield self.paint("Left out", "bold")
             yield from lines
             yield ""
-
-
-def _is_elsewhere(item: Item, main: Item) -> bool:
-    """Another process than that of the main difference, and the text does not name it as it does for want of a path."""
-    return item.process != main.process and bool(item.path)
-
-
-def _results(good: str | None, bad: str | None) -> str:
-    """One result, or both if they differ. None means that this run has no such step."""
-    results = dict.fromkeys(result for result in (good, bad) if result is not None)
-    return " -> ".join(safe(result) or "(no result)" for result in results)
-
-
-def _source(side: Side | None, run: str) -> str:
-    if not side:
-        return run
-    return f"{side.run}  PID {side.pid}" + (f", TID {side.tid}" if side.tid else "")
-
-
-def _callers(side: Side) -> str:
-    through = f" (through {', '.join(side.through)})" if side.through else ""
-    return " <- ".join(side.called_from) + through
-
-
-def _listed(values: list[str]) -> str:
-    if not values:
-        return "(none)"
-    shown = ", ".join(value or "(empty)" for value in values[:_LISTED_VALUES])
-    return shown + (f" and {len(values) - _LISTED_VALUES} more" if len(values) > _LISTED_VALUES else "")

@@ -1,5 +1,7 @@
 # faildiff
 
+[![CI](https://github.com/goldzik1/faildiff/actions/workflows/ci.yml/badge.svg)](https://github.com/goldzik1/faildiff/actions/workflows/ci.yml)
+
 **`git diff` for runs of the same program on Windows.** It works in one run and fails in the next. What is different?
 
 ![Python cannot import ssl and does not say which DLL is missing. faildiff compares four recordings and names libcrypto-3.dll.](docs/demo.gif)
@@ -27,6 +29,8 @@ it.
 pipx install https://github.com/goldzik1/faildiff/releases/download/v0.1.0/faildiff-0.1.0-py3-none-any.whl
 faildiff demo
 ```
+
+With [uv](https://docs.astral.sh/uv/) it runs without being installed: `uvx --from`, the same address, `faildiff demo`.
 
 `faildiff demo` needs no recording and no administrator rights. It compares four small logs that come with faildiff:
 

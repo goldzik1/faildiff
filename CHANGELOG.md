@@ -25,6 +25,8 @@ Repaired:
 - An account whose name is also a value of the program, or a part of the name of a computer, no longer looks like a
   difference.
 - A folder that has another name in the bad runs is named right, also if the program writes a backslash after it.
+- While `faildiff record` waits for the end of the log, it no longer keeps Process Monitor from writing to it for a
+  moment. With Procmon64.exe that could spoil a recording. So far, it has been seen in the tests only.
 
 ## 0.1.0 (2026-12-29)
 

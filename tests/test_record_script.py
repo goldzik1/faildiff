@@ -107,6 +107,16 @@ def test_log_that_is_never_closed(desk: Desk) -> None:
     assert "good1.pml was not closed within 1 seconds" in message
 
 
+def test_script_is_not_in_the_way_of_the_last_events(desk: Desk) -> None:
+    """Process Monitor may still have to write while the script looks whether the log is closed. Without a pause between
+    the looks, the two meet for sure."""
+    desk.script.write_text(changed(desk.script, ("-Milliseconds 200", "-Milliseconds 0")), "ascii")
+    desk.lose_patience("$SecondsToClose = 180", 30)
+    [result] = desk.record({"Log": "good1.pml", "Procmon": str(desk.window), **desk.program("")})
+    assert isinstance(result, dict), result
+    assert desk.log.read_bytes() == (desk.folder / "log.pml").read_bytes()
+
+
 def test_mistakes_are_found_before_anything_starts(desk: Desk) -> None:
     (desk.folder / "old.pml").touch()
     (desk.folder / "empty").mkdir()

@@ -224,15 +224,19 @@ function Invoke-Program {
 
 function Get-EventCount([string] $Path) {
     # Process Monitor enters the places of its tables into the header when it closes the log. 0 means: not yet.
-    try { $stream = [IO.File]::Open($Path, 'Open', 'Read', 'Read') } catch [IO.IOException] { return 0 }
-    try {
-        $header = New-Object byte[] 936
-        if ($stream.Read($header, 0, $header.Length) -lt $header.Length) { return 0 }
-    } finally {
-        $stream.Dispose()
-    }
-    foreach ($place in 576, 584, 592, 600, 608) {
-        if ([BitConverter]::ToUInt64($header, $place) -eq 0) { return 0 }
+    # The first look leaves the file open to everybody. Otherwise Process Monitor could not write to it at that moment,
+    # and the log would never be finished. The second one works only when nobody writes any more.
+    $header = New-Object byte[] 936
+    foreach ($share in 'ReadWrite, Delete', 'Read') {
+        try { $stream = [IO.File]::Open($Path, 'Open', 'Read', $share) } catch [IO.IOException] { return 0 }
+        try {
+            if ($stream.Read($header, 0, $header.Length) -lt $header.Length) { return 0 }
+        } finally {
+            $stream.Dispose()
+        }
+        foreach ($place in 576, 584, 592, 600, 608) {
+            if ([BitConverter]::ToUInt64($header, $place) -eq 0) { return 0 }
+        }
     }
     [BitConverter]::ToUInt32($header, 564)
 }

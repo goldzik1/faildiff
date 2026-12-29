@@ -98,7 +98,7 @@ def _window(folder: Path, arguments: Sequence[str]) -> int:
         target.write_text(str(output), "utf-8")
         _wait_for(stop)
         time.sleep(0.2)
-        _finish(folder, output)
+        _write_in_parts(folder / "log.pml", output)
     elif "/WaitForIdle" in arguments:
         _wait_for(target)
     elif "/Terminate" in arguments:
@@ -110,6 +110,17 @@ def _finish(folder: Path, output: Path) -> None:
     log = folder / "log.pml"
     if log.exists():
         shutil.copyfile(log, output)
+
+
+def _write_in_parts(log: Path, output: Path) -> None:
+    """The header comes last, and each part opens the file again. That is not known of the real one. But if a reader is
+    in the way only once, the log stays unfinished, so a test notices it."""
+    data = log.read_bytes()
+    size = len(data) // 200 + 1
+    for start in reversed(range(0, len(data), size)):
+        with output.open("r+b") as file:
+            file.seek(start)
+            file.write(data[start : start + size])
 
 
 def _wait_for(path: Path) -> None:

@@ -428,7 +428,7 @@ def test_mistakes_in_the_name_of_the_page(
         (["--html", str(log)], f"--html would overwrite the log {log}"),
         (["--html", str(tmp_path)], f"--html needs the name of a file, but {tmp_path} is a folder"),
         (["--html", str(nowhere)], f"--html: the folder {nowhere.parent} does not exist"),
-        (["--json", str(target), "--html", str(detour)], f"--json and --html name the same file, {detour}"),
+        (["--html", str(target), "--json", str(detour)], f"--html and --json name the same file, {detour}"),
     ):
         assert main([*command, *options]) == 2
         output = capsys.readouterr()
@@ -437,7 +437,7 @@ def test_mistakes_in_the_name_of_the_page(
     assert not target.exists()
 
 
-@pytest.mark.parametrize("lost", [("html",), ("json", "html")], ids=["the page", "both"])
+@pytest.mark.parametrize("lost", [("html",), ("html", "json")], ids=["the page", "both"])
 def test_report_is_shown_even_when_the_page_cannot_be_written(
     command: list[str],
     tmp_path: Path,

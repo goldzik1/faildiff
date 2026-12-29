@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
+
+import pytest
 
 from conftest import Lab
 from faildiff import __version__
+from faildiff.cli import main
 from faildiff.report.content import Report
 from faildiff.report.markdown import render_markdown
 from faildiff.report.terminal import render_terminal, safe
@@ -85,3 +89,12 @@ def test_every_bad_run_with_a_difference_of_its_own(lab: Lab) -> None:
     assert report.items
     assert report.bad_runs_differ
     assert outside_of_code(render_markdown(report)) == frame("", "3 good runs with 2 bad runs")
+
+
+def test_option(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    target = tmp_path / "report.md"
+    assert main(["demo", "--markdown", str(target)]) == 0
+    report = capsys.readouterr().out.partition("\n\n")[2]
+    text = target.read_text("utf-8")
+    assert text.startswith(f"**`{report.splitlines()[0]}`**\n\n```diff\n")
+    assert f"```text\n{report}```\n" in text

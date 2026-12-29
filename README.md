@@ -161,9 +161,10 @@ faildiff compare --good g1.pml g2.pml g3.pml --bad b1.pml b2.pml --process app.e
 | `--good`, `--bad` | Logs, PML or CSV. `*` and `?` are allowed. |
 | `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. Give it more than once when several programs belong together. |
 | `--include-process` | Another process to take in, such as a service that works for the program. |
-| `--json` | Also write the report as JSON, with time, TID, command line and all Detail fields of each listed difference. |
 | `--html` | Also write the report as a web page. It is one file that loads nothing from a network. Every listed difference opens to its details: both runs side by side, the call path, the steps around it and the points. |
-| `--top` | How many differences to list, on the screen and in JSON. The default is 20. |
+| `--markdown` | Also write the report as Markdown, for an issue or a pull request: the difference and the steps around it, and the rest folded up. |
+| `--json` | Also write the report as [JSON](docs/json.md), with time, TID, command line and all Detail fields of each listed difference. |
+| `--top` | How many differences to list in each report. The default is 20. |
 | `--redact` | Hide user names, computer names, account IDs, mail addresses and secrets, see [Privacy](#privacy). |
 
 A name that matches no process in any log is an error, so a typo does not end in "No difference

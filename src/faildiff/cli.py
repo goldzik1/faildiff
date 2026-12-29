@@ -11,7 +11,7 @@ import shutil
 import sys
 import traceback
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from . import __version__
@@ -19,9 +19,10 @@ from .compare import compare
 from .loading import load_overview, load_runs
 from .model import InputError, Run, whole_number
 from .redact import Redactor
-from .report.content import build_report
+from .report.content import Report, build_report
 from .report.html import render_html
 from .report.jsonfile import render_json
+from .report.markdown import render_markdown
 from .report.processes import render_processes
 from .report.terminal import render_terminal, safe
 from .scope import Selection
@@ -29,6 +30,13 @@ from .scope import Selection
 EXIT_SAME, EXIT_DIFFERENT, EXIT_ERROR = 0, 1, 2
 EXIT_OK = 0  # of a command that does not tell with its exit code whether there is a difference
 ISSUES = "https://github.com/goldzik1/faildiff/issues"
+
+# Reports in files, by the option that names the file.
+_FORMATS: Mapping[str, Callable[[Report], str]] = {
+    "html": render_html,
+    "markdown": render_markdown,
+    "json": render_json,
+}
 
 _RECORDING = """\
 how to record:
@@ -175,14 +183,18 @@ def _add_demo(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
 
 def _add_report_options(command: argparse.ArgumentParser) -> None:
     """What every command that ends in a report has in common."""
-    command.add_argument("--json", type=Path, metavar="FILE", help="also write the report as JSON")
     command.add_argument(
         "--html", type=Path, metavar="FILE",
         help="also write the report as a web page: one file with more details, which loads nothing from a network",
     )  # fmt: skip
     command.add_argument(
+        "--markdown", type=Path, metavar="FILE",
+        help="also write the report as Markdown, for an issue or a pull request",
+    )  # fmt: skip
+    command.add_argument("--json", type=Path, metavar="FILE", help="also write the report as JSON")
+    command.add_argument(
         "--top", type=_positive, default=20, metavar="N",
-        help="number of differences to list, on the screen, in JSON and in HTML (default: 20)",
+        help="number of differences to list in each report (default: 20)",
     )  # fmt: skip
     _add_redact(command)
 
@@ -206,19 +218,19 @@ def _compare(options: argparse.Namespace) -> int:
     selection = Selection(tuple(options.process), tuple(options.include_process))
     good_paths, bad_paths = _expand(options.good), _expand(options.bad)
     paths = [*good_paths, *bad_paths]
-    _check_names(paths, {"--json": options.json, "--html": options.html})
+    files = {name: path for name in _FORMATS if (path := getattr(options, name))}
+    _check_names(paths, files)
     runs = load_runs(paths, selection)
     _label(runs)
     good, bad = runs[: len(good_paths)], runs[len(good_paths) :]
     report = build_report(compare(good, bad), top=options.top, redactor=Redactor(runs) if options.redact else None)
     problems = []
-    for path, render in ((options.json, render_json), (options.html, render_html)):
-        if path:
-            text = render(report)
-            try:
-                path.write_text(text, encoding="utf-8")
-            except OSError as error:
-                problems.append(f"{path}: {error.strerror or error}")
+    for name, path in files.items():
+        text = _FORMATS[name](report)
+        try:
+            path.write_text(text, encoding="utf-8")
+        except OSError as error:
+            problems.append(f"{path}: {error.strerror or error}")
     _show(render_terminal(report, colour=_supports_colour(), width=_width()))
     if problems:
         raise InputError("; ".join(problems))
@@ -262,7 +274,7 @@ def _quoted(argument: str) -> str:
     return argument if re.fullmatch(r"[\w.-]+", argument) else f'"{argument}"'
 
 
-def _check_names(logs: Sequence[Path], reports: Mapping[str, Path | None]) -> None:
+def _check_names(logs: Sequence[Path], reports: Mapping[str, Path]) -> None:
     """Find mistakes before the logs are read. That can take minutes, and in the end a report would replace a log.
 
     `reports` are the files to write, by the option that names them.
@@ -271,18 +283,16 @@ def _check_names(logs: Sequence[Path], reports: Mapping[str, Path | None]) -> No
     if repeated := [str(path) for path in times if times[path] > 1]:
         raise InputError(f"the same log is given twice: {', '.join(repeated)}")
     taken: dict[Path, str] = {}
-    for option, report in reports.items():
-        if not report:
-            continue
+    for name, report in reports.items():
         if report.resolve() in times:
-            raise InputError(f"{option} would overwrite the log {report}")
+            raise InputError(f"--{name} would overwrite the log {report}")
         if report.is_dir():
-            raise InputError(f"{option} needs the name of a file, but {report} is a folder")
+            raise InputError(f"--{name} needs the name of a file, but {report} is a folder")
         if not report.absolute().parent.is_dir():
-            raise InputError(f"{option}: the folder {report.parent} does not exist")
+            raise InputError(f"--{name}: the folder {report.parent} does not exist")
         if other := taken.get(report.resolve()):
-            raise InputError(f"{other} and {option} name the same file, {report}")
-        taken[report.resolve()] = option
+            raise InputError(f"--{other} and --{name} name the same file, {report}")
+        taken[report.resolve()] = name
 
 
 def _show(text: str) -> None:

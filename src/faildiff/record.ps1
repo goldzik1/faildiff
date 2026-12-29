@@ -16,6 +16,8 @@
     Recording needs administrator rights, and a program that this script starts gets them as well.
     To record a program the way it is usually started, leave out -Program and start it yourself.
 
+    The command "faildiff record" runs this script. It also works without faildiff.
+
 .PARAMETER Procmon
     The folder with the unpacked Process Monitor, or one of the two programs in it.
 

@@ -18,6 +18,7 @@ from . import __version__
 from .compare import compare
 from .loading import load_overview, load_runs
 from .model import InputError, Run, whole_number
+from .record import DOWNLOAD, FOLDER_VARIABLE, record, summary_of
 from .redact import Redactor
 from .report.content import Report, build_report
 from .report.html import render_html
@@ -31,6 +32,8 @@ EXIT_SAME, EXIT_DIFFERENT, EXIT_ERROR = 0, 1, 2
 EXIT_OK = 0  # of a command that does not tell with its exit code whether there is a difference
 ISSUES = "https://github.com/goldzik1/faildiff/issues"
 
+_TOP = 20  # differences in a report
+
 # Reports in files, by the option that names the file.
 _FORMATS: Mapping[str, Callable[[Report], str]] = {
     "html": render_html,
@@ -40,6 +43,8 @@ _FORMATS: Mapping[str, Callable[[Report], str]] = {
 
 _RECORDING = """\
 how to record:
+  "faildiff record" does all of this, see faildiff record --help. By hand it goes like this:
+
   1. Start Process Monitor as administrator. It captures at once.
   2. Run the program until it works or fails.
   3. Stop the capture (Ctrl+E) and save it under a new name: File > Save, "All events",
@@ -76,10 +81,33 @@ exit code:
   2  error
 """
 
+_ABOUT_RECORDING = f"""\
+Process Monitor is not included. Download it from
+{DOWNLOAD} and read its licence, because faildiff
+accepts it for you.
+
+Recording needs administrator rights, and a program that faildiff starts gets them as well. If it
+should not have them, leave it out and start it yourself.
+
+Ctrl+C ends the recording early. The log is closed properly then, too.
+
+examples:
+  faildiff record good1.pml --procmon C:\\Tools\\ProcessMonitor -- C:\\Acme\\app.exe /fast
+  faildiff record bad1.pml --procmon C:\\Tools\\ProcessMonitor
+
+exit code:
+  0  the log is complete
+  2  error, or the log lacks events
+"""
+
 
 def main(arguments: Sequence[str] | None = None) -> int:
-    given = list(sys.argv[1:] if arguments is None else arguments)
-    options = _parser().parse_args(given, argparse.Namespace(given=given))  # _demo() passes on what was given
+    own, program = _without_program(sys.argv[1:] if arguments is None else arguments)
+    parser = _parser()
+    options, unknown = parser.parse_known_args(own, argparse.Namespace(program=program))
+    if unknown:
+        hint = ". The program to record comes after --" if options.command == "record" else ""
+        parser.error(f"unrecognized arguments: {' '.join(unknown)}{hint}")
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
@@ -111,6 +139,14 @@ def _place(error: Exception) -> str:
     return f"{type(error).__name__} in {Path(lines[-1].filename).name} line {lines[-1].lineno}"
 
 
+def _without_program(arguments: Sequence[str]) -> tuple[Sequence[str], Sequence[str]]:
+    """Take off the program that `record` should run. argparse loses it when an option comes between it and the log."""
+    if "--" not in arguments or arguments[0] != "record":
+        return arguments, []
+    end = arguments.index("--")
+    return arguments[:end], arguments[end + 1 :]
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="faildiff", description="git diff for runs of the same program on Windows, based on Process Monitor logs."
@@ -118,6 +154,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"faildiff {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     _add_compare(commands)
+    _add_record(commands)
     _add_processes(commands)
     _add_demo(commands)
     return parser
@@ -193,8 +230,8 @@ def _add_report_options(command: argparse.ArgumentParser) -> None:
     )  # fmt: skip
     command.add_argument("--json", type=Path, metavar="FILE", help="also write the report as JSON")
     command.add_argument(
-        "--top", type=_positive, default=20, metavar="N",
-        help="number of differences to list in each report (default: 20)",
+        "--top", type=_positive, default=_TOP, metavar="N",
+        help=f"number of differences to list in each report (default: {_TOP})",
     )  # fmt: skip
     _add_redact(command)
 
@@ -205,6 +242,49 @@ def _add_redact(command: argparse.ArgumentParser) -> None:
         help="hide user names, computer names, account IDs, mail addresses and secrets; read the output all the same "
         "before you share it",
     )  # fmt: skip
+
+
+def _add_record(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "record",
+        help="record one run with Process Monitor",
+        usage="%(prog)s [options] LOG [-- PROGRAM [ARGUMENT ...]]",
+        description="Record one run of a program with Process Monitor and close the log properly.\n\n"
+        "After -- comes the program with its arguments. Without it, you start the program yourself and press\n"
+        "Enter when it has ended.",
+        epilog=_ABOUT_RECORDING,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    command.set_defaults(run=_record)
+    command.add_argument("log", type=Path, metavar="LOG", help="the log to write, a new file with the ending .pml")
+    command.add_argument(
+        "--procmon", metavar="FOLDER",
+        help="folder with the unpacked Process Monitor, or one of the programs in it "
+        f"(default: the environment variable {FOLDER_VARIABLE})",
+    )  # fmt: skip
+    command.add_argument(
+        "--directory", type=Path, metavar="FOLDER", help="current directory of the program (default: this one)"
+    )
+    command.add_argument(
+        "--timeout", type=_seconds(1, 3000), metavar="SECONDS",
+        help="how long to wait for the end of the program; then the recording ends and the program goes on "
+        "(default: 120, at most 3000)",
+    )  # fmt: skip
+    command.add_argument(
+        "--settle", type=_seconds(0, 60), metavar="SECONDS",
+        help="how long to go on recording after the end of the program, because some events arrive late "
+        "(default: 2, at most 60)",
+    )  # fmt: skip
+
+
+def _seconds(least: int, most: int) -> Callable[[str], int]:
+    def seconds(text: str) -> int:
+        value = whole_number(text)
+        if value is None or not least <= value <= most:
+            raise argparse.ArgumentTypeError(f"must be a whole number from {least} to {most}")
+        return value
+
+    return seconds
 
 
 def _positive(text: str) -> int:
@@ -262,16 +342,34 @@ def _demo(options: argparse.Namespace) -> int:
     """Print a command that compares the example logs, and do the same as this command."""
     logs = Path(__file__).parent / "demo"
     command = ["compare", "--good", str(logs / "good*.pml"), "--bad", str(logs / "bad1.pml"), "--process", "app.exe"]
-    command += options.given[options.given.index("demo") + 1 :]
+    command += _report_options(options)
     line = f"faildiff {' '.join(map(_quoted, command))}"
     _show(f"app.exe and its four logs are invented. This command gives the same report:\n{line}\n\n")
     _compare(_parser().parse_args(command))
     return EXIT_OK
 
 
+def _report_options(options: argparse.Namespace) -> list[str]:
+    """What _add_report_options() has understood, as somebody would type it."""
+    given = [part for name in _FORMATS if (path := getattr(options, name)) for part in (f"--{name}", str(path))]
+    given += ["--top", str(options.top)] if options.top != _TOP else []
+    return given + ["--redact"] * options.redact
+
+
 def _quoted(argument: str) -> str:
     """Double quotes are the only ones that PowerShell and cmd have in common."""
     return argument if re.fullmatch(r"[\w.-]+", argument) else f'"{argument}"'
+
+
+def _record(options: argparse.Namespace) -> int:
+    if not options.program and (options.timeout is not None or options.directory):
+        raise InputError("--timeout and --directory need a program that faildiff starts. Write it at the end, after --")
+    recording = record(
+        options.log, options.procmon, options.program,
+        directory=options.directory or Path.cwd(), timeout=options.timeout, settle=options.settle,
+    )  # fmt: skip
+    _show(summary_of(recording))
+    return EXIT_OK if recording.is_complete else EXIT_ERROR
 
 
 def _check_names(logs: Sequence[Path], reports: Mapping[str, Path]) -> None:

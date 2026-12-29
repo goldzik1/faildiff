@@ -116,20 +116,34 @@ reads. faildiff is developed on Windows. Other systems are not tested.
 
 ## Record your own runs
 
-[record.ps1](src/faildiff/record.ps1) records one run. It starts Process Monitor, runs the program,
-waits for its end and closes the log properly. Open PowerShell as administrator in the folder of this
-repository:
+`faildiff record` records one run. It starts Process Monitor, runs the program, waits for its end and
+closes the log properly. [Download Process Monitor](https://learn.microsoft.com/sysinternals/downloads/procmon)
+first, unpack it and read its licence, because faildiff accepts it for you. Then open a console as
+administrator:
 
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\src\faildiff\record.ps1 -Procmon C:\Tools\ProcessMonitor -Log g1.pml -Program C:\Acme\app.exe
+```console
+faildiff record good1.pml --procmon C:\Tools\ProcessMonitor -- C:\Acme\app.exe --fast
 ```
 
-`-Procmon` is the folder where you have unpacked Process Monitor. A program that the script starts gets
-administrator rights, too. If it should not have them, leave out `-Program` and start it yourself while
-the script waits. The script is new. So far it has only recorded in Windows Sandbox, with Process Monitor 4.21.
+After `--` comes the program with its arguments. It gets administrator rights, too. If it should not have
+them, leave it out and start it yourself while faildiff waits.
 
-By hand it goes like this:
+| Option | |
+| --- | --- |
+| `--procmon` | The folder where you have unpacked Process Monitor. If you set the environment variable `FAILDIFF_PROCMON`, you can leave this option out. |
+| `--directory` | The current directory of the program. The default is the one of the console. |
+| `--timeout` | Seconds to wait for the end of the program, 120 if you do not say otherwise and at most 3000. Then the recording ends and the program goes on, so you can also record a run that hangs. |
+| `--settle` | Seconds to go on recording after the end of the program, because some events arrive late. The default is 2. |
+
+The exit code is 0 when there is a good log and 2 when not, for example because events were lost. Only Process
+Monitor 4.2 and newer tell that. Ctrl+C ends the recording early, and the log is closed properly then, too.
+
+This command is new and was tested only with a stand-in for Process Monitor. It runs the script
+[record.ps1](src/faildiff/record.ps1), which also works alone, for example on a computer without Python. An
+earlier version of this script has recorded the runs of the [validation](validation/README.md) in Windows
+Sandbox, with Process Monitor 4.21.
+
+By hand, recording goes like this:
 
 1. Start Process Monitor as administrator. It captures at once.
 2. Run the program until it works or fails.
@@ -153,7 +167,7 @@ good.** Start each of them from the same state. The good runs teach faildiff wha
 second bad run removes what merely happened by chance in the first.
 
 ```console
-faildiff compare --good g1.pml g2.pml g3.pml --bad b1.pml b2.pml --process app.exe
+faildiff compare --good good*.pml --bad bad*.pml --process app.exe
 ```
 
 | Option | |

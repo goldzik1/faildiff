@@ -18,6 +18,18 @@ ROOT = Path(__file__).parents[1]
 SCRIPT = Path("src", "faildiff", "record.ps1")
 FOR_ANYBODY = ("#Requires -RunAsAdministrator\n", "")
 
+# `faildiff` as if by an administrator. The first argument is the copy of the script. The process that runs the tests
+# can have a mark that makes it and all programs below it deaf to Ctrl+C.
+_COMMAND = """\
+import ctypes, sys
+from pathlib import Path
+from faildiff import cli, record
+ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
+record.SCRIPT = Path(sys.argv.pop(1))
+record.is_administrator = lambda: True
+sys.exit(cli.main())
+"""
+
 
 def changed(script: Path, *changes: tuple[str, str]) -> str:
     text = script.read_text("ascii")
@@ -83,6 +95,16 @@ class Desk:
         results: list[Any] = json.loads(f"[{answer}" if self.printed else done.stdout)
         return results
 
+    def faildiff(self, *arguments: str, given: str = "", **environment: str) -> subprocess.CompletedProcess[str]:
+        """The command itself, in a console of its own that nobody sees. `given` is typed or comes from a pipe."""
+        path = os.pathsep.join([str(self.folder), str(ROOT / "src")])
+        return subprocess.run(
+            [sys.executable, "-B", "-c", _COMMAND, str(self.script), *arguments],
+            input=given, capture_output=True, encoding="utf-8", timeout=120, cwd=self.folder,
+            env=os.environ | {"PYTHONPATH": path, "PYTHONIOENCODING": "utf-8", **environment},
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )  # fmt: skip
+
     def cause_trouble(self, **logs: Mapping[str, int]) -> None:
         plan = {f"{log}.pml": trouble for log, trouble in logs.items()}
         (self.folder / "trouble.json").write_text(json.dumps(plan), "utf-8")
@@ -93,7 +115,11 @@ class Desk:
 
     def program(self, code: str, status: int = 0) -> dict[str, str | int | Sequence[str]]:
         """A program that adds a line to the calls when it starts."""
+        file = self.write_program(code, status)
+        return {"Program": sys.executable, "Arguments": ["-B", f'"{file}"']}
+
+    def write_program(self, code: str, status: int = 0) -> Path:
         file = self.folder / "program.py"
         file.write_text(f"import sys, time\nopen({str(self.calls)!r}, 'a').write('program\\n')\n{code}\n"
                         f"sys.exit({status})\n", "utf-8")  # fmt: skip
-        return {"Program": sys.executable, "Arguments": ["-B", f'"{file}"']}
+        return file

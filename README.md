@@ -86,8 +86,8 @@ faildiff compare --good good*.pml --bad bad*.pml --process app.exe --html report
   <img alt="The first part of the HTML report: the headline, what was compared, and the main difference with both runs side by side" src="docs/report-light.png">
 </picture>
 
-**It fails only now and then?** Let faildiff wait for it. This records one run after the other until one fails, keeps
-the logs around the failure and compares them:
+**It fails only now and then?** Let faildiff wait for it. This records one run after the other until one fails, or two
+with `--failures 2`, keeps the logs around the failure and compares them:
 
 ```console
 faildiff catch flaky --procmon C:\Tools\ProcessMonitor -- C:\Acme\app.exe --fast

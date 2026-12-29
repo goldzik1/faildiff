@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__
-from .catch import catch, pattern_of
+from .catch import MOST_FAILURES, catch, pattern_of
 from .compare import compare
 from .loading import load_overview, load_runs
 from .model import InputError, Run, counted, whole_number
@@ -111,11 +111,12 @@ exit code:
 _ABOUT_CATCHING = f"""\
 A run is good when the program ends with exit code 0. A program that says it in another way needs
 a script around it. A run that takes longer than --timeout is bad and the last one, because the
-program is still there. After a failure faildiff goes on until there are three good runs and one
-of them came later than the failure.
+program is still there. After the last failure faildiff goes on until there are three good runs
+and one of them came later.
 
-FOLDER gets the logs, at most eight: five good runs before the failure and three bad ones. Each
-can have 100 MB, because Process Monitor records the whole computer.
+FOLDER gets at most 9 logs: the last five good runs before the failure, one after it and three bad
+ones. With --failures 2 or 3 there can be 15 or 21. Each log can have 100 MB, because Process
+Monitor records the whole computer.
 
 {_PROCESS_MONITOR}
 
@@ -316,6 +317,11 @@ def _add_catch(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     command.set_defaults(run=_catch)
     command.add_argument("folder", type=Path, metavar="FOLDER", help="where to put the logs, a new or empty folder")
     command.add_argument(
+        "--failures", type=_between(1, MOST_FAILURES), default=1, metavar="N",
+        help=f"go on until the program has failed this number of times, 1 to {MOST_FAILURES} (default: 1); a second "
+        "failure removes what merely happened by chance in the first",
+    )  # fmt: skip
+    command.add_argument(
         "--runs", type=_positive, default=100, metavar="N", help="give up after this number of runs (default: 100)"
     )
     _add_recording_options(command)
@@ -333,25 +339,25 @@ def _add_recording_options(command: argparse.ArgumentParser) -> None:
         "--directory", type=Path, metavar="FOLDER", help="current directory of the program (default: this one)"
     )
     command.add_argument(
-        "--timeout", type=_seconds(1, 3000), metavar="SECONDS",
+        "--timeout", type=_between(1, 3000), metavar="SECONDS",
         help="how long to wait for the end of the program; then the recording ends and the program goes on "
         "(default: 120, at most 3000)",
     )  # fmt: skip
     command.add_argument(
-        "--settle", type=_seconds(0, 60), metavar="SECONDS",
+        "--settle", type=_between(0, 60), metavar="SECONDS",
         help="how long to go on recording after the end of the program, because some events arrive late "
         "(default: 2, at most 60)",
     )  # fmt: skip
 
 
-def _seconds(least: int, most: int) -> Callable[[str], int]:
-    def seconds(text: str) -> int:
+def _between(least: int, most: int) -> Callable[[str], int]:
+    def number(text: str) -> int:
         value = whole_number(text)
         if value is None or not least <= value <= most:
             raise argparse.ArgumentTypeError(f"must be a whole number from {least} to {most}")
         return value
 
-    return seconds
+    return number
 
 
 def _positive(text: str) -> int:
@@ -475,13 +481,17 @@ def _catch(options: argparse.Namespace) -> int:
     if options.symbols:
         Symbols(options.symbols)  # so that nobody learns of a wrong name only after the last run
     caught = catch(
-        folder, lambda log: _record_to(log, options), most=options.runs, tell=lambda line: _show(f"{safe(line)}\n")
-    )
+        folder, lambda log: _record_to(log, options),
+        failures=options.failures, most=options.runs, tell=lambda line: _show(f"{safe(line)}\n"),
+    )  # fmt: skip
     if not caught.bad:
         _show(f"\nNo failure in {counted(caught.runs, 'run')}, so there is nothing to compare.\n")
         return EXIT_SAME
     if not caught.good:
         raise InputError("no run was good, so there is nothing to compare with")
+    if len(caught.bad) < options.failures:
+        found = f"{counted(len(caught.bad), 'failure')} instead of {options.failures}"
+        _show(f"\nOnly {found} in {caught.runs} runs, so faildiff compares what there is.\n")
     command = ["compare", "--good", str(folder / "good*.pml"), "--bad", str(folder / "bad*.pml")]
     command += ["--process", pattern_of(caught.program, options.program[1:]), *_report_options(options)]
     command += [part for symbols in options.symbols for part in ("--symbols", str(symbols))]

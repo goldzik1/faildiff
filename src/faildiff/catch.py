@@ -1,4 +1,4 @@
-"""Record runs of a program until one of them fails: for failures that come only now and then."""
+"""Record runs of a program until it fails: for failures that come only now and then."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from .endings import describe_exit
 from .record import Recording, is_script
 
 ENOUGH = 3  # good runs, without which nothing can be rated
-_KEPT_GOOD, _KEPT_BAD = 5, 3  # logs. Hundreds of runs can come before the failure, and each log can have 100 MB.
+MOST_FAILURES = 3  # to wait for, because more bad logs are not kept
+_KEPT_GOOD = 5  # logs of good runs in a row. There can be hundreds before a failure, and each can have 100 MB.
 _SPECIAL = re.compile('["\u201c\u201d\u201e$%`\r\n\t]')  # in PowerShell or cmd, even between quotation marks
 
 
@@ -26,17 +27,23 @@ class Caught:
     program: str = ""  # its full path
 
 
-def catch(folder: Path, record: Callable[[Path], Recording], *, most: int, tell: Callable[[str], None]) -> Caught:
-    """Go on until there are a bad run, a good one after it and enough good ones, or until `most` runs were made.
+def catch(
+    folder: Path, record: Callable[[Path], Recording], *, failures: int, most: int, tell: Callable[[str], None]
+) -> Caught:
+    """Go on until there are `failures` bad runs, a good one after them and enough good ones, or `most` runs in all.
 
     `record` makes one recording. A run is good if the program ends with exit code 0. A good run after the failure
     shows that this was not the beginning of something else, such as an update.
+
+    Of many good runs in a row only the last ones are kept, and the first one after a failure. The good runs next to a
+    failure say most, because everything else had the least time to change.
 
     The very first run is seldom like the next ones, because it fills caches and creates files that they find. If it
     is a good one, its log is used only when there are not enough others.
     """
     caught, has_recovered = Caught(), False
     first: list[Path] = []
+    settled = 0  # good logs that stay: those before the last failure and the next one after it
     while caught.runs < most and not (has_recovered and len(caught.good) >= ENOUGH):
         caught.runs += 1
         log = folder / "run.pml"  # until it is known how the run ends
@@ -51,11 +58,13 @@ def catch(folder: Path, record: Callable[[Path], Recording], *, most: int, tell:
         kept = caught.bad if not is_good else caught.good if caught.runs > 1 else first
         kept.append(log.rename(folder / f"{'good' if is_good else 'bad'}{caught.runs}.pml"))
         tell(f"run {caught.runs}: {ending}, {run.events:,} events, {kept[-1].name}")
-        if is_good and not caught.bad and len(kept) > _KEPT_GOOD:
-            kept.pop(0).unlink()
-        elif not is_good and len(kept) > _KEPT_BAD:
-            kept.pop().unlink()
-        has_recovered |= is_good and bool(caught.bad)
+        if not is_good:
+            settled = len(caught.good) + 1
+            if len(caught.bad) > MOST_FAILURES:
+                caught.bad.pop().unlink()
+        elif len(caught.good) > settled + _KEPT_GOOD:
+            caught.good.pop(settled).unlink()
+        has_recovered |= is_good and len(caught.bad) >= failures
         if run.exit_code is None:
             break  # the program is still there, and it would disturb the next run
     if len(caught.good) < ENOUGH:

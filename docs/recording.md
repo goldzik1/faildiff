@@ -54,15 +54,20 @@ faildiff catch flaky --procmon C:\Tools\ProcessMonitor -- C:\Acme\app.exe --fast
 This records one run after the other into the new folder `flaky` until one fails, which means until the program ends with
 another exit code than 0. If your program says it in another way, put a script around it. Then faildiff goes on until
 there are three good runs and one of them came after the failure, and compares them. The options are those of
-`faildiff record`, those of the report, `--symbols`, and this one:
+`faildiff record`, those of the report, `--symbols`, and these two:
 
 | Option | |
 | --- | --- |
-| `--runs` | Give up after this number of runs. The default is 100. |
+| `--failures` | Go on until the program has failed this number of times, 1 to 3. The default is 1. A second failure removes what merely happened by chance in the first. If the failure is rare, raise `--runs` as well. |
+| `--runs` | Give up after this number of runs. The default is 100. If there are fewer failures than you want, but at least one, faildiff compares what there is. |
 
-Of the good runs before the failure only the last five are kept, so a long hunt does not fill the disk. The log of the
-very first run is deleted as soon as there are three other good ones: it fills caches, and so it is seldom like the
-rest. The other logs stay in the folder, and above the report is the `faildiff compare` command that gives the same one.
+Of many good runs in a row only the last five are kept, and the first one after a failure, so a long hunt does not fill
+the disk. The log of the very first run is deleted at the end if there are three other good ones: it fills caches, and
+so it is seldom like the rest. The other logs stay in the folder, and above the report is the `faildiff compare` command
+that gives the same one.
+
+Two failures can have different reasons, so the report also compares each of them by itself and says when they fail in
+different ways.
 
 A run that takes longer than `--timeout` counts as a failure and is the last one, because the program is still there.
 

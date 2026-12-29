@@ -15,14 +15,16 @@ from faildiff.cli import main
 from faildiff.model import Process
 from faildiff.record import Recording
 from faildiff.scope import matches
-from programs import SETTINGS, acme
+from programs import LICENSE, SETTINGS, acme
 from synth import play
 
 PROGRAM = r"C:\Acme\app.exe"
 GAPS = "gaps"  # a run whose log lacks events
 
 
-def play_runs(folder: Path, endings: Sequence[int | str | None], *, most: int = 99) -> tuple[Caught, list[str]]:
+def play_runs(
+    folder: Path, endings: Sequence[int | str | None], *, failures: int = 1, most: int = 99
+) -> tuple[Caught, list[str]]:
     """Catch a failure of a program that ends like this, again and again in the last way."""
     told: list[str] = []
     waiting = list(endings)
@@ -34,7 +36,7 @@ def play_runs(folder: Path, endings: Sequence[int | str | None], *, most: int = 
         code = ending if isinstance(ending, int) else 0 if ending == GAPS else None
         return Recording(log, 41022, 12.5, PROGRAM, code, ending != GAPS)
 
-    return catch(folder, record, most=most, tell=told.append), told
+    return catch(folder, record, failures=failures, most=most, tell=told.append), told
 
 
 def names(paths: Sequence[Path]) -> list[str]:
@@ -51,6 +53,21 @@ def test_goes_on_until_a_good_run_after_the_failure(tmp_path: Path) -> None:
     assert told[7] == "run 8: exit code 1, 41,022 events, bad8.pml"
 
 
+def test_waits_for_more_failures_and_keeps_the_good_runs_next_to_them(tmp_path: Path) -> None:
+    """These say most, because everything else had the least time to change."""
+    caught, _ = play_runs(tmp_path, [*[0] * 8, 1, *[0] * 9, 1, *[0] * 9, 1, 0], failures=3)
+    good = [*range(4, 9), 10, *range(14, 19), 20, *range(24, 29), 30]
+    assert names(caught.good) == [f"good{number}.pml" for number in good]
+    assert names(caught.bad) == ["bad9.pml", "bad19.pml", "bad29.pml"]
+    assert {path.name for path in tmp_path.iterdir()} == {*names(caught.good), *names(caught.bad)}
+
+
+def test_gives_up_with_fewer_failures_than_wanted(tmp_path: Path) -> None:
+    caught, _ = play_runs(tmp_path, [0, 0, 1, 0], failures=2, most=12)
+    assert (caught.runs, names(caught.bad)) == (12, ["bad3.pml"])
+    assert names(caught.good) == [f"good{number}.pml" for number in (2, 4, 8, 9, 10, 11, 12)]
+
+
 def test_early_failure_needs_more_good_runs(tmp_path: Path) -> None:
     caught, _ = play_runs(tmp_path, [1, 0, 1, 0, 0])
     assert names(caught.good) == ["good2.pml", "good4.pml", "good5.pml"]
@@ -61,6 +78,20 @@ def test_frequent_failures_do_not_fill_the_disk(tmp_path: Path) -> None:
     caught, _ = play_runs(tmp_path, [1, 1, 1, 1, 1, 0, 0, 0])
     assert names(caught.bad) == ["bad1.pml", "bad2.pml", "bad3.pml"]
     assert len(list(tmp_path.iterdir())) == 6
+
+
+def test_help_says_how_many_logs_there_can_be(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    row, counts = [0] * 9, []
+    for failures in (1, 2, 3):
+        folder = tmp_path / str(failures)
+        folder.mkdir()
+        play_runs(folder, [*row, *[1, *row] * (failures - 1), 1, 1, 1, 1, 0], failures=failures)
+        counts.append(len(list(folder.iterdir())))
+    with pytest.raises(SystemExit):
+        main(["catch", "--help"])
+    about = " ".join(capsys.readouterr().out.split())
+    assert "at most {} logs: ".format(*counts) in about
+    assert "With --failures 2 or 3 there can be {1} or {2}.".format(*counts) in about
 
 
 @pytest.mark.parametrize(("ending", "good", "bad"), [(0, 5, 0), (1, 0, 3)], ids=["never", "always"])
@@ -88,8 +119,9 @@ def test_first_run_is_used_only_if_there_are_not_enough_others(tmp_path: Path) -
         assert {path.name for path in (tmp_path / folder).iterdir()} == {*good, *names(caught.bad)}
 
 
-def test_program_that_hangs_is_the_last_run(tmp_path: Path) -> None:
-    caught, told = play_runs(tmp_path, [0, 0, None])
+@pytest.mark.parametrize("failures", [1, 2])
+def test_program_that_hangs_is_the_last_run(failures: int, tmp_path: Path) -> None:
+    caught, told = play_runs(tmp_path, [0, 0, None], failures=failures)
     assert (names(caught.good), names(caught.bad)) == (["good1.pml", "good2.pml"], ["bad3.pml"])
     assert told[-1] == "run 3: still running, 41,022 events, bad3.pml"
 
@@ -151,6 +183,36 @@ def test_command_compares_what_it_has_caught(
     assert (program, main(command)) == ("faildiff", 1)
     assert capsys.readouterr().out == report
     assert symbols == [[Path("build"), Path("my libs")]] * 3, "before the first run, for the report, by hand"
+
+
+@pytest.mark.parametrize(
+    ("options", "remark"),
+    [
+        (["--failures", "2"], ""),
+        (
+            ["--failures", "3", "--runs", "7"],
+            "Only 2 failures instead of 3 in 7 runs, so faildiff compares what there is.\n\n",
+        ),
+    ],
+    ids=["enough", "too few"],
+)
+def test_two_failures_with_different_reasons(
+    options: list[str], remark: str, recordings: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    recordings += ["", "", "", "config", "", "registry", ""]
+    assert main(["catch", str(tmp_path / "logs"), *options, "--", PROGRAM]) == 1
+    progress, _, rest = capsys.readouterr().out.partition("\n\n")
+    assert progress.splitlines()[-1] == "run 7: exit code 0, 163 events, good7.pml"
+    assert rest.startswith(f"{remark}The logs of 4 good runs and 2 bad runs are in ")
+    report = rest.partition("\n\nThe bad runs fail in different ways: ")[2]
+    assert re.findall(r"^  bad\d\.pml: score .* (\S+) returns", report, re.MULTILINE) == [SETTINGS, LICENSE]
+
+
+@pytest.mark.parametrize("number", ["0", "4", "two"])
+def test_impossible_number_of_failures(number: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["catch", "logs", "--failures", number, "--", PROGRAM])
+    assert "argument --failures: must be a whole number from 1 to 3" in capsys.readouterr().err
 
 
 def test_wrong_folder_of_symbols_is_found_before_the_first_run(recordings: list[str], tmp_path: Path) -> None:

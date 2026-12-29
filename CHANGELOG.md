@@ -19,7 +19,8 @@ Without Python, download `faildiff-0.1.0-windows.zip` below, unpack it, open a c
   and rates the differences. It names the place in the code that asked for the operation, and with `--symbols` the
   function and the source line. The report comes as text, HTML, Markdown or JSON, and `--redact` hides names and secrets.
 - `faildiff record` records one run with Process Monitor.
-- `faildiff catch` records one run after the other until one fails, and compares it with the good ones.
+- `faildiff catch` records one run after the other until one fails, or up to three with `--failures`, and compares
+  them with the good ones.
 - `faildiff processes` lists the processes in a log.
 - `faildiff demo` compares four small invented logs that come with the package.
 

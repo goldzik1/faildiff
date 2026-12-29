@@ -151,8 +151,9 @@ rights a mistake in faildiff was to blame. It has been repaired, and now this ca
 real weak spot: a request that no good run knows gets lost among everything that the program no longer does. The line
 diff has only the events of the program, without time and PID.
 
-**It raises false alarms, too.** 244 times a good run was compared with three others as if it were bad. faildiff called a
-difference significant 34 times: 33 times with medium confidence and once with high.
+**It raises false alarms, too.** 244 times a good run was compared with three others as if it were bad, most of them in
+combinations of the same 12 recordings. faildiff called a difference significant 34 times: 33 times with medium
+confidence and once with high.
 
 ## How to read the report
 

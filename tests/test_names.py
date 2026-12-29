@@ -10,7 +10,7 @@ from collections.abc import Callable
 import pytest
 
 from conftest import quickly
-from faildiff.names import NamePatterns
+from faildiff.names import NamePatterns, places_in_tree, tree_of
 
 LOWER, UPPER, DIGITS = string.ascii_lowercase, string.ascii_uppercase, string.digits
 Generator = Callable[[random.Random], str]
@@ -159,6 +159,24 @@ def test_very_deep_and_very_long_paths() -> None:
     patterns = NamePatterns([[deep, "a" * 100_000 + "1"], [deep, "a" * 100_000 + "2"]])
     assert patterns(deep) == deep
     assert re.fullmatch(r"\*|a+\*|a+3", patterns("a" * 100_000 + "3"))
+
+
+def test_very_long_names_that_begin_in_different_ways() -> None:
+    names = [f"q{letter}{'k' * 900_000}1234.tmp" for letter in "abcd"]
+    with quickly(10):
+        patterns = NamePatterns([[name] for name in names[:3]])
+        assert patterns(names[3]) == patterns.learned[0] == "*.tmp"
+
+
+@pytest.mark.parametrize("path", [r"c:\acme\a.txt", r"\\server\share\a.txt", "a.txt", "\\".join("x" * 60), "a\\" * 48])
+def test_places_that_the_tree_of_names_knows(path: str) -> None:
+    known, todo = set(), [("", tree_of([path]))]
+    while todo:
+        above, tree = todo.pop()
+        known |= {above + name for name in tree}
+        todo += [(f"{above}{name}\\", below) for name, below in tree.items()]
+    assert set(places_in_tree(path)) == known
+    assert next(places_in_tree(path)) == path
 
 
 def test_name_with_many_numbers() -> None:

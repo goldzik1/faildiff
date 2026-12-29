@@ -31,11 +31,13 @@ _DECODE_ERRORS = (
 
 _MAX_SIZE = 1 << 32  # procmon-parser reads event offsets as 32-bit numbers
 _MAX_TEXT = 1 << 18  # longer texts do not occur in real logs and would take the parser minutes to read
+_MAX_SHARED_TEXT = 1 << 25  # bytes for all processes together, when a small log has so much
 _BYTES_PER_OFFSET = 5
 _BYTES_PER_MODULE = 56  # in the log of a 32-bit Windows, 64 otherwise
 
 _SHORT, _NUMBER = struct.Struct("<H"), struct.Struct("<I")
 _PROCESS_LINKS = struct.Struct("<IIII")  # index, PID, parent PID, index of the parent
+_PROCESS_TEXTS = struct.Struct("<56x8I")  # numbers of integrity, user, name, path, command line and 3 from the version
 _HEAD = struct.Struct("<IIIHHIQQIHHII")  # start of every event, "CommonEventStruct" in procmon-parser
 _ENDS = struct.Struct("<H6x16s16sHH")  # network events: flags, addresses and ports of both ends
 _CLASSES = {1: "process", 2: "registry", 3: "file", 5: "network", 6: "pipe"}
@@ -212,17 +214,23 @@ def _check_sizes(data: mmap.mmap, header: Header) -> None:
     """Refuse tables that promise more than the file can hold.
 
     In a crafted file many entries can point to the same text or to the same list of modules. procmon-parser
-    reads it anew for each of them, so without this check it could be busy for minutes with 100 KB.
+    reads it anew for each of them, so without this check it could be busy for minutes with 100 KB. Processes can
+    share a text in a real log, too. But a long one in thousands of processes would fill the memory and the report.
     """
     if header.number_of_events * _BYTES_PER_OFFSET > len(data):
         raise PMLError("it promises more events than it can hold")
+    lengths: list[int] = []
     total = 0
     for length in _text_lengths(data, header):
+        lengths.append(length)
         total += length
         if length > _MAX_TEXT or total > len(data) or length % 2:  # an odd one puts the parser out of step
             raise PMLError("impossible text length")
     count_at = 104 if header.is_64bit else 100  # where a process record has the number of its modules
     records = _process_records(data, header.process_table_offset)
+    shown = sum(lengths[number] for at in records for number in _PROCESS_TEXTS.unpack_from(data, at))
+    if shown > max(_MAX_SHARED_TEXT, len(data)):
+        raise PMLError("too many processes share a long text")
     if sum(_NUMBER.unpack_from(data, at + count_at)[0] for at in records) * _BYTES_PER_MODULE > len(data):
         raise PMLError("it promises more modules than it can hold")
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 
 from .normalize import NumberedForms, with_examples
@@ -148,6 +148,18 @@ def tree_of(paths: Iterable[str]) -> Tree:
     return root
 
 
+def places_in_tree(path: str) -> Iterator[str]:
+    """The path itself and then the folders above it, as far as tree_of() tells them apart.
+
+    A crafted path can have a million backslashes. Cutting off one name at a time would copy the rest each time.
+    """
+    yield path
+    names = path.split("\\", _MAX_DEPTH)
+    while len(names) > 1:
+        names.pop()
+        yield "\\".join(names)
+
+
 def _patterns(runs: list[list[str]]) -> list[tuple[NamePattern, list[set[str]]]]:
     """Group names by form and keep the forms that at least two runs support."""
     found = _python_patterns(runs)
@@ -225,11 +237,9 @@ def _pattern(key: Sequence[str | None], runs: list[dict[str, list[str]]], *, is_
 
 def _split_prefix(samples: list[str]) -> tuple[str, list[str]]:
     """Separate constant letters at the start: `nsea1b7` and `nsb2772` begin with "ns"."""
-    prefix = samples[0]
-    for sample in samples[1:]:
-        while not sample.startswith(prefix):
-            prefix = prefix[:-1]
-    prefix = re.match(r"[a-z]*", prefix).group()  # type: ignore[union-attr]
+    first, last = min(samples), max(samples)  # what these two have in common, all have in common
+    length = next((i for i, (a, b) in enumerate(zip(first, last)) if a != b), len(first))
+    prefix = re.match(r"[a-z]*", first[:length]).group()  # type: ignore[union-attr]
     is_counter = all(sample[len(prefix) :].isdigit() for sample in samples)
     if len(samples) <= 3 and not is_counter and (len(prefix) > 3 or prefix[-1:] in tuple("abcdef")):
         prefix = prefix[:-1]  # two or three random names easily share one more letter

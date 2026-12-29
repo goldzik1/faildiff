@@ -10,7 +10,7 @@ from .aliases import Alias, Renamer, find_aliases
 from .details import ENTRIES, ENTRY_SEPARATOR, NAME_LISTS, is_compared, is_network, listed_folder
 from .identity import Key, Role, RoleTable
 from .invented import InventedNames
-from .names import NamePatterns
+from .names import NamePatterns, places_in_tree
 from .normalize import Masked, constants, render
 from .pools import Pools
 from .prepare import Prepared, Spot
@@ -117,11 +117,10 @@ class View:
         """The text in the log behind normalized paths. They may be folders of what the log contains."""
         found: dict[str, str] = {}
         for key, spot in zip(self.keys, self.prepared.spots):
-            path, below = key.path, 0
-            while path:
+            for path in places_in_tree(key.path):
                 if path in wanted and path not in found:
+                    below = key.path.count("\\") - path.count("\\")
                     found[path] = self.run.events[spot.first].path.rsplit("\\", below)[0]
-                path, below = path.rpartition("\\")[0], below + 1
         return found
 
     def data(self, position: int, name: str, lens: Lens) -> Iterator[tuple[str, str]]:

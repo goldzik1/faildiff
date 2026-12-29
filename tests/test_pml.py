@@ -407,6 +407,17 @@ def test_entries_that_share_one_long_text(tmp_path: Path) -> None:
         load(bytes(data), tmp_path)
 
 
+@pytest.mark.parametrize("read", [load, overview])
+def test_processes_that_share_one_long_text(tmp_path: Path, read: Callable[[bytes, Path], object]) -> None:
+    """Each of them would show it. In a real log many processes share short ones."""
+    log = Capture(1)
+    for _ in range(160):
+        log.start(r"C:\Acme\app.exe", "a" * 110_000)
+    del log.writer.events[:]
+    with pytest.raises(InputError, match="too many processes share a long text"):
+        read(log.to_bytes(), tmp_path)
+
+
 def test_processes_that_share_one_list_of_modules(tmp_path: Path) -> None:
     log = Capture(1)
     app = log.start()

@@ -478,6 +478,13 @@ def test_name_at_the_end_of_a_long_chain() -> None:
     assert len(role.name) < 1100
 
 
+def test_very_long_name_above_thousands_of_processes() -> None:
+    name = "a" * 100_000
+    parent = Role(0, "target", name, "", None, title_of(name, None, 0))
+    assert parent.name == f"{'a' * 1000}..."
+    assert len(title_of(name, parent, 7)) < 2100
+
+
 def test_process_without_a_path_is_named(lab: Lab) -> None:
     """The log starts after the helper, so its creation is not in it."""
 

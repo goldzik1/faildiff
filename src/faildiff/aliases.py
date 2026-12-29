@@ -14,8 +14,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from itertools import islice
 
-from .names import Tree, tree_of
+from .names import Tree, places_in_tree, tree_of
 from .normalize import VOLATILE
 
 # Forms that identify an object, so one alone is enough to pair two names.
@@ -35,6 +36,7 @@ _GLOBAL_IDS = re.compile(r"\\(?:clsid|interface|typelib|appid|component categori
 
 _SAME_CONTENT = 0.5
 _MAX_PAIRS = 250_000  # to compare one by one
+_MAX_ENDS = 64  # of names behind one place in a text. A crafted command line can have thousands of them.
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,20 +73,19 @@ class Renamer:
         self._longest = max(map(len, names), default=0)
 
     def __call__(self, path: str) -> str:
-        head = path
-        while head:
-            if (known := self._names.get(head)) is not None:
-                return self._patterns(known + path[len(head) :])
-            head = head.rpartition("\\")[0]
+        for place in places_in_tree(path):
+            if (known := self._names.get(place)) is not None:
+                return self._patterns(known + path[len(place) :])
         return path
 
     def in_text(self, text: str) -> str:
         """For a value with paths in it, such as a command line."""
         parts, done = [], 0
         for root in _ROOT.finditer(text):
-            start = root.start()
-            ends = [end.start() for end in _NAME_END.finditer(text, root.end(), start + self._longest + 1)]
-            for end in reversed(ends if start >= done else ()):
+            if (start := root.start()) < done:
+                continue
+            found = islice(_NAME_END.finditer(text, root.end(), start + self._longest + 1), _MAX_ENDS)
+            for end in reversed([end.start() for end in found]):
                 if (known := self._names.get(text[start:end])) is not None:
                     parts += [text[done:start], known]
                     done = end

@@ -130,10 +130,12 @@ class _Candidate:
 
 def title_of(name: str, parent: Role | None, twins: int) -> str:
     """Name of a process behind those of its ancestors. `twins` are the ones with the same name before it."""
+    # A log can hold thousands of processes with very long names, or a chain of them. All that in each title would
+    # fill the memory.
+    name = name if len(name) <= _LONGEST_NAME else f"{name[:_LONGEST_NAME]}..."
     own = f"{name} #{twins + 1}" if twins else name
     if not parent:
         return own
-    # A log can hold a chain of thousands of processes. All their names in each title would fill the memory.
     above = parent.name if len(parent.name) <= _LONGEST_NAME else f"{parent.name.partition(' > ')[0]} > ..."
     return f"{above} > {own}"
 

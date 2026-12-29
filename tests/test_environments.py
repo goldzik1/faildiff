@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from conftest import Lab, quickly
-from faildiff.aliases import find_aliases
+from faildiff.aliases import Renamer, find_aliases
 from faildiff.report.content import Report
 from synth import MORNING, PC, SECOND, VM, Capture, Machine, play, reads, runs, script
 
@@ -256,6 +257,31 @@ def test_thousands_of_folders_with_other_numbers(is_equal: bool) -> None:
         aliases = find_aliases(orders(10_000), orders(10_000), orders(70_000))
         expected = [(rf"C:\Orders\{10_000 + number}", rf"C:\Orders\{70_000 + number}") for number in range(3000)]
         assert [(alias.good, alias.bad) for alias in aliases] == (expected if is_equal else [])
+
+
+def test_text_that_wants_to_be_in_the_way_of_another_name() -> None:
+    """One renamed folder is enough to look for its name everywhere, and a crafted log can offer thousands of places."""
+    folder = r"c:\d" + "\\" + "k," * 4000
+    renamer = Renamer({f"{folder}2222": f"{folder}1111"}, str)
+    with quickly(15):
+        assert renamer.in_text("c:\\" * 200_000) == "c:\\" * 200_000
+        assert renamer("c:\\e" + "\\" * 900_000) == "c:\\e" + "\\" * 900_000
+    assert renamer(rf"{folder}2222\x\y.txt") == rf"{folder}1111\x\y.txt"
+
+
+def test_path_of_backslashes_beside_a_renamed_folder(lab: Lab) -> None:
+    """It is longer than Windows allows, but a CSV file can have it."""
+
+    def app(folder: str, seed: int) -> Path:
+        steps = script(*BEFORE, ("CreateFile", rf"C:\Acme\{folder}\a\b.txt"), ("CreateFile", r"C:\e\LONG"))
+        [path] = lab.save([play(steps, seed)], csv=True)
+        path.write_text(path.read_text("utf-8-sig").replace("LONG", "\\" * 900_000), "utf-8-sig")
+        return path
+
+    good, bad = [app("srv1111", seed) for seed in (1, 2, 3)], app("srv2222", 9)
+    with quickly(15):
+        report = lab.compare(good, bad)
+    assert list(conditions(report).values()) == [([r"C:\Acme\srv1111"], [r"C:\Acme\srv2222"])]
 
 
 def test_other_name_of_the_same_form_is_shown_as_recorded(lab: Lab) -> None:

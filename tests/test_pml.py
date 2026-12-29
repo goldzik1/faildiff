@@ -214,6 +214,84 @@ def test_equal_events_are_decoded_once(tmp_path: Path, monkeypatch: pytest.Monke
     assert len(asked) < 20
 
 
+def last_read(log: Capture) -> int:
+    """Position of the last ReadFile event in the file."""
+    return event_offset(log.to_bytes(), max(row for row, e in enumerate(log.writer.events, 1) if e.op == "ReadFile"))
+
+
+@pytest.mark.parametrize(
+    ("length", "text", "path"),
+    [
+        (0x8000 | 8, b"C:\\b.bin", "C:\\b.bin"),  # the way Procmon writes nearly every path
+        (0x8000 | 8, b"C:\\\xe4.bin", None),
+        (0x8000 | 28, b"C:\\Acme\\" + b"b" * 18, "C:\\Acme\\" + "b" * 18),  # the event has room for 26 bytes
+        (99, "C:\\Acme\\b.bin".encode("utf-16-le"), "C:\\Acme\\b.bin"),
+        (8, "C:\\b\0bin".encode("utf-16-le"), "C:\\b"),
+        (4, "C:\\\ud800".encode("utf-16-le", "surrogatepass"), "C:\\\ufffd"),
+    ],
+    ids=["ASCII", "not ASCII", "ASCII, too long", "UTF-16, too long", "NUL", "half a character"],
+)
+def test_path_of_an_event_like_others(tmp_path: Path, length: int, text: bytes, path: str | None) -> None:
+    """procmon-parser is not asked for it, because all but the path is known from the others."""
+    log = play(script(*[("ReadFile", r"C:\Acme\a.bin")] * 3), 1)
+    start = last_read(log)
+    depth = struct.unpack_from("<H", log.to_bytes(), start + 40)[0]
+    run = load(patched(log, start + 52 + depth * 8 + 64, struct.pack("<HH", length, 0) + text), tmp_path)
+    found = [event.path for event in run.events if event.operation == "ReadFile"]
+    assert found == [r"C:\Acme\a.bin"] * 2 + [path] * (path is not None)
+    assert ("skipped 1 event that could not be decoded" in run.warnings) == (path is None)
+
+
+@pytest.mark.parametrize("place", [44, 48], ids=["size of Detail", "place of the data behind it"])
+def test_event_like_others_with_a_wrong_size(tmp_path: Path, place: int) -> None:
+    log = play(script(*[("ReadFile", r"C:\Acme\a.bin")] * 3), 1)
+    run = load(patched(log, last_read(log) + place, struct.pack("<I", 60)), tmp_path)
+    assert sum(event.operation == "ReadFile" for event in run.events) == 2
+    assert "skipped 1 event that could not be decoded" in run.warnings
+
+
+def test_value_without_any_data(tmp_path: Path) -> None:
+    """The log says that there is an answer, but it is empty. That is not the same as a request without an answer."""
+    log = play(script(("RegQueryValue", r"HKCU\Acme\Mode", "NAME NOT FOUND"), ("RegQueryValue", r"HKCU\Acme\Mode")), 1)
+    row = max(row for row, event in enumerate(log.writer.events, 1) if event.op == "RegQueryValue")
+    start = event_offset(log.to_bytes(), row)
+    run = load(patched(log, start + struct.unpack_from("<I", log.to_bytes(), start + 48)[0], bytes(2)), tmp_path)
+    assert [event.detail for event in run.events if event.operation == "RegQueryValue"] == [{"Length": "144"}, None]
+    assert "Detail could not be decoded for 1 event" in run.warnings
+
+
+def test_log_of_a_32_bit_windows(tmp_path: Path) -> None:
+    """Its pointers are shorter, so the parameters and the path of an event are in other places."""
+    path = r"C:\Acme\a long name.bin"
+    log = play(script(*[("ReadFile", path)] * 3), 1)
+    for event in log.writer.events:
+        event.stack = ()
+    data = bytearray(log.to_bytes())
+    struct.pack_into("<I", data, 8, 0)
+    text = struct.pack("<HH", len(path), 0) + path.encode("utf-16-le")
+    for row, event in enumerate(log.writer.events, 1):
+        if event.op == "ReadFile":
+            start = event_offset(data, row) + 52 + 44
+            data[start : start + len(text)] = text
+    reads = [event for event in load(bytes(data), tmp_path).events if event.operation == "ReadFile"]
+    assert [event.path for event in reads] == [path] * 3
+    assert all(event.detail and event.detail["Length"] == "4096" for event in reads)
+
+
+def test_same_addresses_in_two_processes(tmp_path: Path) -> None:
+    """A stack holds only addresses. Which module is there depends on the process."""
+    log = Capture(1)
+    app = log.start()
+    helper = log.start(r"C:\Acme\helper.exe", by=app)
+    program = app.modules["app.exe"]
+    helper.modules = app.modules | {"helper.exe": replace(program, path=helper.image)}
+    del helper.modules["app.exe"]
+    for each in (app, helper):
+        each.main.do("ReadFile", r"C:\Acme\a.bin", at=0x1234)
+    callers = [event.caller for event in load(log.to_bytes(), tmp_path).events if event.operation == "ReadFile"]
+    assert [str(caller.frames[0]) for caller in callers] == ["app.exe+0x1234", "helper.exe+0x1234"]
+
+
 def test_damaged_event_of_an_operation_that_is_left_out(tmp_path: Path) -> None:
     """It counts as damaged like any other. How much of a log is damaged is worth a warning."""
     log = play(script(("IRP_MJ_CLOSE", r"C:\Acme\part1.bin")), 1)

@@ -46,6 +46,16 @@ def test_new_random_name_is_no_difference(lab: Lab, kind: str) -> None:
     assert [fold.differences for fold in report.calibration] == [0, 0, 0]
 
 
+def test_results_of_files_with_random_names_count_together(lab: Lab) -> None:
+    """Which of these files the virus scanner still holds is chance."""
+
+    def app(log: Capture, *, results: Sequence[str] = ("SUCCESS", "SHARING VIOLATION")) -> None:
+        files = [("CreateFile", rf"{TEMP}\{NAMES['GetTempFileName'](log.random)}", result) for result in results]
+        script(*BEFORE, *files, *AFTER)(log)
+
+    assert lab.compare(runs(app), play(app, 9, results=("SHARING VIOLATION", "SUCCESS"))).differences == 0
+
+
 @pytest.mark.parametrize(
     "names",
     [("3f2a", "a91b", "77ce", "4821"), ("3f2a", "4821", "77ce", "a91b"), ("812", "9144", "77", "640")],

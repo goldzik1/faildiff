@@ -1,0 +1,25 @@
+name: Error or crash
+description: faildiff stops with an error, cannot read a log, or a command does not work.
+labels: [bug]
+body:
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The command and its output. Replace names that nobody should see. Do not attach real logs.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Traceback
+      description: "After an internal error: set `FAILDIFF_DEBUG=1`, run it again and read the output before you paste it."
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      placeholder: faildiff 0.1.0, Python 3.14, Process Monitor 4.21, Windows 11 24H2
+    validations:
+      required: true

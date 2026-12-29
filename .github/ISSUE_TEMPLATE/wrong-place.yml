@@ -1,0 +1,35 @@
+name: faildiff points at the wrong place
+description: You know what broke the bad run, and the report names something else first.
+labels: [ranking]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        These reports are the most useful ones, because they show where the method fails.
+        **Do not attach real logs.** They contain names, paths and command lines of your computer.
+  - type: textarea
+    id: expected
+    attributes:
+      label: What really made the difference
+      description: "If you can, as Process Monitor shows it: operation, path and result in a good and in the bad run."
+      placeholder: "CreateFile C:\\ProgramData\\Acme\\license.dat returns ACCESS DENIED in the bad run"
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: What faildiff printed
+      description: Run it again with `--redact`, read the result, and leave out what nobody should see.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: runs
+    attributes:
+      label: How the runs were recorded
+      description: "How many good and bad runs, in which order, on one computer or on several, PML or CSV?"
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      placeholder: faildiff 0.1.0, Process Monitor 4.21, Windows 11 24H2

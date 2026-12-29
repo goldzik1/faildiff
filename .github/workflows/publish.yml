@@ -1,0 +1,26 @@
+# Uploads the files of a release to PyPI. It is started by hand and needs a "trusted publisher" on PyPI for this
+# repository, this file and the environment "pypi". CONTRIBUTING.md has the steps.
+name: Publish on PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to upload, for example v0.1.0
+        required: true
+
+permissions: {}
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist --pattern "*.whl" --pattern "*.tar.gz"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

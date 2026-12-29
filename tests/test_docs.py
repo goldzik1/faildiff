@@ -34,7 +34,7 @@ ROOT = Path(__file__).parents[1]
 README = (ROOT / "README.md").read_text("utf-8")
 SCORING = (ROOT / "docs" / "scoring.md").read_text("utf-8")
 JSON = (ROOT / "docs" / "json.md").read_text("utf-8")
-EXAMPLE = ROOT / "tests" / "data" / "synthetic"
+EXAMPLE = ROOT / "src" / "faildiff" / "demo"
 
 
 def test_example_in_the_readme_is_what_the_tool_prints(capsys: pytest.CaptureFixture[str]) -> None:
@@ -51,11 +51,22 @@ def test_example_logs_are_the_synthetic_ones(tmp_path: Path) -> None:
     assert written == {path.name: path.read_bytes() for path in EXAMPLE.iterdir()}
 
 
-def test_every_option_is_in_the_readme(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit):
-        main(["compare", "--help"])
-    options = set(re.findall(r"--[a-z-]+", capsys.readouterr().out)) - {"--help"}
-    assert options == set(re.findall(r"`(--[a-z-]+)`", README))
+def test_every_command_and_every_option_is_in_the_readme(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHON_COLORS", "0")  # Python 3.14 colours the help when FORCE_COLOR is set
+
+    def help_of(*command: str) -> str:
+        with pytest.raises(SystemExit):
+            main([*command, "--help"])
+        return capsys.readouterr().out
+
+    listed = re.search(r"\{([a-z,]+)\}", help_of())
+    assert listed
+    commands = listed[1].split(",")
+    assert {command for command in commands if f"faildiff {command}" not in README} == set()
+    options = {option for command in commands for option in re.findall(r"--[a-z-]+", help_of(command))}
+    assert options - {"--help"} == set(re.findall(r"`(--[a-z-]+)`", README))
 
 
 def test_every_field_of_the_json_report_is_described() -> None:

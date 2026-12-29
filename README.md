@@ -40,7 +40,7 @@ RESULT_CHANGED  score 98/100, confidence high
 ```
 
 *This example is synthetic: an imaginary program with four worker threads and random file names, made
-for the tests. The logs are in this repository, so you can [try it](#try-it) without recording anything.*
+for the tests. The logs come with faildiff, so you can [try it](#try-it) without recording anything.*
 
 It is meant for questions like these:
 
@@ -103,8 +103,13 @@ You need Git, Python 3.11 or newer and [pipx](https://pipx.pypa.io). The package
 git clone https://github.com/goldzik1/faildiff
 cd faildiff
 pipx install .
-faildiff compare --good tests/data/synthetic/good*.pml --bad tests/data/synthetic/bad1.pml --process app.exe
+faildiff demo
 ```
+
+`faildiff demo` compares the four synthetic logs of the example above and prints the whole report. The first
+lines show the `faildiff compare` command that does the same. The options `--json`, `--top` and `--redact`
+work here as well, see the table [below](#record-your-own-runs). The exit code is always 0, unless there is
+an error.
 
 Process Monitor itself cannot open these synthetic logs, because they have only the parts that faildiff
 reads. faildiff is developed on Windows. Other systems are not tested.

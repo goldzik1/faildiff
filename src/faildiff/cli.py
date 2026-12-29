@@ -6,6 +6,7 @@ import argparse
 import errno
 import glob
 import os
+import re
 import shutil
 import sys
 import traceback
@@ -24,6 +25,7 @@ from .report.terminal import render_terminal, safe
 from .scope import Selection
 
 EXIT_SAME, EXIT_DIFFERENT, EXIT_ERROR = 0, 1, 2
+EXIT_OK = 0  # of a command that does not tell with its exit code whether there is a difference
 ISSUES = "https://github.com/goldzik1/faildiff/issues"
 
 _RECORDING = """\
@@ -47,9 +49,17 @@ exit code:
   2  error
 """
 
+_DEMO_EXIT = """\
+exit code:
+  0  the report was written. It shows a significant difference, so "faildiff compare" would end
+     with 1 here, but in a demonstration that would look like an error.
+  2  error
+"""
+
 
 def main(arguments: Sequence[str] | None = None) -> int:
-    options = _parser().parse_args(arguments)
+    given = list(sys.argv[1:] if arguments is None else arguments)
+    options = _parser().parse_args(given, argparse.Namespace(given=given))
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
@@ -84,6 +94,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"faildiff {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     _add_compare(commands)
+    _add_demo(commands)
     return parser
 
 
@@ -112,6 +123,23 @@ def _add_compare(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "--include-process", action="append", default=[], metavar="NAME",
         help="also take this process, for example a service that works for the program; may be repeated",
     )  # fmt: skip
+    _add_report_options(command)
+
+
+def _add_demo(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "demo",
+        help="show the report for an invented program, without recording anything",
+        description="Show what a report looks like: compare the logs of an invented program that come with faildiff.",
+        epilog=_DEMO_EXIT,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    command.set_defaults(run=_demo)
+    _add_report_options(command)
+
+
+def _add_report_options(command: argparse.ArgumentParser) -> None:
+    """What every command that ends in a report has in common."""
     command.add_argument("--json", type=Path, metavar="FILE", help="also write the report as JSON")
     command.add_argument(
         "--top", type=_positive, default=20, metavar="N",
@@ -151,6 +179,22 @@ def _compare(options: argparse.Namespace) -> int:
     if problem:
         raise problem
     return EXIT_DIFFERENT if report.is_significant else EXIT_SAME
+
+
+def _demo(options: argparse.Namespace) -> int:
+    """Print a command that compares the example logs, and do the same as this command."""
+    logs = Path(__file__).parent / "demo"
+    command = ["compare", "--good", str(logs / "good*.pml"), "--bad", str(logs / "bad1.pml"), "--process", "app.exe"]
+    command += options.given[options.given.index("demo") + 1 :]
+    line = f"faildiff {' '.join(map(_quoted, command))}"
+    _show(f"app.exe and its four logs are invented. This command gives the same report:\n{line}\n\n")
+    _compare(_parser().parse_args(command))
+    return EXIT_OK
+
+
+def _quoted(argument: str) -> str:
+    """Double quotes are the only ones that PowerShell and cmd have in common."""
+    return argument if re.fullmatch(r"[\w.-]+", argument) else f'"{argument}"'
 
 
 def _check_names(logs: Sequence[Path], reports: Mapping[str, Path | None]) -> None:

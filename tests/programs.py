@@ -72,13 +72,13 @@ def _give_up(main: Thread, status: int) -> None:
 
 
 def record_example(folder: Path) -> list[Path]:
-    """Three good runs and a bad one, for trying faildiff without Process Monitor. They go into data/synthetic."""
+    """Three good runs and a bad one, for trying faildiff without Process Monitor: the logs of "faildiff demo"."""
     logs = [play(acme, seed, label=f"good{number}.pml") for number, seed in enumerate((1, 3, 4), 1)]
     logs.append(play(acme, 2, label="bad1.pml", failure="registry"))
     return [log.save(folder) for log in logs]
 
 
 if __name__ == "__main__":
-    target = Path(__file__).parent / "data" / "synthetic"
-    target.mkdir(parents=True, exist_ok=True)
+    target = Path(__file__).parents[1] / "src" / "faildiff" / "demo"
+    target.mkdir(exist_ok=True)
     print(*record_example(target), sep="\n")

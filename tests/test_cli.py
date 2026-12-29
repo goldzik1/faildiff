@@ -6,6 +6,7 @@ import errno
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -291,6 +292,30 @@ def test_redacted_report(good: list[str], bad: str, tmp_path: Path, capsys: pyte
     for text in (capsys.readouterr().out, target.read_text("utf-8")):
         assert "kim" not in text
         assert "SYNTH-PC" not in text
+
+
+@pytest.mark.parametrize("options", [[], ["--redact", "--top", "1", "--json", "my report.json"]], ids=["bare", "all"])
+def test_demo_shows_the_command_that_does_the_same(
+    options: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For somebody who has nothing recorded yet. The command can be pasted, so names with a blank are in quotes."""
+    monkeypatch.chdir(tmp_path)
+    assert main(["demo", *options]) == 0, "1 would look like an error here"
+    notice, line, empty, report = capsys.readouterr().out.split("\n", 3)
+    assert "invented" in notice
+    assert empty == ""
+    files = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    assert len(files) == options.count("--json")
+    program, *command = (quoted or plain for quoted, plain in re.findall(r'"([^"]*)"|(\S+)', line))
+    assert program == "faildiff"
+    assert main(command) == 1
+    assert capsys.readouterr().out == report
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == files
+
+
+def test_demo_that_cannot_write_its_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["demo", "--json", str(tmp_path)]) == 2
+    assert capsys.readouterr().err.startswith("faildiff: --json needs the name of a file")
 
 
 def test_equal_file_names_are_told_apart_by_their_folder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

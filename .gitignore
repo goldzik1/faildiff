@@ -4,9 +4,8 @@
 *.csv
 *.CSV
 /validation/logs/
-# Synthetic test data is the only exception.
-!tests/data/synthetic/*.pml
-!tests/data/synthetic/*.csv
+# The synthetic logs of "faildiff demo" are the only exception. The build of the package obeys this file, too.
+!/src/faildiff/demo/*.pml
 
 # Process Monitor may not be redistributed.
 [Pp]rocmon*.exe

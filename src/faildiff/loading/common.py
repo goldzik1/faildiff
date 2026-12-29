@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Set
 
-from ..details import ENTRIES, ENTRY_SEPARATOR, EXIT_STATUS
+from ..details import ENTRIES, ENTRY_SEPARATOR, EXIT_STATUS, is_sample
 from ..model import InputError, Process, Run, whole_number
 from ..scope import Selection
 
@@ -15,6 +15,7 @@ _NTFS_FILES = (
 _RECORDED_BINARY = 16  # Procmon keeps only the start of a binary registry value
 _ELEVATION_REQUIRED = -1073740756  # 0xC000042C as a signed number
 _LISTED_PROCESSES = 30
+SEE_MORE = "More about them: faildiff processes LOG"
 
 
 def background_reason(operation: str, path: str, result: str, detail: Mapping[str, str] | None) -> str:
@@ -24,7 +25,7 @@ def background_reason(operation: str, path: str, result: str, detail: Mapping[st
     that a log saved with "all events" can be compared with one saved through the filter.
     Paging I/O is added: the memory manager issues it, and it depends on what is cached.
     """
-    if operation.endswith(("Profiling", "Statistics", "Defined")):
+    if is_sample(operation):
         return "profiling samples and capture records"
     if operation.startswith(("IRP_MJ_", "FASTIO_")) or result.startswith("FAST IO"):
         return "low-level duplicates (IRP_MJ_*, FASTIO_*, FAST IO)"
@@ -156,7 +157,7 @@ def require_target(run: Run, selection: Selection) -> None:
     if not run.targets:
         raise InputError(
             f"{run.source}: no process matches {', '.join(selection.targets)}. The program may not have started, "
-            f"or the capture was filtered. Processes in this log: {listed(run.processes)}"
+            f"or the capture was filtered. Processes in this log: {listed(run.processes)}. {SEE_MORE}"
         )
 
 

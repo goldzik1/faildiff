@@ -130,6 +130,11 @@ def is_network(operation: str) -> bool:
     return operation.startswith(("TCP ", "UDP "))
 
 
+def is_sample(operation: str) -> bool:
+    """A record that Process Monitor makes of every process from time to time, also of one that does nothing."""
+    return operation.endswith(("Profiling", "Statistics", "Defined"))
+
+
 def event_class(operation: str, path: str) -> str:
     """The Procmon toolbar button that records this operation."""
     if operation.startswith("Reg"):

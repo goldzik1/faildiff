@@ -102,12 +102,17 @@ def _in_short(ending: Ending, has_codes: bool) -> str:
 
 
 def describe_exit(status: str) -> str:
+    """The exit code and what it means, where that is known."""
+    meaning = _MEANINGS.get((whole_number(status) or 0) & 0xFFFF_FFFF)
+    return exit_code(status) + (f" ({meaning})" if meaning else "")
+
+
+def exit_code(status: str) -> str:
     number = whole_number(status)
     if number is None:
         return "exited, code not recorded"
     code = number & 0xFFFF_FFFF
-    meaning = _MEANINGS.get(code)
-    return f"exit code {f'0x{code:08X}' if code >= _FIRST_STATUS else code}" + (f" ({meaning})" if meaning else "")
+    return f"exit code {f'0x{code:08X}' if code >= _FIRST_STATUS else code}"
 
 
 def _last_sign(silence: int) -> str:

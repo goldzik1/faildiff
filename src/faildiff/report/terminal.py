@@ -45,6 +45,14 @@ def _escaped(character: str) -> str:
     return character.encode("unicode_escape").decode("ascii")
 
 
+def shortened(text: str, room: int, *, keep_end: bool = True) -> str:
+    """Cut out the middle, because the end of a path says more than that. A command line loses its end."""
+    if len(text) <= room or room < 12:
+        return text
+    head = (room - 3) // 3 if keep_end else room - 3
+    return f"{text[:head]}...{text[len(text) - (room - 3 - head) :]}"
+
+
 def render_terminal(report: Report, *, colour: bool = False, width: int | None = None) -> str:
     """`width` shortens long paths in listings; None keeps them whole, for files and pipes."""
     return "\n".join(_Writer(colour, width).report(report)).rstrip("\n") + "\n"
@@ -175,11 +183,7 @@ class _Writer:
         return self.paint(text + note, _MARK_COLOURS.get(line.mark, ""))
 
     def _fit(self, text: str, room: int, *, keep_end: bool = True) -> str:
-        """Shorten in the middle, because the end of a path says more than that. A command line loses its end."""
-        if self._width is None or len(text) <= room or room < 12:
-            return text
-        head = (room - 3) // 3 if keep_end else room - 3
-        return f"{text[:head]}...{text[len(text) - (room - 3 - head) :]}"
+        return text if self._width is None else shortened(text, room, keep_end=keep_end)
 
     def _split(self, split: Split, items: list[Item]) -> Iterator[str]:
         is_elsewhere = not items or items[0].process != split.process

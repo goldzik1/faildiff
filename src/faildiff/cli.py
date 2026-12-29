@@ -16,11 +16,12 @@ from pathlib import Path
 
 from . import __version__
 from .compare import compare
-from .loading import load_runs
+from .loading import load_overview, load_runs
 from .model import InputError, Run, whole_number
 from .redact import Redactor
 from .report.content import build_report
 from .report.jsonfile import render_json
+from .report.processes import render_processes
 from .report.terminal import render_terminal, safe
 from .scope import Selection
 
@@ -49,6 +50,16 @@ exit code:
   2  error
 """
 
+_STATES = """\
+states:
+  exit code 0            the process ended within the log
+  still running          it started within the log and did not end there
+  already running        it started before the log began and did not end in it
+  exit code 0, no start  it started before the log began, so the log lacks what it did first
+
+Records that Process Monitor makes of every process from time to time do not count as its events.
+"""
+
 _DEMO_EXIT = """\
 exit code:
   0  the report was written. It shows a significant difference, so "faildiff compare" would end
@@ -66,7 +77,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     try:
         return int(options.run(options))  # each command says which function does its work
     except InputError as error:
-        print(f"faildiff: {safe(str(error))}", file=sys.stderr)
+        _complain(error)
     except KeyboardInterrupt:
         print("faildiff: interrupted", file=sys.stderr)
     except Exception as error:  # Python would exit with 1, which means "difference found"
@@ -78,6 +89,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
     return EXIT_ERROR
+
+
+def _complain(error: InputError) -> None:
+    print(f"faildiff: {safe(str(error))}", file=sys.stderr)
 
 
 def _place(error: Exception) -> str:
@@ -94,6 +109,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"faildiff {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     _add_compare(commands)
+    _add_processes(commands)
     _add_demo(commands)
     return parser
 
@@ -126,6 +142,24 @@ def _add_compare(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
     _add_report_options(command)
 
 
+def _add_processes(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "processes",
+        help="list the processes in a log, to find the name for --process and to check a recording",
+        description="List the processes in logs, each one below the process that started it.",
+        epilog=_STATES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    command.set_defaults(run=_processes)
+    command.add_argument("logs", nargs="+", metavar="LOG", help="logs, PML or CSV; * and ? allowed")
+    command.add_argument(
+        "--process", action="append", default=[], metavar="NAME",
+        help="list only this program with its child processes; the name works like in compare; may be repeated",
+    )  # fmt: skip
+    command.add_argument("--all", action="store_true", help="also list the processes without events")
+    _add_redact(command)
+
+
 def _add_demo(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     command = commands.add_parser(
         "demo",
@@ -145,9 +179,13 @@ def _add_report_options(command: argparse.ArgumentParser) -> None:
         "--top", type=_positive, default=20, metavar="N",
         help="number of differences to list, on the screen and in JSON (default: 20)",
     )  # fmt: skip
+    _add_redact(command)
+
+
+def _add_redact(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         "--redact", action="store_true",
-        help="hide user names, computer names, account IDs, mail addresses and secrets; read the report all the same "
+        help="hide user names, computer names, account IDs, mail addresses and secrets; read the output all the same "
         "before you share it",
     )  # fmt: skip
 
@@ -174,11 +212,31 @@ def _compare(options: argparse.Namespace) -> int:
             options.json.write_text(render_json(report), encoding="utf-8")
         except OSError as error:
             problem = InputError(f"{options.json}: {error.strerror or error}")
-    width = shutil.get_terminal_size().columns if sys.stdout.isatty() else None
-    _show(render_terminal(report, colour=_supports_colour(), width=width))
+    _show(render_terminal(report, colour=_supports_colour(), width=_width()))
     if problem:
         raise problem
     return EXIT_DIFFERENT if report.is_significant else EXIT_SAME
+
+
+def _processes(options: argparse.Namespace) -> int:
+    paths = _expand(options.logs)
+    _check_names(paths, {})
+    overviews, problems = [], []
+    for path in paths:
+        try:
+            overviews.append(load_overview(path, Selection(tuple(options.process))))
+        except InputError as error:  # what is wrong with one log must not hide the others
+            problems.append(error)
+    if runs := [overview.run for overview in overviews]:
+        _label(runs)
+        if options.redact:
+            redactor = Redactor(runs)
+            for run in runs:
+                redactor.apply_to_run(run)
+        _show("\n".join(render_processes(one, with_idle=options.all, width=_width()) for one in overviews))
+    for problem in problems:
+        _complain(problem)
+    return EXIT_ERROR if problems else EXIT_OK
 
 
 def _demo(options: argparse.Namespace) -> int:
@@ -245,6 +303,11 @@ def _label(runs: Sequence[Run]) -> None:
     depth = next(n for n in range(1, max(map(len, paths)) + 1) if len({path[-n:] for path in paths}) == len(paths))
     for run, path in zip(runs, paths):
         run.label = Path(*path[-depth:]).as_posix()
+
+
+def _width() -> int | None:
+    """In a file or a pipe every line is complete."""
+    return shutil.get_terminal_size().columns if sys.stdout.isatty() else None
 
 
 def _supports_colour() -> bool:

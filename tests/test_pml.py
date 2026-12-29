@@ -384,7 +384,8 @@ def test_long_list_of_processes_is_cut(tmp_path: Path) -> None:
     log = Capture()
     for number in range(40):
         log.start(rf"C:\Acme\p{number:02}.exe")
-    with pytest.raises(InputError, match=r"Processes in this log: explorer\.exe, p00\.exe, .*p28\.exe and 11 more$"):
+    names = r"explorer\.exe, p00\.exe, .*p28\.exe and 11 more"
+    with pytest.raises(InputError, match=rf"Processes in this log: {names}\. .*faildiff processes LOG$"):
         load_runs([log.save(tmp_path)], Selection(("app.exe",)))
 
 

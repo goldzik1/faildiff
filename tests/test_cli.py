@@ -157,7 +157,8 @@ def test_name_that_matches_no_process(
     """After a typo, "No difference found" would look as if that process had been compared."""
     assert main(["compare", "--good", *good, "--bad", bad, "--process", "app.exe", option, "servise.exe"]) == 2
     assert capsys.readouterr().err == (
-        "faildiff: no process matches servise.exe in any log. Processes in the logs: app.exe, explorer.exe\n"
+        "faildiff: no process matches servise.exe in any log. Processes in the logs: app.exe, explorer.exe. "
+        "More about them: faildiff processes LOG\n"
     )
 
 

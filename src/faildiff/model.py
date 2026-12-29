@@ -139,3 +139,14 @@ class Run:
     dropped: Counter[str] = field(default_factory=Counter)
     undecoded: Counter[str] = field(default_factory=Counter)  # events left out because their Detail was unreadable
     warnings: list[str] = field(default_factory=list)  # about this log, without its name
+
+
+@dataclass(slots=True)
+class Overview:
+    """Which processes a log has. Their events are only counted, because reading each one takes much longer."""
+
+    run: Run  # with all processes and without events
+    operations: Counter[tuple[int, str]] = field(default_factory=Counter)  # (process, operation) -> number of events
+    exits: dict[int, str] = field(default_factory=dict)  # process -> Exit Status as recorded, "" when unknown
+    begin_time: int = 0  # time of the first event, in the ticks of Run.end_time
+    chosen: frozenset[int] = frozenset()  # the processes that the user wants to see

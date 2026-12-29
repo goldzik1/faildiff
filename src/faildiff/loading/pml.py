@@ -7,19 +7,19 @@ import struct
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterator
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from enum import Enum
 from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from procmon_parser import PMLError, PMLStreamReader
-from procmon_parser.consts import get_error_message
+from procmon_parser.consts import EventClassOperation, get_error_message
 from procmon_parser.stream_logs_format import Header
 
 from ..callsite import Module, ModuleMap
-from ..details import REMOTE_THREAD, needs_detail
-from ..model import NO_CALL_PATH, Event, Host, InputError, Process, Run, counted
+from ..details import EXIT_STATUS, REMOTE_THREAD, needs_detail
+from ..model import NO_CALL_PATH, Event, Host, InputError, Overview, Process, Run, counted
 from ..scope import Selection, select
 from .common import background_reason, environment, finish, require_target, tidy_detail
 
@@ -39,6 +39,10 @@ _HEAD = struct.Struct("<IIIHHIQQIHHII")  # start of every event, "CommonEventStr
 _ENDS = struct.Struct("<H6x16s16sHH")  # network events: flags, addresses and ports of both ends
 _CLASSES = {1: "process", 2: "registry", 3: "file", 5: "network", 6: "pipe"}
 _PROCESS_CREATE, _THREAD_CREATE, _PROCESS_START = (1, 1), (1, 3), (1, 7)  # class and number of the operation
+_PROCESS_EXIT = 1, 2
+_OPERATIONS = {
+    (group.value, kind.value): kind.csv_name for group, kinds in EventClassOperation.items() for kind in kinds
+}
 _NETWORK = 5
 _LONGEST_COMPUTER_NAME = 15  # the header has no room for more
 
@@ -52,11 +56,27 @@ _HEX_FIELDS = frozenset(
 
 
 def load_pml(path: Path, selection: Selection) -> Run:
+    with _mapped(path) as data:
+        return _load(path, data, selection)
+
+
+def load_overview(path: Path) -> Overview:
+    with _mapped(path) as data:
+        reader = _open(path, data)
+        processes = [_process(p) for p in reader.processes()]
+        numbers = _link_parents(path, data, reader.header.process_table_offset, processes)
+        host = Host(computer=reader.header.computer_name)
+        run = Run(path.name, path, "PML", processes, events=[], targets=[], host=host, has_date=True)
+        return _Events(data, reader, numbers, frozenset()).overview(run)
+
+
+@contextmanager
+def _mapped(path: Path) -> Iterator[mmap.mmap]:
     try:
         if path.stat().st_size >= _MAX_SIZE:
             raise InputError(f"{path}: logs of 4 GB and more cannot be read yet. Record a shorter run or use a filter.")
         with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            return _load(path, data, selection)
+            yield data
     except (OSError, MemoryError, RecursionError) as error:
         raise InputError(f"{path}: cannot be read: {error}") from error
 
@@ -320,6 +340,22 @@ class _Events:
             if group in _CLASSES:
                 self.classes.add(_CLASSES[group])
             yield _Head(row, offset, detail, process, tid, (group, kind))
+
+    def overview(self, run: Run) -> Overview:
+        """Count the events of all processes. Only the end of a process is decoded, for its exit code."""
+        overview = Overview(run)
+        for head in self._heads():
+            if not overview.begin_time:
+                overview.begin_time = _HEAD.unpack_from(self._data, head.offset)[7]
+            overview.operations[head.process, _OPERATIONS.get(head.operation, "")] += 1
+            if head.operation == _PROCESS_EXIT:
+                event = self._decode(head.offset)
+                status = event.details.get(EXIT_STATUS, "") if event else ""
+                overview.exits.setdefault(head.process, _text(EXIT_STATUS, status))
+        run.end_time, run.event_classes = self.end_time, frozenset(self.classes)
+        if self.unreadable:
+            run.warnings.append(f"{counted(self.unreadable, 'damaged event')} not counted")
+        return overview
 
     def _claim(self, owner: dict[int, int], detail: int, process: int) -> None:
         with suppress(struct.error):  # the event is counted as unreadable when it is decoded

@@ -151,7 +151,7 @@ class Redactor:
             self._analysis(analysis)
         views = (view for analysis in analyses for view in (*analysis.lens.good, *analysis.lens.bad))
         for run in {id(view.run): view.run for view in views}.values():
-            self._run(run)
+            self.apply_to_run(run)
         comparison.folds = [replace(fold, label=self.names(fold.label)) for fold in comparison.folds]
         comparison.warnings = [self.names(warning) for warning in comparison.warnings]
 
@@ -208,7 +208,7 @@ class Redactor:
 
         return Condition(self.text(name), list(map(shown, condition.good)), list(map(shown, condition.bad)))
 
-    def _run(self, run: Run) -> None:
+    def apply_to_run(self, run: Run) -> None:
         run.label = self.names(run.label)
         run.host = replace(run.host, computer=self.names(run.host.computer))
         run.processes = [self._process(process) for process in run.processes]

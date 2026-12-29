@@ -138,7 +138,8 @@ By hand it goes like this:
    they are gone.
 4. Clear the list (Ctrl+X) and start the capture again (Ctrl+E) for the next run.
 
-The name for `--process` is the one in the column *Process Name*.
+The name for `--process` is the one in the column *Process Name*, see also
+[Look into a log](#look-into-a-log).
 
 Process Monitor leaves its driver in memory, and some games refuse to start until it is gone. *Restart*
 Windows for that: after shutting down, Fast Startup can bring the driver back.
@@ -170,6 +171,36 @@ found". If an included process is missing in only some of the logs, the report n
 The exit code is 0 without a significant difference, 1 with one and 2 after an error. A bad run that
 ends in another way than the good ones counts as a difference, too. With fewer than three good runs
 every difference gives 1, because there is nothing to rate it by.
+
+## Look into a log
+
+`faildiff processes` lists the processes in one or more logs, PML or CSV. It shows which name `--process`
+needs, and whether a recording has the program from its start to its end:
+
+```console
+faildiff processes g1.pml
+```
+
+The first line has the format, the number of events and the time from the first event to the last one. Then
+comes one line for each process, below the process that started it: PID, number of events, state, name and
+command line.
+
+| State | |
+| --- | --- |
+| `exit code 0` | The process ended within the log. |
+| `still running` | It started within the log and did not end there. |
+| `already running` | It started before the log began and did not end in it. |
+| `exit code 0, no start` | It started before the log began, so the log lacks what it did first. |
+
+| Option | |
+| --- | --- |
+| `--process` | List only this program with its child processes. The name works like above. |
+| `--all` | Also list the processes without events. Without this option they are only counted. |
+| `--redact` | Hide names and secrets, see [Privacy](#privacy). |
+
+Records that Process Monitor makes of every process from time to time, such as *Process Profiling*, do not
+count as events of a process. Long command lines are shortened on the screen, but not in a file or a pipe.
+The exit code is 0, or 2 if one of the logs cannot be read or has no process of this name.
 
 ## How it works
 

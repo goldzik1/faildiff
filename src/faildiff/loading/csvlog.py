@@ -13,8 +13,8 @@ from bisect import bisect_left
 from collections.abc import Iterator
 from pathlib import Path
 
-from ..details import ENTRIES, event_class, listed_folder
-from ..model import TICKS_PER_SECOND, Event, Host, InputError, Process, Run, counted, whole_number
+from ..details import ENTRIES, EXIT_STATUS, event_class, is_sample, listed_folder
+from ..model import TICKS_PER_SECOND, Event, Host, InputError, Overview, Process, Run, counted, whole_number
 from ..scope import Selection, select
 from .common import background_reason, environment, finish, require_target, tidy_detail
 
@@ -204,22 +204,54 @@ class _ProcessTable:
         return len(self.processes) - 1
 
 
+def load_overview(path: Path) -> Overview:
+    rows, table = _Rows(path), _ProcessTable()
+    run = Run(path.name, path, "CSV", table.processes, events=[], targets=[])
+    overview = Overview(run)
+    first_clock = last_clock = ""
+    for owner, row, detail in _owned_rows(rows, table):
+        overview.operations[owner, row["operation"]] += 1
+        if row["operation"] == "Process Exit":
+            overview.exits.setdefault(owner, detail.get(EXIT_STATUS, ""))
+        last_clock = row.get("time of day", "")
+        first_clock = first_clock or last_clock
+    table.add_unseen()
+    table.link_parents()
+    for owner, _ in overview.operations:
+        if (owner, "Process Start") not in overview.operations:
+            run.processes[owner].start_time = 0  # older than the log, wherever its first row is
+    overview.begin_time, run.end_time = _ticks(first_clock) or 0, _ticks(last_clock) or 0
+    if overview.begin_time - run.end_time > _DAY // 2:  # see _check_order()
+        run.end_time += _DAY
+    operations = {operation for _, operation in overview.operations if not is_sample(operation)}
+    run.event_classes = frozenset(event_class(operation, "") for operation in operations)
+    if rows.skipped:
+        run.warnings.append(f"{counted(rows.skipped, 'incomplete row')} not counted")
+    return overview
+
+
+def _owned_rows(rows: _Rows, table: _ProcessTable) -> Iterator[tuple[int, dict[str, str], dict[str, str]]]:
+    """Fill the table of processes. Yields each row with its process, and with its details if the table needs them."""
+    for number, row in rows:
+        operation = row["operation"]
+        if operation == "IRP_MJ_CREATE":
+            raise InputError(
+                f"{rows.path}: exported with Filter > Enable Advanced Output, which renames all file operations. "
+                "Turn it off and export again, or use the PML file."
+            )
+        detail = parse_detail(row.get("detail", "")) if operation.startswith("Process ") else {}
+        yield table.owner(row, detail, number), row, detail
+
+
 def load_csv(path: Path, selection: Selection) -> Run:
     rows = _Rows(path)
     table = _ProcessTable()
     owners = array("l")
     classes: set[str] = set()
     last_clock = ""
-    for number, row in rows:
-        operation = row["operation"]
-        if operation == "IRP_MJ_CREATE":
-            raise InputError(
-                f"{path}: exported with Filter > Enable Advanced Output, which renames all file operations. "
-                "Turn it off and export again, or use the PML file."
-            )
-        interesting = operation.startswith("Process ")
-        owners.append(table.owner(row, parse_detail(row.get("detail", "")) if interesting else {}, number))
-        classes.add(event_class(operation, row["path"]))
+    for owner, row, _ in _owned_rows(rows, table):
+        owners.append(owner)
+        classes.add(event_class(row["operation"], row["path"]))
         last_clock = row.get("time of day", "")
     columns, skipped = set(rows.columns), rows.skipped
     tid_column = next((name for name in ("tid", "thread id") if name in columns), "")

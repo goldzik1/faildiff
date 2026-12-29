@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from ..model import InputError, Run
-from ..scope import Selection, matches
-from .common import listed
+from ..model import InputError, Overview, Run
+from ..scope import Selection, matches, select
+from .common import SEE_MORE, listed, require_target
 
 
 def load_runs(paths: Sequence[Path], selection: Selection) -> list[Run]:
@@ -22,7 +22,7 @@ def load_runs(paths: Sequence[Path], selection: Selection) -> list[Run]:
         without = [run for run in runs if not any(matches(process, [pattern]) for process in run.processes)]
         if len(without) == len(runs):
             names = listed(process for run in runs for process in run.processes)
-            raise InputError(f"no process matches {pattern} in any log. Processes in the logs: {names}")
+            raise InputError(f"no process matches {pattern} in any log. Processes in the logs: {names}. {SEE_MORE}")
         if pattern in selection.includes:
             for run in without:
                 run.warnings.append(f"no process matches {pattern}")
@@ -33,8 +33,39 @@ def load_runs(paths: Sequence[Path], selection: Selection) -> list[Run]:
     return runs
 
 
+def load_overview(path: Path, selection: Selection) -> Overview:
+    """Find out which processes a log has: those that the user names with their descendants, or else all."""
+    if _is_pml(path):
+        from . import pml
+
+        overview = pml.load_overview(path)
+    else:
+        from . import csvlog
+
+        overview = csvlog.load_overview(path)
+    run = overview.run
+    if not selection.targets:
+        overview.chosen = frozenset(range(len(run.processes)))
+        return overview
+    scope = select(run.processes, selection)
+    run.targets, overview.chosen = scope.targets, scope.members
+    require_target(run, selection)
+    return overview
+
+
 def _loader(path: Path) -> Callable[[Path, Selection], Run]:
     """The function that reads this kind of file."""
+    if _is_pml(path):
+        from .pml import load_pml
+
+        return load_pml
+    from .csvlog import load_csv
+
+    return load_csv
+
+
+def _is_pml(path: Path) -> bool:
+    """Every other file is taken for CSV."""
     if path.is_dir():
         raise InputError(f"{path} is a folder. Name the logs in it, for example {path / '*.pml'}")
     try:
@@ -42,10 +73,4 @@ def _loader(path: Path) -> Callable[[Path, Selection], Run]:
             signature = stream.read(4)
     except OSError as error:
         raise InputError(f"{path}: {error.strerror or error}") from error
-    if signature == b"PML_":
-        from .pml import load_pml
-
-        return load_pml
-    from .csvlog import load_csv
-
-    return load_csv
+    return signature == b"PML_"

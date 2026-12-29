@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import struct
 import tracemalloc
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,8 +12,8 @@ import pytest
 
 from conftest import Lab, quickly
 from faildiff.details import REMOTE_THREAD
-from faildiff.loading import load_runs
-from faildiff.model import InputError, Run
+from faildiff.loading import load_overview, load_runs
+from faildiff.model import InputError, Overview, Run
 from faildiff.scope import Selection
 from synth import Capture, play, reads, runs, script
 
@@ -24,6 +25,12 @@ def load(data: bytes, folder: Path) -> Run:
     path = folder / "log.pml"
     path.write_bytes(data)
     return load_runs([path], Selection(("app.exe",)))[0]
+
+
+def overview(data: bytes, folder: Path) -> Overview:
+    path = folder / "log.pml"
+    path.write_bytes(data)
+    return load_overview(path, Selection(()))
 
 
 def patched(log: Capture, position: int, value: bytes) -> bytes:
@@ -197,7 +204,8 @@ def test_header_that_lies_ends_in_a_message_or_in_a_result(tmp_path: Path, posit
     assert peak < 200 << 20
 
 
-def test_random_damage_never_raises_anything_else(tmp_path: Path) -> None:
+@pytest.mark.parametrize("read", [load, overview])
+def test_random_damage_never_raises_anything_else(tmp_path: Path, read: Callable[[bytes, Path], object]) -> None:
     import random
 
     source = random.Random(5)
@@ -207,7 +215,7 @@ def test_random_damage_never_raises_anything_else(tmp_path: Path) -> None:
         for _ in range(source.randrange(1, 6)):
             data[source.randrange(len(data))] = source.randrange(256)
         try:
-            load(bytes(data), tmp_path)
+            read(bytes(data), tmp_path)
         except InputError as error:
             assert str(error)
 
@@ -378,6 +386,14 @@ def test_capture_that_was_started_after_the_program(lab: Lab) -> None:
     report = lab.compare(runs(script(*reads(20))), late)
     name = f"app.exe (PID {late.programs[1].pid})"
     assert f"run9.pml: the start of {name} is not in the log, so its first events may be missing" in report.warnings
+
+
+def test_exit_without_a_readable_code(tmp_path: Path) -> None:
+    """The program has ended all the same."""
+    log = play(APP, 1)
+    data = bytearray(log.to_bytes())
+    struct.pack_into("<I", data, event_offset(data, len(log.writer.events)) + 44, 0)
+    assert overview(bytes(data), tmp_path).exits == {1: ""}
 
 
 def test_long_list_of_processes_is_cut(tmp_path: Path) -> None:

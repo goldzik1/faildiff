@@ -213,6 +213,13 @@ def test_csv_log_that_goes_on_after_midnight(tmp_path: Path, capsys: pytest.Capt
     assert " events in 5.0 s\n" in listing(capsys, *save(tmp_path, log, csv=True))
 
 
+def test_export_without_details(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = play(family, 1).save_csv(tmp_path, without=["Detail", "Command Line", "Time of Day"])
+    text = listing(capsys, str(path))
+    assert text.startswith("run1.csv: CSV, 32 events\n")
+    assert rows(text)[2][2:] == ("exited, code not recorded", r"  app.exe  C:\Acme\app.exe")
+
+
 def test_events_that_nobody_can_decode_are_counted_all_the_same(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

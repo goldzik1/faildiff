@@ -350,8 +350,7 @@ class _Events:
             overview.operations[head.process, _OPERATIONS.get(head.operation, "")] += 1
             if head.operation == _PROCESS_EXIT:
                 event = self._decode(head.offset)
-                status = event.details.get(EXIT_STATUS, "") if event else ""
-                overview.exits.setdefault(head.process, _text(EXIT_STATUS, status))
+                overview.exits.setdefault(head.process, str(event.details.get(EXIT_STATUS, "")) if event else "")
         run.end_time, run.event_classes = self.end_time, frozenset(self.classes)
         if self.unreadable:
             run.warnings.append(f"{counted(self.unreadable, 'damaged event')} not counted")

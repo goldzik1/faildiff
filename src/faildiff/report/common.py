@@ -163,8 +163,8 @@ def differences_text(report: Report) -> str:
     return f"For comparison, the {bad}: {counted(report.differences, 'difference')}."
 
 
-def left_out(noise: NoiseSummary) -> Iterator[tuple[str, str, list[str]]]:
-    """What the ranking does not show, how much of it there is, and the list of it if the report has one."""
+def left_out(noise: NoiseSummary) -> Iterator[tuple[str, int | str, list[str]]]:
+    """What the ranking does not show, how many there are or their names, and the whole list if the report has one."""
     records = "records that Windows keeps for itself (Prefetch, application compatibility)"
     for what, count, known in (
         ("Operations that vary between good runs", noise.varying_operations, []),
@@ -172,7 +172,7 @@ def left_out(noise: NoiseSummary) -> Iterator[tuple[str, str, list[str]]]:
         (f"Differences in {records}", len(noise.bookkeeping), noise.bookkeeping),
     ):
         if count:
-            yield what, str(count), known
+            yield what, count, known
     for what, names in (
         ("Names that change in every run, learned as patterns", noise.learned_names),
         ("New names from code that invents another one in every good run", noise.hidden_new_names),

@@ -259,7 +259,7 @@ class _Writer:
         yield ""
 
     def _left_out(self, noise: NoiseSummary) -> Iterator[str]:
-        if lines := [f"  {what}: {safe(shown)}" for what, shown, _ in left_out(noise)]:
+        if lines := [f"  {what}: {safe(str(shown))}" for what, shown, _ in left_out(noise)]:
             yield self.paint("Left out", "bold")
             yield from lines
             yield ""

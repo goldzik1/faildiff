@@ -390,7 +390,7 @@ def _left_out(report: Report) -> Iterator[str]:
     yield "<section>"
     yield "<h2>Left out</h2>"
     for what, shown, known in lines:
-        line = f"{what}: {shown if shown.isdecimal() else _code(shown)}"
+        line = f"{what}: {shown if isinstance(shown, int) else _code(shown)}"
         if known and shown != ", ".join(known):
             yield from _folded(line, _list(list(map(_code, known))))
         else:

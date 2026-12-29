@@ -378,6 +378,13 @@ def test_lists_that_the_terminal_cuts_are_complete(reports: dict[str, Report]) -
     assert "learned as patterns: 0.tmp, 1.tmp, 2.tmp, 3.tmp and 5 more " + " ".join(names) in text
 
 
+def test_name_of_digits_is_not_taken_for_a_number(reports: dict[str, Report]) -> None:
+    """It is recorded text like every other name, and has to look like it."""
+    noise = dataclasses.replace(reports["names"].noise, learned_names=["2024"])
+    page = Page(render_html(dataclasses.replace(reports["names"], noise=noise)))
+    assert "2024" in page.inside["code"]
+
+
 def test_controls_are_only_there_when_they_work(reports: dict[str, Report]) -> None:
     """They need a script, so they are hidden until it runs. A list of a few lines does not need them."""
     page = Page(render_html(reports["many"]))

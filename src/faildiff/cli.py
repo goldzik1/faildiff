@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import gc
 import glob
 import os
 import re
@@ -140,6 +141,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+    # Millions of events stay in memory until the end. Looking through them for garbage as often as usual took an
+    # eighth of the time and saved no memory.
+    gc.set_threshold(200_000, 20, 100)
     try:
         return int(options.run(options))  # each command says which function does its work
     except InputError as error:

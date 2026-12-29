@@ -22,7 +22,8 @@ PYTHON = "3.14.11"
 SHA256 = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 URL = f"https://www.python.org/ftp/python/{PYTHON}/python-{PYTHON}-embed-amd64.zip"
 
-_START = '@"%~dp0python\\python.exe" -m faildiff %*\n'
+# After Ctrl+C cmd.exe asks "Terminate batch job (Y/N)?". The goto fails and ends the batch file first, so none is left.
+_START = '@(goto) 2>nul & "%~dp0python\\python.exe" -m faildiff %*\n'
 _README = f"""\
 faildiff for Windows, with Python {PYTHON}. Nothing has to be installed.
 

@@ -66,7 +66,7 @@ the disk. The log of the very first run is deleted at the end if there are three
 so it is seldom like the rest. The other logs stay in the folder, and above the report is the `faildiff compare` command
 that gives the same one.
 
-Two failures can have different reasons, so the report also compares each of them by itself and says when they fail in
+Two failures can have different reasons, so the report also compares each bad run by itself and says when they fail in
 different ways.
 
 A run that takes longer than `--timeout` counts as a failure and is the last one, because the program is still there.

@@ -32,6 +32,7 @@ def play_runs(
     def record(log: Path) -> Recording:
         assert not log.exists()
         log.write_bytes(b"log")
+        assert len(list(folder.iterdir())) <= 1 + 6 * failures + 3, "first run, good ones next to failures, bad ones"
         ending = waiting.pop(0) if len(waiting) > 1 else waiting[0]
         code = ending if isinstance(ending, int) else 0 if ending == GAPS else None
         return Recording(log, 41022, 12.5, PROGRAM, code, ending != GAPS)

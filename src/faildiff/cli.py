@@ -114,9 +114,10 @@ a script around it. A run that takes longer than --timeout is bad and the last o
 program is still there. After the last failure faildiff goes on until there are three good runs
 and one of them came later.
 
-FOLDER gets at most 9 logs: the last five good runs before the failure, one after it and three bad
-ones. With --failures 2 or 3 there can be 15 or 21. Each log can have 100 MB, because Process
-Monitor records the whole computer.
+FOLDER keeps at most 9 logs: the last five good runs before the failure, one after it and three
+bad ones. With --failures 2 or 3 there can be 15 or 21. While faildiff records, the log of the
+first run is there as well. Each log can have 100 MB, because Process Monitor records the whole
+computer.
 
 {_PROCESS_MONITOR}
 

@@ -20,6 +20,7 @@ from synth import play
 
 PROGRAM = r"C:\Acme\app.exe"
 GAPS = "gaps"  # a run whose log lacks events
+STUCK = "stuck"  # the same, and the program does not end
 
 
 def play_runs(
@@ -35,7 +36,7 @@ def play_runs(
         assert len(list(folder.iterdir())) <= 1 + 6 * failures + 3, "first run, good ones next to failures, bad ones"
         ending = waiting.pop(0) if len(waiting) > 1 else waiting[0]
         code = ending if isinstance(ending, int) else 0 if ending == GAPS else None
-        return Recording(log, 41022, 12.5, PROGRAM, code, ending != GAPS)
+        return Recording(log, 41022, 12.5, PROGRAM, code, ending not in (GAPS, STUCK))
 
     return catch(folder, record, failures=failures, most=most, tell=told.append), told
 
@@ -125,6 +126,12 @@ def test_program_that_hangs_is_the_last_run(failures: int, tmp_path: Path) -> No
     caught, told = play_runs(tmp_path, [0, 0, None], failures=failures)
     assert (names(caught.good), names(caught.bad)) == (["good1.pml", "good2.pml"], ["bad3.pml"])
     assert told[-1] == "run 3: still running, 41,022 events, bad3.pml"
+
+
+def test_program_that_hangs_is_the_last_run_even_without_a_usable_log(tmp_path: Path) -> None:
+    caught, told = play_runs(tmp_path, [0, 0, STUCK, 0])
+    assert (caught.runs, caught.bad) == (3, [])
+    assert told[-1] == "run 3: still running, but the log lacks events and is not used"
 
 
 @pytest.mark.parametrize(

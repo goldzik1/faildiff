@@ -53,17 +53,17 @@ def catch(
         if not run.is_complete:
             log.unlink()
             tell(f"run {caught.runs}: {ending}, but the log lacks events and is not used")
-            continue
-        is_good = run.exit_code == 0
-        kept = caught.bad if not is_good else caught.good if caught.runs > 1 else first
-        kept.append(log.rename(folder / f"{'good' if is_good else 'bad'}{caught.runs}.pml"))
-        tell(f"run {caught.runs}: {ending}, {run.events:,} events, {kept[-1].name}")
-        if not is_good:
-            settled = len(caught.good) + 1
-            if len(caught.bad) > MOST_FAILURES:
-                caught.bad.pop().unlink()
-        elif len(caught.good) > settled + _KEPT_GOOD:
-            caught.good.pop(settled).unlink()
+        else:
+            is_good = run.exit_code == 0
+            kept = caught.bad if not is_good else caught.good if caught.runs > 1 else first
+            kept.append(log.rename(folder / f"{'good' if is_good else 'bad'}{caught.runs}.pml"))
+            tell(f"run {caught.runs}: {ending}, {run.events:,} events, {kept[-1].name}")
+            if not is_good:
+                settled = len(caught.good) + 1
+                if len(caught.bad) > MOST_FAILURES:
+                    caught.bad.pop().unlink()
+            elif len(caught.good) > settled + _KEPT_GOOD:
+                caught.good.pop(settled).unlink()
         if run.exit_code is None:
             break  # the program is still there, and it would disturb the next run
     if len(caught.good) < ENOUGH:

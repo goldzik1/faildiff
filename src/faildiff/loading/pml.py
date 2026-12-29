@@ -6,11 +6,12 @@ import mmap
 import struct
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
 from enum import Enum
 from ipaddress import IPv4Address
 from pathlib import Path
+from sys import intern
 from typing import Any, NamedTuple
 
 from procmon_parser import PMLError, PMLStreamReader
@@ -19,7 +20,7 @@ from procmon_parser.stream_logs_format import Header
 
 from ..callsite import Module, ModuleMap
 from ..details import EXIT_STATUS, REMOTE_THREAD, needs_detail
-from ..model import NO_CALL_PATH, Event, Host, InputError, Overview, Process, Run, counted
+from ..model import NO_CALL_PATH, CallPath, Event, Host, InputError, Overview, Process, Run, counted
 from ..scope import Selection, select
 from .common import background_reason, environment, finish, require_target, tidy_detail
 
@@ -43,7 +44,7 @@ _PROCESS_EXIT = 1, 2
 _OPERATIONS = {
     (group.value, kind.value): kind.csv_name for group, kinds in EventClassOperation.items() for kind in kinds
 }
-_NETWORK = 5
+_REGISTRY, _FILE, _NETWORK, _PIPE = 2, 3, 5, 6
 _LONGEST_COMPUTER_NAME = 15  # the header has no room for more
 
 _MISREAD = ("WriteLength", "ReadLength")  # procmon-parser 0.4.0 takes them from the wrong place in 64-bit logs
@@ -53,6 +54,35 @@ _HEX_FIELDS = frozenset(
         "Arg3", "Arg4",
     }
 )  # fmt: skip
+
+# The parameters of common events in the log of a 64-bit Windows. The path follows them. What is skipped here differs
+# from event to event, for example a pointer, but procmon-parser does not read it either.
+_PLAIN, _TRANSFER = struct.Struct("<B67x"), struct.Struct("<B7xI4xI12xQ28x")
+_FILE_PARAMETERS = {
+    6: _PLAIN,  # QueryOpen
+    19: struct.Struct("<B15xQ44x"),  # CreateFileMapping: type and protection
+    20: struct.Struct("<B23xI4xI20xI8x"),  # CreateFile: disposition and options, attributes and sharing, size
+    23: _TRANSFER,  # ReadFile: flags, length, offset
+    24: _TRANSFER,  # WriteFile
+    25: struct.Struct("<B11xQ48x"),  # QueryInformationFile and its many variants: class and size of the answer
+    38: _PLAIN,  # CloseFile
+}
+_REGISTRY_PARAMETERS = {
+    0: struct.Struct("<4xI"),  # RegOpenKey: access
+    1: struct.Struct("<4xI"),  # RegCreateKey
+    2: struct.Struct("<2x"),  # RegCloseKey
+    3: struct.Struct("<4xQ"),  # RegQueryKey: length and class
+    5: struct.Struct("<4xQ"),  # RegQueryValue
+    6: struct.Struct("<4xQI"),  # RegEnumValue: length, index and class
+    7: struct.Struct("<4xQI"),  # RegEnumKey
+}
+_PARAMETERS = {
+    **{(group, kind): layout for group in (_FILE, _PIPE) for kind, layout in _FILE_PARAMETERS.items()},
+    **{(_REGISTRY, kind): layout for kind, layout in _REGISTRY_PARAMETERS.items()},
+}
+_CREATE_FILE = 20  # has more parameters behind the path
+_PATH_LENGTH_AT = {_REGISTRY: 0, _FILE: 64, _PIPE: 64}
+_IS_ASCII = 0x8000  # in the length of a text
 
 
 def load_pml(path: Path, selection: Selection) -> Run:
@@ -110,19 +140,18 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
 
     events = _Events(data, reader, numbers, scope.members)
     maps: dict[int, ModuleMap] = {}
-    for row, position, raw, origin, address in events:
-        operation = REMOTE_THREAD if origin is _Origin.REMOTE else _operation(raw)
-        event_path = raw.process.image_path if origin is _Origin.REMOTE else raw.path
-        result = get_error_message(raw.result)
-        detail = {name: _text(name, value) for name, value in raw.details.items() if name not in _MISREAD}
-        reason = background_reason(operation, event_path, result, detail)
+    callers: dict[tuple[int, bytes], CallPath] = {}  # process and stack -> call path
+    for position, origin, found in events:
+        operation = REMOTE_THREAD if origin is _Origin.REMOTE else found.content.operation
+        event_path = processes[found.process].image_path if origin is _Origin.REMOTE else found.path
+        reason = background_reason(operation, event_path, found.result, found.content.detail)
         if reason:
             run.dropped[reason] += 1
             continue
         process = processes[position]
         if operation == "Process Start":
-            process.current_directory = detail.get("Current directory", "")
-            process.environment = environment(detail.get("Environment", ""))
+            process.current_directory = found.content.fields.get("Current directory", "")
+            process.environment = environment(found.content.fields.get("Environment", ""))
         if position not in maps:
             maps[position] = ModuleMap(
                 (Module(m.path, m.base_address, m.size, m.timestamp, m.version) for m in listed[position].modules),
@@ -132,20 +161,24 @@ def _load(path: Path, data: mmap.mmap, selection: Selection) -> Run:
             )
             process.build = maps[position].image_build
             process.modules = maps[position].builds
+        caller = NO_CALL_PATH if origin is _Origin.OTHER else callers.get((position, found.stack))
+        if caller is None:
+            caller = callers[position, found.stack] = maps[position].call_path(events.addresses(found.stack))
         kept.append(
             Event(
-                row=row,
+                row=found.row,
                 process=position,
-                tid=raw.tid,
+                tid=found.tid,
                 operation=operation,
                 path=event_path,
-                result=result,
-                detail=tidy_detail(detail),
-                caller=NO_CALL_PATH if origin is _Origin.OTHER else maps[position].call_path(raw.stacktrace),
-                time=raw.date_filetime,
-                address=address,
+                result=found.result,
+                detail=found.content.detail,
+                caller=caller,
+                time=found.time,
+                address=found.address,
             )
         )
+    run.dropped += events.dropped
     run.end_time = events.end_time
     run.event_classes = frozenset(events.classes)
     run.undecoded = events.undecoded
@@ -163,7 +196,7 @@ def _open(path: Path, data: mmap.mmap) -> PMLStreamReader:
     try:
         _check_sizes(data, Header(data))
         data.seek(0)
-        return PMLStreamReader(data)
+        return PMLStreamReader(data, should_get_stacktrace=False)
     except (PMLError, NotImplementedError) as error:
         if "closed cleanly" in str(error):
             raise InputError(
@@ -247,17 +280,36 @@ class _Head(NamedTuple):
 
     row: int
     offset: int  # of the event in the file
-    detail: int  # offset of its Detail
     process: int
     tid: int
     operation: tuple[int, int]  # class and number
+    time: int
+    result: int
+    detail: int  # offset of its Detail in the file, right behind the stack
+    size: int  # of Detail
+    extra: int  # offset of more data in the file, 0 without any
+    extra_size: int
+
+
+class _Content(NamedTuple):
+    """Operation and Detail. Events with the same parameters share one of these."""
+
+    operation: str
+    fields: Mapping[str, str]  # of Detail, one by one
+    detail: Mapping[str, str] | None  # in a shape that can be compared
 
 
 class _Found(NamedTuple):
+    """One decoded event."""
+
     row: int
-    position: int  # process that the event is attributed to
-    event: Any
-    origin: _Origin
+    process: int  # that Procmon names
+    tid: int
+    time: int
+    path: str
+    result: str
+    content: _Content
+    stack: bytes
     address: str
 
 
@@ -272,16 +324,22 @@ class _Events:
         self._fallback: PMLStreamReader | None = None
         self._pointer = 8 if reader.header.is_64bit else 4
         self._computer: str = reader.header.computer_name.lower()
+        self._known: dict[tuple[object, ...], _Content] = {}  # parameters of an event -> what they mean
+        self._results: dict[int, str] = {}
+        self._reasons: dict[tuple[tuple[int, int], int], str] = {}  # operation and result -> why they are left out
+        self.dropped: Counter[str] = Counter()  # reason -> events that were not even decoded
         self.unreadable = 0
         self.undecoded: Counter[str] = Counter()  # operations of unreadable events, as far as they are known
         self.without_detail = 0
         self.end_time = 0
         self.classes: set[str] = set()
 
-    def __iter__(self) -> Iterator[_Found]:
+    def __iter__(self) -> Iterator[tuple[int, _Origin, _Found]]:
+        """Each event with the position of the process that it is attributed to."""
         owner: dict[int, int] = {}  # TID -> process
         starting: set[int] = set()  # processes that still wait for their first thread
-        for row, offset, detail, process, tid, operation in self._heads():
+        for head in self._heads():
+            _, _, process, tid, operation, *_ = head
             origin, actor = _Origin.OWN, process
             is_foreign = owner.get(tid, process) != process
             if operation == _PROCESS_START:
@@ -295,19 +353,19 @@ class _Events:
                     starting.remove(process)
                 elif is_foreign:
                     origin, actor = _Origin.REMOTE, owner[tid]
-                self._claim(owner, detail, process)
+                self._claim(owner, head.detail, process)
             elif tid:
                 owner[tid] = process
             if origin is _Origin.REMOTE and actor not in self._members:
                 origin, actor = _Origin.OTHER, process  # somebody else reached into the program
             if actor not in self._members:
                 continue
-            event = self._decode(offset)
-            if event is None:
+            if reason := self._reason(operation, head.result):
+                self.dropped[reason] += 1
+            elif found := self._decode(head):
+                yield actor, origin, found
+            else:
                 self.unreadable += 1
-                continue
-            address = self._address(detail, event.path) if operation[0] == _NETWORK else ""
-            yield _Found(row, actor, event, origin, address)
 
     def _heads(self) -> Iterator[_Head]:
         """The events of all processes in the order of time.
@@ -322,7 +380,7 @@ class _Events:
         place = 0
         for row, offset in enumerate(self._reader.events_offsets, 1):
             try:
-                number, tid, group, kind, _, _, _, time, _, depth, _, size, extra = _HEAD.unpack_from(data, offset)
+                number, tid, group, kind, _, _, _, time, result, depth, _, size, extra = _HEAD.unpack_from(data, offset)
                 extra_size = _SHORT.unpack_from(data, offset + extra)[0] if extra else 0
             except struct.error:
                 self.unreadable += 1
@@ -339,7 +397,8 @@ class _Events:
             self.end_time = max(self.end_time, time)
             if group in _CLASSES:
                 self.classes.add(_CLASSES[group])
-            yield _Head(row, offset, detail, process, tid, (group, kind))
+            more = offset + extra if extra else 0
+            yield _Head(row, offset, process, tid, (group, kind), time, result, detail, size, more, extra_size)
 
     def overview(self, run: Run) -> Overview:
         """Count the events of all processes. Only the end of a process is decoded, for its exit code."""
@@ -349,7 +408,7 @@ class _Events:
                 overview.begin_time = _HEAD.unpack_from(self._data, head.offset)[7]
             overview.operations[head.process, _OPERATIONS.get(head.operation, "")] += 1
             if head.operation == _PROCESS_EXIT:
-                event = self._decode(head.offset)
+                event = self._ask(head.offset)
                 overview.exits.setdefault(head.process, str(event.details.get(EXIT_STATUS, "")) if event else "")
         run.end_time, run.event_classes = self.end_time, frozenset(self.classes)
         if self.unreadable:
@@ -360,14 +419,73 @@ class _Events:
         with suppress(struct.error):  # the event is counted as unreadable when it is decoded
             owner[_NUMBER.unpack_from(self._data, detail)[0]] = process
 
-    def _decode(self, offset: int) -> Any:
+    def _reason(self, operation: tuple[int, int], result: int) -> str:
+        """Why an event is left out, if that is certain without its path and Detail."""
+        key = operation, result
+        if (reason := self._reasons.get(key)) is None:
+            group, kind = operation
+            try:
+                name = EventClassOperation[EventClass(group)](kind).csv_name
+            except _DECODE_ERRORS:  # nobody knows this operation
+                name = ""
+            reason = self._reasons[key] = background_reason(name, "", self._result(result), None)
+        return reason
+
+    def _result(self, code: int) -> str:
+        if (text := self._results.get(code)) is None:
+            text = self._results[code] = get_error_message(code)
+        return text
+
+    def _decode(self, head: _Head) -> _Found | None:
+        """Common events are decoded only once for the same parameters. The path is no part of these."""
+        layout = _PARAMETERS.get(head.operation) if self._pointer == 8 else None
+        parameters = self._parameters(head, layout) if layout else None
+        content = self._known.get(parameters[0]) if parameters else None
+        if parameters and content:
+            path = parameters[1]
+        else:
+            event = self._ask(head.offset)
+            if event is None:
+                return None
+            path, content = intern(event.path), _content(event)
+            if parameters and event.details is not None:
+                self._known[parameters[0]] = content
+        stack = self._data[head.offset + _HEAD.size : head.detail]
+        address = self._address(head.detail, path) if head.operation[0] == _NETWORK else ""
+        return _Found(head.row, head.process, head.tid, head.time, path, self._result(head.result), content, stack, address)
+
+    def _parameters(self, head: _Head, layout: struct.Struct) -> tuple[tuple[object, ...], str] | None:
+        """All that decides about the Detail of an event, and its path. None if the event is damaged."""
+        data, start, end = self._data, head.detail, head.detail + head.size
+        if head.size < layout.size or 0 < head.extra < end:
+            return None
+        length = _SHORT.unpack_from(data, start + _PATH_LENGTH_AT[head.operation[0]])[0]
+        path_at = start + layout.size
+        if length & _IS_ASCII:
+            path_end = min(path_at + (length & ~_IS_ASCII), end)
+            try:
+                path = data[path_at:path_end].decode("ascii")
+            except UnicodeDecodeError:
+                return None
+        else:
+            path_end = min(path_at + 2 * length, end)
+            path = data[path_at:path_end].decode("utf-16-le", "replace").partition("\0")[0]
+        more = data[head.extra + _SHORT.size : head.extra + _SHORT.size + head.extra_size] if head.extra else None
+        behind = data[path_end:end] if head.operation[1] == _CREATE_FILE else b""
+        return (head.operation, *layout.unpack_from(data, start), behind, more), intern(path)
+
+    def addresses(self, stack: bytes) -> tuple[int, ...]:
+        return struct.unpack(f"<{len(stack) // self._pointer}{'Q' if self._pointer == 8 else 'I'}", stack)
+
+    def _ask(self, offset: int) -> Any:
+        """Let procmon-parser decode the event. Without `details` it could not read them."""
         try:
             return self._reader.get_event_at_offset(offset)
         except _DECODE_ERRORS:
             pass
         if self._fallback is None:
             self._data.seek(0)
-            self._fallback = PMLStreamReader(self._data, should_get_details=False)
+            self._fallback = PMLStreamReader(self._data, should_get_stacktrace=False, should_get_details=False)
         try:
             event = self._fallback.get_event_at_offset(offset)
         except _DECODE_ERRORS:
@@ -376,6 +494,7 @@ class _Events:
             self.undecoded[operation] += 1
             return None
         self.without_detail += 1
+        event.details = None
         return event
 
     def _address(self, detail: int, shown: str) -> str:
@@ -394,6 +513,13 @@ class _Events:
         if shown.partition(":")[0].partition(".")[0][:_LONGEST_COMPUTER_NAME].lower() == self._computer:
             return self._computer
         return str(IPv4Address(ip[:4])) if is_ipv4 else ":".join(f"{part:x}" for part in struct.unpack(">8H", ip))
+
+
+def _content(event: Any) -> _Content:
+    fields = {
+        intern(name): intern(_text(name, value)) for name, value in (event.details or {}).items() if name not in _MISREAD
+    }
+    return _Content(intern(_operation(event)), fields, tidy_detail(fields))
 
 
 def _process(raw: Any) -> Process:

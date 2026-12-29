@@ -74,10 +74,10 @@ class Desk:
         shorter = ("$Settle = 2", "$Settle = 0"), ("Start-Sleep -Seconds 1", "Start-Sleep -Seconds 0")
         self.script.write_text(changed(ROOT / SCRIPT, FOR_ANYBODY, *shorter), "ascii")
 
-    def lose_patience(self) -> None:
+    def lose_patience(self, limit: str, seconds: int) -> None:
         """For a test in which the script waits in vain. No other one should fail because the computer is busy."""
-        shorter = ("$SecondsToStart = 30", "$SecondsToStart = 2"), ("$SecondsToClose = 180", "$SecondsToClose = 1")
-        self.script.write_text(changed(self.script, *shorter), "ascii")
+        shorter = f"{limit.partition('=')[0]}= {seconds}"
+        self.script.write_text(changed(self.script, (limit, shorter)), "ascii")
 
     def record(self, *runs: Mapping[str, str | int | Sequence[str]]) -> list[Any]:
         """The result or the error message of each run, all of them in one PowerShell because its start is slow."""

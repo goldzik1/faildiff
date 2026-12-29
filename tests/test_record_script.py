@@ -55,7 +55,7 @@ def test_window_version(desk: Desk) -> None:
 
 def test_trouble_with_process_monitor(desk: Desk) -> None:
     """A passing error does not matter, and after a lasting one no recording goes on unnoticed."""
-    desk.lose_patience()
+    desk.lose_patience("$SecondsToStart = 30", 6)
     desk.cause_trouble(
         passing={"session status": 1}, never={"session status": -1}, lossy={"loss": 1}, silent={"silence": 1},
         untidy={"session cleanup": -1},
@@ -65,7 +65,7 @@ def test_trouble_with_process_monitor(desk: Desk) -> None:
     assert passing["Events"] > 100
     assert [other["Events"] for other in others] == [passing["Events"]] * 3
     assert [passing["Complete"], *(other["Complete"] for other in others)] == [True, False, None, True]
-    assert "did not begin to record within 2 seconds" in never
+    assert "did not begin to record within 6 seconds" in never
     assert desk.printed.count("has lost events, so this log has gaps") == 1
     assert desk.printed.count("does not say whether it has lost events, so this log may have gaps") == 1
     assert desk.printed.count("could not tidy up: procmonc64.cmd session cleanup failed with exit code 10") == 1
@@ -102,7 +102,7 @@ def test_program_that_ends_at_once(desk: Desk) -> None:
 
 def test_log_that_is_never_closed(desk: Desk) -> None:
     (desk.folder / "log.pml").unlink()
-    desk.lose_patience()
+    desk.lose_patience("$SecondsToClose = 180", 1)
     [message] = desk.record({"Log": "good1.pml", **desk.program("")})
     assert "good1.pml was not closed within 1 seconds" in message
 
@@ -393,7 +393,7 @@ def test_sandbox_of_the_second_round(desk: Desk, options: str, logs: str, comman
 INSIDE = """\
 [CmdletBinding()]
 param([string] $Procmon, [string] $Logs, [switch] $Rehearse, [string[]] $Case)
-foreach ($file in 'scripts\\record.ps1', 'procmon\\tool.exe', {needed}) {{
+foreach ($file in 'src\\faildiff\\record.ps1', 'procmon\\tool.exe', {needed}) {{
     if (-not (Test-Path "Box:\\faildiff\\$file")) {{ throw "$file is missing." }}
 }}
 if (Test-Path Box:\\faildiff\\validation\\more\\logs) {{ throw 'The old logs are there, too.' }}
@@ -420,7 +420,8 @@ def test_inside_the_sandbox(tmp_path: Path, options: str, given: str) -> None:
     files = {validation / name: "" for name in (*needed, "more/logs/old.pml")}
     files[validation / script] = INSIDE.format(needed=", ".join(f"'validation\\{name}'" for name in needed))
     files |= {
-        tmp_path / name: "" for name in ("repository/scripts/record.ps1", "procmon/tool.exe", "logs/validation.wsb")
+        tmp_path / name: ""
+        for name in ("repository/src/faildiff/record.ps1", "procmon/tool.exe", "logs/validation.wsb")
     }
     for file, text in files.items():
         file.parent.mkdir(parents=True, exist_ok=True)

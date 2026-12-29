@@ -8,9 +8,21 @@ from a new version of the program, one makes no error at all, and one is hidden 
 ## Result
 
 **Not recorded yet.** The scripts, the [criteria](../README.md#criteria) and the expected rows in
-[cases.toml](cases.toml) are here before the first recording. The result will be in this place, whatever it is. The
-first valid recording of all cases counts, and the points and rules of faildiff will not be fitted to it. Trials of
-single cases can come before it. They are only searched for the expected rows, see [below](#repeat-it).
+[cases.toml](cases.toml) are here before the recording that counts. The result will be in this place, whatever it is.
+The first valid recording of all cases counts, and the points and rules of faildiff will not be fitted to it.
+
+Two things came before it. The rehearsal, which records nothing, showed that Windows Sandbox has no VBScript, so the
+script of `com` was written anew in JScript. Then a trial recording of all nine cases showed that Process Monitor writes
+the expected rows. These logs were only searched for the rows, see [below](#repeat-it). faildiff has not compared them.
+
+A check with invented logs raised two questions, and both were answered before the recording. The criteria are read as
+strictly as in the first round:
+
+- faildiff joins requests that stand next to each other into one difference and names it after the strongest of them.
+  Only this one has a place. If the expected row is just shown next to it, which can happen in `upgrade`, the first
+  criterion is not met.
+- The third criterion asks for a tenth of a line diff, and curl in `offline` may not do enough for a long one. Then this
+  criterion is not met there, although it says nothing about the cause.
 
 <!-- The result goes here: date, versions of Windows and Process Monitor, one row for each case, what went wrong. -->
 
@@ -70,7 +82,7 @@ You need the same as for the first round. Its [README](../README.md#repeat-it) s
 to know about the logs. Use Windows Sandbox: this round creates a user account, a folder below `C:\Program Files` and a
 key in `HKEY_LOCAL_MACHINE`. It removes them, but it is not made for a computer that somebody works with. There,
 `com` would fail as well, because COM ignores names that only one user has registered when an administrator runs
-the program and UAC is on. The script of `com` needs VBScript, which a newer Windows may not have any more.
+the program and UAC is on.
 
 ```powershell
 .\validation\sandbox.ps1 -Procmon C:\Tools\ProcessMonitor -Round more -Rehearse
@@ -79,8 +91,8 @@ python validation\evaluate.py validation\more\logs validation\more\cases.toml
 ```
 
 The first line is a rehearsal. It goes through all steps without recording and writes a table with the exit code of each
-run into `more\rehearsal\transcript.txt`. A trial recording of a few cases shows whether Process Monitor writes what is
-expected, before the real recording and without a comparison:
+run into `more\rehearsal\transcript.txt`. A trial recording shows whether Process Monitor writes what is expected, before
+the real recording and without a comparison:
 
 ```powershell
 .\validation\sandbox.ps1 -Procmon C:\Tools\ProcessMonitor -Round more -Case busy, offline -Logs C:\trial

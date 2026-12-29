@@ -66,6 +66,16 @@ def test_nothing_is_glossed_over(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert text.endswith("The validation has failed.\n")
 
 
+def test_cause_beside_a_difference_does_not_count(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The report joins neighbours into one difference. Only the strongest of them has a place."""
+    record(tmp_path)
+    cases = CASE.replace("RegQueryValue", "CreateFile").replace("NAME NOT FOUND", "SUCCESS")
+    (tmp_path / "cases.toml").write_text(cases.format(path=r"\Acme\error.log"), "utf-8")
+    assert main([str(tmp_path), str(tmp_path / "cases.toml")]) == 1
+    text = capsys.readouterr().out
+    assert "  NOT MET  known cause only among the steps around place 1. First significant difference:" in text
+
+
 def test_recordings_that_are_missing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     record(tmp_path)
     (tmp_path / "licence" / "good2.pml").unlink()

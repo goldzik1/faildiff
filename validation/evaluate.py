@@ -20,6 +20,7 @@ from faildiff.compare import compare
 from faildiff.loading import load_runs
 from faildiff.model import Event, InputError, Run
 from faildiff.report.content import Item, Report, Side, build_report
+from faildiff.report.context import Line
 from faildiff.report.terminal import render_terminal, safe
 from faildiff.scope import Selection
 
@@ -41,7 +42,7 @@ class Case:
     def __str__(self) -> str:
         return f"{'/'.join(self.operations)} ...{self.path} with {self.result}"
 
-    def asks_for(self, event: Event | Side) -> bool:
+    def asks_for(self, event: Event | Side | Line) -> bool:
         return event.operation in self.operations and fnmatchcase(event.path.lower(), f"*{self.path.lower()}")
 
     def is_shown_by(self, item: Item) -> bool:
@@ -88,6 +89,10 @@ def _cause(case: Case, report: Report) -> Verdict:
         if case.is_shown_by(item):
             text = f"in place {item.number} of {len(report.items)}, score {item.score}, confidence {item.confidence}"
             return Verdict(item.number <= PLACES, f"known cause {text}")
+    for item in report.items:
+        if any(case.asks_for(line) and line.bad_result == case.result for line in item.context):
+            text = f"only among the steps around place {item.number}"
+            return Verdict(False, f"known cause {text}. {safe(report.headline)}")
     return Verdict(False, f"known cause not listed. {safe(report.headline)}")
 
 

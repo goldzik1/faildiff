@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from ctypes import POINTER, Structure, byref, c_int, c_ubyte, c_uint32, c_uint64, c_void_p, c_wchar, c_wchar_p, sizeof
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,10 +54,14 @@ class Pdb:
 
 class DbgHelp:
     _library: ctypes.CDLL
+    _expanded: Callable[[str], str]
 
     def __init__(self) -> None:
         if sys.platform != "win32":
             raise InputError("--symbols works only on Windows, because it needs dbghelp.dll")
+        import winreg
+
+        self._expanded = winreg.ExpandEnvironmentStrings
         try:
             self._library = ctypes.WinDLL("dbghelp.dll", winmode=_FROM_SYSTEM32)
             for name, (result, *arguments) in _FUNCTIONS.items():
@@ -73,16 +77,18 @@ class DbgHelp:
             if not self._library.SymInitializeW(_SESSION, _NO_SEARCH_PATH, False):
                 return None
             try:
-                return self._read(path, size, addresses)
+                return self._read(str(path.absolute()), size, addresses)
             finally:
                 self._library.SymCleanup(_SESSION)
         except OSError:  # ctypes reports a crash inside of the DLL like this
             return None
 
-    def _read(self, path: Path, size: int, addresses: Collection[int]) -> Pdb | None:
+    def _read(self, path: str, size: int, addresses: Collection[int]) -> Pdb | None:
         module = _Module(sizeof(_Module))
+        # dbghelp fills in variables: a folder can be called %OS%, and Windows_NT beside it can be a link to a server.
         if not (
-            self._library.SymLoadModuleExW(_SESSION, None, str(path.absolute()), None, _BASE, size, None, 0)
+            self._expanded(path) == path
+            and self._library.SymLoadModuleExW(_SESSION, None, path, None, _BASE, size, None, 0)
             and self._library.SymGetModuleInfoW64(_SESSION, _BASE, byref(module))
             and module.SymType in _DEBUG_SYMBOLS
         ):

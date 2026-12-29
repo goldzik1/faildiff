@@ -185,14 +185,16 @@ def _entries(folder: Path) -> list[os.DirEntry[str]]:
     """Files and folders in a fixed order, without links. Nothing if there is no access."""
     try:
         with os.scandir(folder) as entries:
-            return sorted((entry for entry in entries if not _is_link(entry)), key=lambda entry: entry.name)
+            return sorted((entry for entry in entries if not _leads_away(entry)), key=lambda entry: entry.name)
     except OSError:
         return []
 
 
-def _is_link(entry: os.DirEntry[str]) -> bool:
+def _leads_away(entry: os.DirEntry[str]) -> bool:
+    """A link, or a name such as "build.", which Windows reads as "build" in a path. That can be a link."""
     status = entry.stat(follow_symlinks=False)
-    return entry.is_symlink() or getattr(status, "st_reparse_tag", 0) == _JUNCTION
+    is_link = entry.is_symlink() or getattr(status, "st_reparse_tag", 0) == _JUNCTION
+    return is_link or entry.name.endswith((".", " "))
 
 
 def _read_program(path: Path) -> _Program | None:

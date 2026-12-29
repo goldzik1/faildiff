@@ -347,6 +347,35 @@ def test_junction_that_leads_in_a_circle(shelf: Shelf, tmp_path: Path) -> None:
     assert [warning.partition(" is another build ")[0] for warning in warnings] == [f"app.exe in {folder}"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows reads such a name as another one")
+def test_folder_with_a_dot_at_the_end(shelf: Shelf, tmp_path: Path) -> None:
+    """Windows reads "below." as "below" in a path. That can be a link, and such a link is not followed."""
+    outside, folder = shelf.build(tmp_path / "outside"), tmp_path / "build"
+    folder.mkdir()
+    subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(folder / "below"), str(outside)], check=True)
+    trap = Path(rf"\\?\{folder}\below.")  # only so Windows makes it, but a disk image can have it, too
+    trap.mkdir()
+    try:
+        assert (folder / "below." / "app.exe").exists()
+        Symbols([folder], shelf.read).names(called(0x1340))
+        assert shelf.opened == []
+    finally:
+        trap.rmdir()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows reads such a name as another one")
+def test_file_with_a_blank_at_the_end(shelf: Shelf, tmp_path: Path) -> None:
+    """Windows opens "app.exe" for "app.exe ". A log can ask for such a name, and "app.exe" can be a link."""
+    folder = shelf.build(tmp_path / "build")
+    trap = Path(rf"\\?\{folder}\app.exe ")
+    trap.touch()
+    try:
+        assert (folder / "app.exe ").read_bytes()
+        assert Symbols([folder], shelf.read).names(called(0x1340, name="app.exe "))[0] == {}
+    finally:
+        trap.unlink()
+
+
 def test_folder_with_too_many_files(shelf: Shelf, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The files near to the top are found all the same, and the report says that this was not all."""
     shelf.build(tmp_path / "a" / "b", name="other")
@@ -538,3 +567,18 @@ def test_gap_between_two_functions_has_no_name(tiny: Path) -> None:
     assert pdb
     assert pdb.places[calls["load"]].function == "acme::License<int>::load"
     assert set(pdb.places) < set(addresses)
+
+
+@only_on_windows
+def test_folder_that_is_called_like_a_variable(tiny: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """dbghelp.dll puts the value into the path. So it would open another file, and even follow a link to a server."""
+    build, calls = calls_of(tiny)
+    folder, outside = tmp_path / "%FAILDIFF_TEST%", tmp_path / "outside"
+    for copy in (folder, outside):
+        copy.mkdir()
+        shutil.copy(tiny / "tiny.pdb", copy)
+    dbghelp = DbgHelp()
+    monkeypatch.setenv("FAILDIFF_TEST", "outside")
+    assert dbghelp.read(folder / "tiny.pdb", build.size, calls.values()) is None
+    monkeypatch.delenv("FAILDIFF_TEST")
+    assert dbghelp.read(folder / "tiny.pdb", build.size, calls.values())

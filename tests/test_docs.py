@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import re
 import tomllib
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
 
 from faildiff.cli import ISSUES, main
-from faildiff.differences import Weight
+from faildiff.compare import Fold
+from faildiff.conditions import Condition
+from faildiff.differences import FieldChange, Weight
 from faildiff.ranking import (
     AGREEMENT,
     FAR,
@@ -22,12 +25,15 @@ from faildiff.ranking import (
     POINTS,
     VISIBLE_EFFECT,
 )
+from faildiff.report.content import BadRun, Item, NoiseSummary, Report, RunEnd, Side, Split
+from faildiff.report.context import Line
 from faildiff.timeline import CAUTION
 from programs import record_example
 
 ROOT = Path(__file__).parents[1]
 README = (ROOT / "README.md").read_text("utf-8")
 SCORING = (ROOT / "docs" / "scoring.md").read_text("utf-8")
+JSON = (ROOT / "docs" / "json.md").read_text("utf-8")
 EXAMPLE = ROOT / "tests" / "data" / "synthetic"
 
 
@@ -50,6 +56,15 @@ def test_every_option_is_in_the_readme(capsys: pytest.CaptureFixture[str]) -> No
         main(["compare", "--help"])
     options = set(re.findall(r"--[a-z-]+", capsys.readouterr().out)) - {"--help"}
     assert options == set(re.findall(r"`(--[a-z-]+)`", README))
+
+
+def test_every_field_of_the_json_report_is_described() -> None:
+    for title, kind in ("Report", Report), ("Difference", Item), ("Event", Side), ("Where the runs diverge", Split):
+        section = JSON.partition(f"\n## {title}\n")[2].partition("\n## ")[0]
+        names = "".join(re.findall(r"^\| (`.*?) \|", section, re.MULTILINE))
+        assert set(re.findall(r"\w+", names)) - {"format"} == {field.name for field in fields(kind)}, title
+    for part in RunEnd, BadRun, NoiseSummary, Fold, Condition, FieldChange, Line:
+        assert {field.name for field in fields(part)} <= set(re.findall(r"`(\w+)`", JSON)), part
 
 
 def test_program_package_and_readme_give_the_same_address() -> None:

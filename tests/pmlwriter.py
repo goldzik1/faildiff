@@ -273,9 +273,11 @@ class PmlWriter:
 
     def to_bytes(self) -> bytes:
         body = bytearray(HEADER_SIZE)
-        offsets = []
-        for event in self.events:
-            offsets.append(len(body))
+        offsets = {}
+        # Process Monitor learns late of what happens in the network. Such events are at the end of the file, and
+        # only the table of offsets has the order of time.
+        for event in sorted(self.events, key=lambda event: event.op.startswith(("TCP ", "UDP "))):
+            offsets[id(event)] = len(body)
             event_class, number, detail, extra = _encode(event)
             if event_class == FILE and event.path.startswith("\\Device\\NamedPipe"):
                 event_class = PIPE
@@ -289,8 +291,8 @@ class PmlWriter:
             if extra:
                 body += struct.pack("<H", len(extra)) + extra
         offsets_at = len(body)
-        for offset in offsets:
-            body += struct.pack("<IB", offset, 0)
+        for event in self.events:
+            body += struct.pack("<IB", offsets[id(event)], 0)
 
         processes_at = len(body)
         records = [self._process_record(i, p) for i, p in enumerate(self.processes)]

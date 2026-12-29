@@ -191,11 +191,11 @@ def _drop_filtered_classes(runs: Sequence[Run]) -> tuple[list[Run], list[str]]:
         if not lacking:
             continue
         text = f"no {name} events at all in {', '.join(lacking)}"
-        if name not in _UNIVERSAL_CLASSES:
-            warnings.append(f"{text}. If a capture filter hid them, the {name} differences are not real.")
-        else:
+        if name in _UNIVERSAL_CLASSES:
             dropped.add(name)
             warnings.append(f"{text}, so {name} events are not compared. Was a capture filter active?")
+        elif any(event_class(e.operation, e.path) == name for run in runs for e in run.events):  # and not only others
+            warnings.append(f"{text}. If a capture filter hid them, the {name} differences are not real.")
     if not dropped:
         return list(runs), warnings
     kept = [

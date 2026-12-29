@@ -277,14 +277,30 @@ def test_events_that_share_one_long_value(tmp_path: Path) -> None:
     assert "skipped 10 events that could not be decoded" in load(bytes(data), tmp_path).warnings
 
 
-def test_event_that_reaches_into_the_next_ones(tmp_path: Path) -> None:
-    """In a crafted file thousands of events could share the same bytes."""
-    data = bytearray(play(APP, 1).to_bytes())
-    struct.pack_into("<I", data, event_offset(data, 10) + 44, 1000)
-    assert {event.row for event in load(bytes(data), tmp_path).events} & {10, 11, 12} == {11, 12}
-    # With a far offset for event 11, event 10 seems to end in time. Event 12 still starts inside it.
-    struct.pack_into("<I", data, struct.unpack_from("<Q", data, OFFSETS_AT)[0] + 5 * 10, len(data) - 100)
-    assert {event.row for event in load(bytes(data), tmp_path).events} & {10, 11, 12} == {10}
+def test_event_that_was_written_late(tmp_path: Path) -> None:
+    """Events of the network are at the end of a file, but they have their place in the order of time."""
+    steps = [("ReadFile", r"C:\Acme\a.txt"), ("TCP Connect", "192.0.2.7:50000 -> 203.0.113.7:443")]
+    log = play(script(*steps, *reads(20), ("UDP Send", "192.0.2.7:50001 -> 203.0.113.7:53"), *steps), 1)
+    data = log.to_bytes()
+    first, *others = (row for row, event in enumerate(log.writer.events, 1) if event.path.startswith("192.0.2.7:"))
+    assert event_offset(data, first) > event_offset(data, first + 1)
+    run = load(data, tmp_path)
+    found = [(event.row, event.operation) for event in run.events if event.path.startswith("192.0.2.7:")]
+    assert found == [(first, "TCP Connect"), (others[0], "UDP Send"), (others[1], "TCP Connect")]
+    assert not run.warnings
+
+
+def test_events_that_share_the_same_bytes(tmp_path: Path) -> None:
+    """In a crafted file thousands of entries could name the same long event, and each of them would be read."""
+    value = ("RegSetValue", r"HKCU\Acme\Key", {"Type": "REG_BINARY", "Data": bytes(60_000)})
+    log = play(script(value, *reads(500)), 1)
+    data = bytearray(log.to_bytes())
+    row = next(row for row, event in enumerate(log.writer.events, 1) if event.op == "RegSetValue")
+    table = struct.unpack_from("<Q", data, OFFSETS_AT)[0]
+    for other in range(row + 1, row + 500):
+        struct.pack_into("<I", data, table + 5 * (other - 1), event_offset(data, row))
+    read = [event for event in load(bytes(data), tmp_path).events if event.operation == "RegSetValue"]
+    assert 1 <= len(read) <= len(data) // 60_000
 
 
 def test_time_beyond_every_calendar(lab: Lab) -> None:
@@ -321,6 +337,14 @@ def test_capture_filter_that_hid_a_whole_class(lab: Lab, prefix: str, name: str)
     assert report.differences == 0
     text = f"no {name} events at all in run9.pml, so {name} events are not compared. Was a capture filter active?"
     assert text in report.warnings
+
+
+def test_network_events_of_other_programs_only(lab: Lab) -> None:
+    """If some logs have none of them, that says nothing about a program that does not use the network."""
+    good = runs(APP)
+    good[1].writer.events = [event for event in good[1].writer.events if not event.op.startswith("TCP")]
+    report = lab.compare(good, play(APP, 9))
+    assert not any("network" in warning for warning in report.warnings)
 
 
 def test_log_without_network_events_is_still_compared(lab: Lab) -> None:

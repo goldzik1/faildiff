@@ -9,7 +9,6 @@ from collections.abc import Iterator
 from contextlib import suppress
 from enum import Enum
 from ipaddress import IPv4Address
-from itertools import chain, pairwise
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -290,12 +289,15 @@ class _Events:
             yield _Found(row, actor, event, origin, address)
 
     def _heads(self) -> Iterator[_Head]:
-        """The events of all processes. No two may share bytes: crafted ones could all refer to the same long data."""
+        """The events of all processes in the order of time.
+
+        It is not their order in the file, because Procmon learns late of what happens in the network and writes
+        such events behind the others. All together cannot be longer than the file. In a crafted one they could
+        be, if thousands of them referred to the same long data.
+        """
         data = self._data
-        free = 0  # where the last event ended
-        left = len(data)  # bytes for extra data, which does not have to lie next to its event
-        ends = chain(self._reader.events_offsets, [self._reader.header.events_offsets_array_offset])
-        for row, (offset, end) in enumerate(pairwise(ends), 1):
+        left = len(data)
+        for row, offset in enumerate(self._reader.events_offsets, 1):
             try:
                 number, tid, group, kind, _, _, _, time, _, depth, _, size, extra = _HEAD.unpack_from(data, offset)
                 extra_size = _SHORT.unpack_from(data, offset + extra)[0] if extra else 0
@@ -304,11 +306,11 @@ class _Events:
                 continue
             process = self._numbers.get(number, -1)
             detail = offset + _HEAD.size + depth * self._pointer
-            if offset < free or detail + size > end or size > _MAX_TEXT or extra_size > left or process < 0:
+            length = detail - offset + size + extra_size
+            if length > left or detail + size > len(data) or size > _MAX_TEXT or process < 0:
                 self.unreadable += 1
                 continue
-            free = detail + size
-            left -= extra_size
+            left -= length
             self.end_time = max(self.end_time, time)
             if group in _CLASSES:
                 self.classes.add(_CLASSES[group])

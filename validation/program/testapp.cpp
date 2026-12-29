@@ -174,6 +174,14 @@ void removeAll(const fs::path& path) {
 
 const std::wstring registryRoot = L"Software\\FaildiffTestApp";
 
+// The next version looks for the settings of its report in a new place, as after an update that forgot to
+// take them over. Only the second round of the validation needs it, see build.ps1 -Next.
+#ifdef NEXT_VERSION
+#define REPORT_KEY L"\\2.0\\Report"
+#else
+#define REPORT_KEY L"\\Report"
+#endif
+
 // A value without a fallback has to be there.
 std::wstring readRegistry(const std::wstring& subkey, const wchar_t* name, const wchar_t* fallback = nullptr) {
     const std::wstring key = registryRoot + subkey;
@@ -365,8 +373,8 @@ private:
     }
 
     void prepareReport() {
-        title_ = toUtf8(readRegistry(L"\\Report", L"Title", L"Notes"));
-        rowFormat_ = toUtf8(readRegistry(L"\\Report", L"RowFormat"));
+        title_ = toUtf8(readRegistry(REPORT_KEY, L"Title", L"Notes"));
+        rowFormat_ = toUtf8(readRegistry(REPORT_KEY, L"RowFormat"));
     }
 
     void measure(Note& note) {

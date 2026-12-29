@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import mmap
 import struct
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import suppress
@@ -291,12 +292,14 @@ class _Events:
     def _heads(self) -> Iterator[_Head]:
         """The events of all processes in the order of time.
 
-        It is not their order in the file, because Procmon learns late of what happens in the network and writes
-        such events behind the others. All together cannot be longer than the file. In a crafted one they could
-        be, if thousands of them referred to the same long data.
+        The file has another order, because Procmon learns late of what happens in the network and writes such
+        events behind the others. No two may share bytes: crafted ones could all refer to the same long data.
         """
         data = self._data
-        left = len(data)
+        left = len(data)  # bytes for extra data, which does not have to lie next to its event
+        starts = [*self._reader.events_offsets, self._reader.header.events_offsets_array_offset, len(data)]
+        starts.sort()
+        place = 0
         for row, offset in enumerate(self._reader.events_offsets, 1):
             try:
                 number, tid, group, kind, _, _, _, time, _, depth, _, size, extra = _HEAD.unpack_from(data, offset)
@@ -304,13 +307,15 @@ class _Events:
             except struct.error:
                 self.unreadable += 1
                 continue
+            if starts[place] != offset:
+                place = bisect_left(starts, offset)
+            place += 1  # the next event in the file, or the same one if another entry names it, too
             process = self._numbers.get(number, -1)
             detail = offset + _HEAD.size + depth * self._pointer
-            length = detail - offset + size + extra_size
-            if length > left or detail + size > len(data) or size > _MAX_TEXT or process < 0:
+            if detail + size > starts[place] or size > _MAX_TEXT or extra_size > left or process < 0:
                 self.unreadable += 1
                 continue
-            left -= length
+            left -= extra_size
             self.end_time = max(self.end_time, time)
             if group in _CLASSES:
                 self.classes.add(_CLASSES[group])

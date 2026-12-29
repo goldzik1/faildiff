@@ -290,17 +290,27 @@ def test_event_that_was_written_late(tmp_path: Path) -> None:
     assert not run.warnings
 
 
-def test_events_that_share_the_same_bytes(tmp_path: Path) -> None:
+def test_event_with_a_wrong_size(tmp_path: Path) -> None:
+    """It costs only itself, wherever it seems to end. Without the last events the run would look like a failure."""
+    data = bytearray(play(script(*reads(300)), 1).to_bytes())
+    rows = [event.row for event in load(bytes(data), tmp_path).events]
+    struct.pack_into("<I", data, event_offset(data, 10) + 44, len(data) // 2)
+    assert [event.row for event in load(bytes(data), tmp_path).events] == [row for row in rows if row != 10]
+
+
+@pytest.mark.parametrize("step", [1, 2])
+def test_entries_that_name_the_same_event(tmp_path: Path, step: int) -> None:
     """In a crafted file thousands of entries could name the same long event, and each of them would be read."""
     value = ("RegSetValue", r"HKCU\Acme\Key", {"Type": "REG_BINARY", "Data": bytes(60_000)})
-    log = play(script(value, *reads(500)), 1)
+    log = play(script(value, *reads(100)), 1)
     data = bytearray(log.to_bytes())
     row = next(row for row, event in enumerate(log.writer.events, 1) if event.op == "RegSetValue")
     table = struct.unpack_from("<Q", data, OFFSETS_AT)[0]
-    for other in range(row + 1, row + 500):
+    for other in range(row + step, row + 100, step):
         struct.pack_into("<I", data, table + 5 * (other - 1), event_offset(data, row))
-    read = [event for event in load(bytes(data), tmp_path).events if event.operation == "RegSetValue"]
-    assert 1 <= len(read) <= len(data) // 60_000
+    run = load(bytes(data), tmp_path)
+    assert sum(event.operation == "RegSetValue" for event in run.events) <= 1
+    assert run.events[-1].operation == "Process Exit"
 
 
 def test_time_beyond_every_calendar(lab: Lab) -> None:

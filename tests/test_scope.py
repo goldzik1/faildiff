@@ -17,6 +17,7 @@ from faildiff.scope import Selection, matches, select
         ("APP [1].EXE", True),
         ("app [?].exe", True),
         (r"c:\acme*", True),
+        ("C:/Acme/app [1].exe", True),
         ("*--safe*", True),
         ("*--safe", False),
         ("app 1.exe", False),

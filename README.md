@@ -20,7 +20,7 @@ it.
 
 ## Try it
 
-**Without Python:** download `faildiff-0.1.0-windows.zip` from the
+**Without Python:** download `faildiff-0.2.0-windows.zip` from the
 [latest release](https://github.com/goldzik1/faildiff/releases/latest), unpack it, open a console in its folder and type
 `.\faildiff demo`. Nothing gets installed, so this is also the way for a virtual machine or a server. The examples below
 say `faildiff`: write `.\faildiff` instead, or add the folder to PATH.
@@ -28,7 +28,7 @@ say `faildiff`: write `.\faildiff` instead, or add the folder to PATH.
 **With Python 3.11 or newer** and [pipx](https://pipx.pypa.io):
 
 ```console
-pipx install https://github.com/goldzik1/faildiff/releases/download/v0.1.0/faildiff-0.1.0-py3-none-any.whl
+pipx install https://github.com/goldzik1/faildiff/releases/download/v0.2.0/faildiff-0.2.0-py3-none-any.whl
 faildiff demo
 ```
 
@@ -103,7 +103,7 @@ set of runs. `faildiff processes good1.pml` lists the processes in a log, if you
 | `--good`, `--bad` | Logs, PML or CSV. `*` and `?` are allowed. |
 | `--process` | The program: name, full path or command line, with `*` and `?`. Child processes are included. Give it more than once when several programs belong together. |
 | `--include-process` | Another process to take in, such as a service that works for the program. |
-| `--find` | A part of a path, such as `settings.ini`, with `*` and `?`. The report then also says what became of each operation there, and why it is ranked or not. It can be given more than once. New since 0.1.0. |
+| `--find` | A part of a path, such as `settings.ini`, with `*` and `?`. The report then also says what became of each operation there, and why it is ranked or not. It can be given more than once. |
 | `--symbols` | A folder with the program files and their PDB files, for example `build\Release`. The report then names the function and the line of each call, see [Called from](#how-to-read-the-report). It can be given more than once. |
 | `--html`, `--markdown`, `--json` | Also write the report as a page for a browser, as text for an issue or a chat, or [for a script](docs/json.md). |
 | `--top` | How many differences to list. The default is 20. |

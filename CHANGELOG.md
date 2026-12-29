@@ -1,12 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-29)
+
+You suspect a file, but the report does not show it? Now you can ask what became of it.
+
+With Python 3.11 or newer, install it with [pipx](https://pipx.pypa.io). `--force` replaces an older version:
+
+```console
+pipx install --force https://github.com/goldzik1/faildiff/releases/download/v0.2.0/faildiff-0.2.0-py3-none-any.whl
+```
+
+Without Python, download `faildiff-0.2.0-windows.zip` below, unpack it, open a console in its folder and type
+`.\faildiff demo`.
+
+New:
 
 - `faildiff compare --find TEXT` says what became of each operation with this text in its path, also if the report
   does not show it: its place in the ranking, or the reason why it has none.
 - Ctrl+C ends `faildiff catch`, and what was caught until then is compared.
+- `--process` and `--include-process` take paths with `/` as well.
+
+Repaired:
+
 - An account whose name is also a value of the program, or a part of the name of a computer, no longer looks like a
   difference.
+- A folder that has another name in the bad runs is named right, also if the program writes a backslash after it.
 
 ## 0.1.0 (2026-12-29)
 

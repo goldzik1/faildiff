@@ -222,10 +222,18 @@ taken for noise and appears nowhere.
   place 1 three times, in place 2 with Git and in place 4 with Python. It had high confidence except with
   Python, where it had medium. The points and rules on this page were fixed before the first recording and
   have not been changed since.
+- Nine more failures of other kinds were recorded in the same way: the
+  [second round](../validation/more/README.md). The known cause was in place 1 five times and in place 3
+  once, and three times it was not listed. One of these three was a mistake in faildiff, which has been
+  repaired. The other two show a weak spot of the rules. **A request that no good run makes** gets few points
+  when it succeeds or only does not find something, and it is often joined with a stronger difference next to
+  it. So when a new version of the program looks for something else and does not find it, everything that the
+  program no longer does ranks higher.
 - The same logs in other combinations, chosen at random, show how often there is a false alarm. In 200
   comparisons of a good run of the test program with three others, all from the same 12 recordings, no
   difference had high confidence, and in 33 the strongest one had medium. 27 of these were a registry key
   that Windows had created in between.
-- Not measured yet: failures that come only now and then, failures of the network, large programs, other
-  versions and accounts, logs from different computers, and good and bad runs that are more than a few
-  minutes apart.
+- In the second round 36 good runs were compared with three others, and one of them gave a false alarm with
+  high confidence.
+- Not measured yet: large programs with a window, logs from different computers, and good and bad runs that
+  are more than a few minutes apart.
